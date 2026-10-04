@@ -60,6 +60,13 @@ Read it before continuing.
   `LibStub` and `ChatThrottleLib` are ordinary folders, `LibCompress` is the junction.
   Nothing in `Libs/` is committed.
 - CI: hex escape guard, luacheck (warnings fail the build), packager on tag.
+- The packager is a bash script, not a container, so `.pkgmeta` can be dry run on
+  Git Bash from a throwaway clone (it needs `git` and `svn`, and `-z` because there is
+  no `zip`): clone, tag it, then
+  `GITHUB_REF=refs/tags/<tag> GITHUB_REPOSITORY=galmok/PhotoFinger GITHUB_SHA=$(git rev-parse HEAD) GITHUB_WORKSPACE=$PWD bash ../release.sh -d -z -l`.
+  Verified: the zip carries `PhotoFinger.toc`, `Core.lua`, `Util.lua`, `Codec.lua`,
+  `LICENSE` and exactly `Libs/LibStub/LibStub.lua`, `Libs/LibCompress/{LibCompress.lua,
+  lib.xml}`, `Libs/ChatThrottleLib/ChatThrottleLib.lua` - every file the TOC names.
 - `image.jpg`, `full-pf-lc.json` and `session-pf-lc.md` are gitignored and package
   ignored. `image.jpg` is personal artwork and must never be committed.
 
@@ -190,6 +197,11 @@ Offline, from `Tools/`:
 `Tools/shim.lua` fakes the WoW API and emulates the Lua 5.1 pattern-truncation-at-NUL
 bug, so pattern mistakes fail here too. There is no `C_EncodingUtil` offline, so the
 zlib family is only covered in game.
+
+The local Lua is 5.5, which is stricter than the client in two ways that matter:
+`string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
+explicitly, and integer division `/` yields a float. Both are worth catching here, so
+do not loosen the harness.
 
 In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partial-data
 paths, a two-account request/round-trip run with `/pf stats` chunk counters, and a
