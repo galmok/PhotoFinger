@@ -1,0 +1,6 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+
+	<Script file="Libs\LibStub\LibStub.lua" />
+	<Script file="Libs\LibCompress\LibCompress.lua" />
+	<Script file="Libs\ChatThrottleLib\ChatThrottleLib.lua" />
+</Ui>

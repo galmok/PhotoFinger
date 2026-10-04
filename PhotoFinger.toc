@@ -1,0 +1,12 @@
+## Interface: 110000, 40400, 30403, 11502
+## Title: Photofinger
+## Notes: Displays bitmaps to other users.
+## Author: YourName
+## Version: 1.0
+## SavedVariables: PhotofingerSavedBitmapData
+## DefaultState: Enabled
+
+# Interface: 100207, 40400, 11502
+
+Photofinger.xml
+Photofinger.lua
