@@ -1,12 +1,20 @@
-## Interface: 110000, 40400, 30403, 11502
-## Title: Photofinger
-## Notes: Displays bitmaps to other users.
-## Author: YourName
-## Version: 1.0
-## SavedVariables: PhotofingerSavedBitmapData
-## DefaultState: Enabled
+## Interface: 11509, 20506, 120100
 
-# Interface: 100207, 40400, 11502
+## Title: PhotoFinger
+## Notes: Sends a small bitmap and a line of text to another player and displays it.
+## Author: Galmok at Stormrage-EU (Horde)
+## Version: @project-version@
+## Dependencies: LibStub, LibCompress, ChatThrottleLib
+## SavedVariables: PhotoFingerDB
+## IconTexture: Interface\Icons\INV_Enchant_DustIllusion
+## X-Category: Utility
+## X-License: GPL v2
+## X-Website: https://github.com/galmok/PhotoFinger
 
-Photofinger.xml
-Photofinger.lua
+Libs\LibStub\LibStub.lua
+Libs\LibCompress\lib.xml
+Libs\ChatThrottleLib\ChatThrottleLib.lua
+
+Core.lua
+Util.lua
+Codec.lua
