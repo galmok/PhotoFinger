@@ -10,8 +10,15 @@ Read it before continuing.
 
 ## Status
 
-- **Phase 0 has not started.** Original code untouched: `PhotoFinger.lua` (393 lines),
-  `PhotoFinger.xml`, `image.jpg`.
+- **Phase 0 is done.** `Core.lua` `Util.lua` `Codec.lua`, TOC rewritten,
+  `PhotoFinger.xml` and the old `PhotoFinger.lua` deleted (they are in history as
+  `f6da11a`). Offline selftest: 63 passed, 0 failed. Not yet run in game.
+- **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
+  CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
+- **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
+  the TOC and `CF_API_TOKEN` is not set as an Actions secret. Creating the project and
+  adding the id is one of the last steps; until then the packager only publishes a
+  GitHub release.
 - **Phase L (LibCompress) is done and released**: r87, CurseForge project 14273, 931
   in-game checks passed. It delivers everything this addon needs:
   `CompressDeflate/Zlib/Gzip`, `sub`/`rle` prefilters, `fcs32String`/`fcs32Hex`,
@@ -25,13 +32,33 @@ Read it before continuing.
 ## Environment
 
 - Add-on folder: `H:\Games\World of Warcraft\_retail_\Interface\Addons\PhotoFinger`
+  - this is also the git working copy.
 - Client: retail 12.1.0.
 - `Libs\LibCompress` is a **junction** to `C:\Users\bme\source\repos\LibCompress`. Never
   delete a junction with Explorer or `Remove-Item -Recurse`; use
   `cmd /c rmdir "<path>"` or `(Get-Item <path>).Delete()`.
 - `Libs\ChatThrottleLib` (v29) and `Libs\LibStub` are ordinary folders.
-- No git repository yet. `git init` before rewriting, then reuse the LibCompress CI and
-  packaging setup.
+- **All of `Libs/` is gitignored.** Git must never walk into the junction; it does not,
+  because the ignore stops it. The libraries come from `.pkgmeta` externals at build
+  time.
+
+## Packaging and CI
+
+- `.pkgmeta` fetches all three libraries as externals and lists them as
+  `required-dependencies`. The TOC also declares
+  `## Dependencies: LibStub, LibCompress, ChatThrottleLib`. Embedding **and** declaring
+  is redundant but safe: LibStub's `NewLibrary` returns nil for an equal or higher
+  minor, and LibCompress, ChatThrottleLib and LibStub all bail out on nil, so the
+  second copy is a no-op.
+- LibCompress has **no public CurseForge SVN** (`repos.curseforge.com/wow/libcompress`
+  answers 401), so its external url is `https://github.com/galmok/LibCompress.git`.
+  `curse-slug: libcompress` only records the CurseForge relation for author rewards -
+  the `url` is what actually gets fetched.
+- ChatThrottleLib is CurseForge project **13662** (slug `chatthrottlelib`), LibStub is
+  `libstub`, LibCompress is project **14273** (slug `libcompress`).
+- CI: hex escape guard, luacheck (warnings fail the build), packager on tag.
+- `image.jpg`, `full-pf-lc.json` and `session-pf-lc.md` are gitignored and package
+  ignored. `image.jpg` is personal artwork and must never be committed.
 
 ## Code layout (agreed)
 
@@ -44,7 +71,7 @@ Delete `PhotoFinger.xml`; load everything from the TOC. Modules over
 Stay dependency-free apart from the three libraries; no AceAddon (a lifecycle library is
 scope creep and another download gate).
 
-## Phase 0 - skeleton and repairs
+## Phase 0 - skeleton and repairs (done)
 
 - TOC: `## Interface: 11509, 20506, 120100` (Classic Era first, no UTF-8 BOM),
   `## Dependencies: LibStub, LibCompress, ChatThrottleLib` (all three required, in that
@@ -118,8 +145,9 @@ scope creep and another download gate).
 
 ## Phases
 
-0. Skeleton and repairs, as above; must load with no errors.
-1. `Store` + `Image` + `/pf selftest` (codec edges: 1x1, flat, worst-case noise).
+0. **done** - `Core` `Util` `Codec`, TOC, `/pf` command registry, `/pf selftest`,
+   `Tools/` offline harness.
+1. `Store` + `Image` + extend `/pf selftest` (codec edges: 1x1, flat, worst-case noise).
 2. `Comm` v2, combat gate, `/pf inject` harness so protocol paths are testable with one
    account.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
@@ -134,9 +162,33 @@ scope creep and another download gate).
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
    `tools/pfconv.py`, README and release prep.
 
+## Releasing
+
+Same procedure as LibCompress, once the CurseForge project exists:
+
+1. Create the project, put `## X-Curse-Project-ID: <id>` in the TOC and set the
+   `CF_API_TOKEN` Actions secret.
+2. Update `CHANGELOG.md`; it is the release text (`manual-changelog` in `.pkgmeta`).
+3. Run the offline checks and a green `/pf selftest` in game.
+4. `git tag -a rNN-alpha -m "..." && git push origin rNN-alpha`, verify the upload,
+   then tag the same commit `rNN-release`.
+
+Keep CurseForge automatic packaging **off** on the project page; the GitHub Action is
+the packager.
+
 ## Verification
 
-`/pf selftest` for codec edges, `/pf inject` for protocol, combat and partial-data
+Offline, from `Tools/`:
+
+    luac -p ../Core.lua ../Util.lua ../Codec.lua
+    LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
+        PHOTOFINGER=.. lua run.lua
+
+`Tools/shim.lua` fakes the WoW API and emulates the Lua 5.1 pattern-truncation-at-NUL
+bug, so pattern mistakes fail here too. There is no `C_EncodingUtil` offline, so the
+zlib family is only covered in game.
+
+In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partial-data
 paths, a two-account request/round-trip run with `/pf stats` chunk counters, and a
 `/reload` persistence check. Run LibCompress' own `/lctest` before touching anything
 above phase 0.

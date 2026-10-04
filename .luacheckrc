@@ -20,6 +20,15 @@ globals = {
 	"C_AddOns",
 	"Enum",
 	"bit",
+	"strtrim",
+	"strsplit",
+	"strmatch",
+	"strfind",
+	"strjoin",
+	"tinsert",
+	"tremove",
+	"wipe",
+	"unpack",
 }
 
 -- development helpers, they deliberately fake the WoW environment
