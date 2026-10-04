@@ -1,0 +1,11 @@
+# The three libraries are .pkgmeta externals and are fetched at build time.
+# Libs/LibCompress is a junction to C:\Users\bme\source\repos\LibCompress; git must
+# never walk into it. Never delete it with Remove-Item -Recurse, use cmd /c rmdir.
+Libs/
+
+.release/
+
+# Session material and personal artwork, not part of the add-on
+image.jpg
+full-pf-lc.json
+session-pf-lc.md
