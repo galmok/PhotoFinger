@@ -7,11 +7,11 @@ Status: pre-release rewrite. See `AGENTS.md` for the plan and the phase list.
 
 ## Requirements
 
-Retail 12.1, Classic Era 1.15.9 and Cataclysm 4.4.4. Requires
+Retail 12.1, Classic Era 1.15.9 and Cataclysm 4.4.4. The release package embeds
 [LibStub](https://www.curseforge.com/wow/addons/libstub),
 [LibCompress](https://www.curseforge.com/wow/addons/libcompress) and
-[ChatThrottleLib](https://www.curseforge.com/wow/addons/chatthrottlelib), which the
-release package embeds and the client can also download on its own.
+[ChatThrottleLib](https://www.curseforge.com/wow/addons/chatthrottlelib), so there is
+nothing else to install.
 
 ## Building locally
 

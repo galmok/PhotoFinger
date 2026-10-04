@@ -6,10 +6,12 @@ manual-changelog:
     filename: CHANGELOG.md
     markup-type: markdown
 
-# All three libraries are fetched at build time and are also declared as required
-# dependencies in the TOC. curse-slug only associates the CurseForge project so the
-# author rewards relation is recorded; the url is what actually gets fetched.
-# LibCompress has no public CurseForge SVN (it answers 401), so it comes from GitHub.
+# All three libraries are fetched at build time and embedded in the package; the TOC
+# loads them from Libs/. They are not declared as dependencies, so the add-on carries
+# its own copy and there is no download gate. curse-slug only associates the CurseForge
+# project so the author rewards relation is recorded; the url is what actually gets
+# fetched. LibCompress has no public CurseForge SVN (it answers 401), so it comes from
+# GitHub.
 externals:
     Libs/LibStub: https://repos.curseforge.com/wow/libstub/trunk
     Libs/LibCompress:
@@ -17,7 +19,7 @@ externals:
         curse-slug: libcompress
     Libs/ChatThrottleLib: https://repos.curseforge.com/wow/chatthrottlelib/trunk
 
-required-dependencies:
+embedded-libraries:
     - libstub
     - libcompress
     - chatthrottlelib

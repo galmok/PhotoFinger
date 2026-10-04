@@ -45,17 +45,20 @@ Read it before continuing.
 ## Packaging and CI
 
 - `.pkgmeta` fetches all three libraries as externals and lists them as
-  `required-dependencies`. The TOC also declares
-  `## Dependencies: LibStub, LibCompress, ChatThrottleLib`. Embedding **and** declaring
-  is redundant but safe: LibStub's `NewLibrary` returns nil for an equal or higher
-  minor, and LibCompress, ChatThrottleLib and LibStub all bail out on nil, so the
-  second copy is a no-op.
+  `embedded-libraries`. The TOC loads them from `Libs/` and declares **no**
+  `## Dependencies:` - the add-on carries its own copy and there is no download gate.
+  A declared dependency must not also be embedded, because the client would then load
+  two copies; LibStub's `NewLibrary` returns nil for an equal or higher minor and all
+  three libraries bail out on nil, so a second copy is only wasted bytes.
 - LibCompress has **no public CurseForge SVN** (`repos.curseforge.com/wow/libcompress`
   answers 401), so its external url is `https://github.com/galmok/LibCompress.git`.
   `curse-slug: libcompress` only records the CurseForge relation for author rewards -
   the `url` is what actually gets fetched.
 - ChatThrottleLib is CurseForge project **13662** (slug `chatthrottlelib`), LibStub is
   `libstub`, LibCompress is project **14273** (slug `libcompress`).
+- Locally the libraries sit in `Libs/` exactly where the packager will put them:
+  `LibStub` and `ChatThrottleLib` are ordinary folders, `LibCompress` is the junction.
+  Nothing in `Libs/` is committed.
 - CI: hex escape guard, luacheck (warnings fail the build), packager on tag.
 - `image.jpg`, `full-pf-lc.json` and `session-pf-lc.md` are gitignored and package
   ignored. `image.jpg` is personal artwork and must never be committed.
@@ -74,9 +77,9 @@ scope creep and another download gate).
 ## Phase 0 - skeleton and repairs (done)
 
 - TOC: `## Interface: 11509, 20506, 120100` (Classic Era first, no UTF-8 BOM),
-  `## Dependencies: LibStub, LibCompress, ChatThrottleLib` (all three required, in that
-  order), `## SavedVariables: PhotoFingerDB`, `## IconTexture:`, `## Version:`,
-  `## X-Curse-Project-ID:`.
+  `## SavedVariables: PhotoFingerDB`, `## IconTexture:`, `## Version: @project-version@`.
+  No `## Dependencies:` - the libraries are embedded. `## X-Curse-Project-ID:` is added
+  when the CurseForge project exists.
 - The current TOC loads `Photofinger.xml`/`Photofinger.lua`; the files are
   `PhotoFinger.xml`/`PhotoFinger.lua`. Fix the case, and the
   `addonName == "Photofinger"` comparison against the real folder name `PhotoFinger`.
