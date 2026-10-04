@@ -121,6 +121,13 @@ addon.Subscribe("ADDON_LOADED", function(event, name)
 	end
 
 	addon.ready = true
+
+	if ns.Store and ns.Store.init then
+		local ok, err = pcall(ns.Store.init)
+		if not ok then
+			ns.Util.Errorf("could not open the saved variables: %s", tostring(err))
+		end
+	end
 end)
 
 local commands = {}
@@ -180,4 +187,37 @@ ns.RegisterCommand("version", "show the running version", function()
 		version = "development checkout"
 	end
 	ns.Util.Printf("PhotoFinger %s, client %s", version, GetBuildInfo())
+end)
+
+local testSuites = {}
+
+function ns.RegisterTests(name, fn)
+	testSuites[#testSuites + 1] = { name = name, fn = fn }
+end
+
+ns.RegisterCommand("selftest", "run the built in checks", function()
+	local started = ns.Util.Now()
+	local passed, failed = 0, 0
+	local problems = {}
+
+	local function check(label, ok, detail)
+		if ok then
+			passed = passed + 1
+		else
+			failed = failed + 1
+			problems[#problems + 1] = string.format("%s: %s", label, tostring(detail or "no detail"))
+		end
+	end
+
+	for _, suite in ipairs(testSuites) do
+		local ok, err = pcall(suite.fn, check)
+		if not ok then
+			check(suite.name, false, err)
+		end
+	end
+
+	for _, line in ipairs(problems) do
+		ns.Util.Errorf("%s", line)
+	end
+	ns.Util.Printf("%d passed, %d failed in %d ms", passed, failed, math.floor(ns.Util.Now() - started))
 end)

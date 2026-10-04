@@ -67,19 +67,7 @@ end
 local CAPABILITIES = { 1, "max" }
 local FILTERS = { "none", "sub", "rle", "auto" }
 
-function Codec.SelfTest()
-	local passed, failed = 0, 0
-	local problems = {}
-
-	local function check(name, ok, detail)
-		if ok then
-			passed = passed + 1
-		else
-			failed = failed + 1
-			problems[#problems + 1] = string.format("%s: %s", name, tostring(detail or "no detail"))
-		end
-	end
-
+function Codec.selfTest(check)
 	local samples = {
 		{ "empty", "" },
 		{ "onebyte", "\001" },
@@ -93,7 +81,7 @@ function Codec.SelfTest()
 		for _, capability in ipairs(CAPABILITIES) do
 			for _, filter in ipairs(FILTERS) do
 				if capability ~= 1 or filter == "none" then
-					local label = sample[1] .. "/cap" .. tostring(capability) .. "/" .. filter
+					local label = "codec/" .. sample[1] .. "/cap" .. tostring(capability) .. "/" .. filter
 					local compressed, err = Codec.Compress(sample[2], capability, filter)
 					if not compressed then
 						check(label, false, err)
@@ -109,21 +97,21 @@ function Codec.SelfTest()
 	for _, sample in ipairs(samples) do
 		local encoded, encodeError = Codec.Encode(sample[2])
 		if not encoded then
-			check("encode/" .. sample[1], false, encodeError)
+			check("codec/encode/" .. sample[1], false, encodeError)
 		else
-			check("encode/" .. sample[1] .. " has no NUL", not ns.Util.ContainsByte(encoded, 0), "NUL in the payload")
+			check("codec/encode/" .. sample[1] .. " has no NUL", not ns.Util.ContainsByte(encoded, 0), "NUL in the payload")
 			local back, decodeError = Codec.Decode(encoded)
-			check("decode/" .. sample[1], back == sample[2], decodeError or "round trip mismatch")
+			check("codec/decode/" .. sample[1], back == sample[2], decodeError or "round trip mismatch")
 		end
 
 		local logged, loggedError = Codec.EncodeLogged(sample[2])
 		if not logged then
-			check("logged/" .. sample[1], false, loggedError)
+			check("codec/logged/" .. sample[1], false, loggedError)
 		else
 			local printable, why = ns.Util.PrintableOnly(logged)
-			check("logged/" .. sample[1] .. " is printable ASCII", printable, why)
+			check("codec/logged/" .. sample[1] .. " is printable ASCII", printable, why)
 			local back, decodeError = Codec.DecodeLogged(logged)
-			check("logged/" .. sample[1] .. " round trip", back == sample[2], decodeError or "round trip mismatch")
+			check("codec/logged/" .. sample[1] .. " round trip", back == sample[2], decodeError or "round trip mismatch")
 		end
 	end
 
@@ -131,45 +119,36 @@ function Codec.SelfTest()
 
 	local capabilityOne = Codec.Compress(payload, 1)
 	if not capabilityOne then
-		check("capability 1 compresses", false, "no result")
+		check("codec/capability 1 compresses", false, "no result")
 	else
 		local codecId = bit.band(capabilityOne:byte(1), 63)
-		check("capability 1 stays inside the pure Lua codecs", codecId >= 1 and codecId <= 3, "codec id " .. codecId)
+		check("codec/capability 1 stays inside the pure Lua codecs", codecId >= 1 and codecId <= 3, "codec id " .. codecId)
 	end
 
 	local compressed = Codec.Compress(payload, "max", "auto")
 	if not compressed then
-		check("worst case noise compresses", false, "no result")
+		check("codec/worst case noise compresses", false, "no result")
 	else
 		local encoded = Codec.Encode(compressed)
 		local middle = math.floor(#encoded / 2)
 		local corrupted = encoded:sub(1, middle - 1) .. "\002" .. encoded:sub(middle + 1)
 		local decoded = Codec.Decode(corrupted)
 		local okCall, back = pcall(Codec.Decompress, decoded)
-		check("corrupt payload does not raise", okCall, back)
+		check("codec/corrupt payload does not raise", okCall, back)
 		if okCall then
-			check("corrupt payload is detected", back == nil or back ~= payload, "corrupt data decoded to the original")
+			check("codec/corrupt payload is detected", back == nil or back ~= payload, "corrupt data decoded to the original")
 		end
 	end
 
 	local sum = Codec.Checksum(payload)
-	check("checksum is a number", type(sum) == "number", type(sum))
-	check("checksum is stable", Codec.Checksum(payload) == sum)
-	check("checksum follows the payload", Codec.Checksum(payload .. "!") ~= sum)
+	check("codec/checksum is a number", type(sum) == "number", type(sum))
+	check("codec/checksum is stable", Codec.Checksum(payload) == sum)
+	check("codec/checksum follows the payload", Codec.Checksum(payload .. "!") ~= sum)
 	local hex = Codec.ChecksumHex(payload)
-	check("checksum hex is eight characters", type(hex) == "string" and #hex == 8, tostring(hex))
-	check("checksum hex matches the number", hex == string.format("%08x", sum), tostring(hex))
+	check("codec/checksum hex is eight characters", type(hex) == "string" and #hex == 8, tostring(hex))
+	check("codec/checksum hex matches the number", hex == string.format("%08x", sum), tostring(hex))
 
-	check("capability floor is at least 1", Codec.capability >= 1, tostring(Codec.capability))
-
-	return passed, failed, problems
+	check("codec/capability floor is at least 1", Codec.capability >= 1, tostring(Codec.capability))
 end
 
-ns.RegisterCommand("selftest", "run the codec selftest", function()
-	local started = ns.Util.Now()
-	local passed, failed, problems = Codec.SelfTest()
-	for _, line in ipairs(problems) do
-		ns.Util.Errorf("%s", line)
-	end
-	ns.Util.Printf("%d passed, %d failed in %d ms", passed, failed, math.floor(ns.Util.Now() - started))
-end)
+ns.RegisterTests("codec", Codec.selfTest)

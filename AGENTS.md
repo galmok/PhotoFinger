@@ -12,7 +12,11 @@ Read it before continuing.
 
 - **Phase 0 is done.** `Core.lua` `Util.lua` `Codec.lua`, TOC rewritten,
   `PhotoFinger.xml` and the old `PhotoFinger.lua` deleted (they are in history as
-  `f6da11a`). Offline selftest: 63 passed, 0 failed. Not yet run in game.
+  `f6da11a`). Offline selftest: 63 passed, 0 failed. In game: 63 passed, 0 failed in
+  100 ms, which also covers the zlib family the offline harness cannot reach.
+- **Phase 1 is done.** `Image.lua` (packing, validation, median cut) and `Store.lua`
+  (profile, migration, memory-only received cache). Offline selftest: 143 passed,
+  0 failed. Not yet run in game.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -124,6 +128,22 @@ scope creep and another download gate).
 - Budget expectations: 32x32 about 300-900 bytes encoded, 2-5 chunks; 64x64 pal8 about
   2-4 KB, 10-20 chunks (roughly 3-6 s at CTL BULK). The editor shows the estimate before
   committing.
+- **Wire format decided in phase 1.** `Image.serialize` produces the canonical bytes the
+  checksum runs over: `fmt, w, h` as three bytes, then for paletted formats a palette
+  count byte and `count * 3` RGB bytes, then the pixel data. Format codes are frozen:
+  `1 = rgb24`, `2 = pal8`, `3 = pal4`. pal4 packs two pixels per byte, **high nibble
+  first**, and pads the trailing low nibble with transparent. Index 0 is transparent in
+  both paletted formats, so the usable palette is 255 / 15 entries, and the palette is
+  stored 1-based with no entry for transparent. `MAX_DIM` is 64.
+- `Image.validate` rejects an index past the end of the palette, not just past the
+  format maximum, so a truncated palette cannot silently turn opaque pixels transparent.
+- Quantization is median cut on the unique colours, weighted by pixel count, with the
+  split channel first in the comparator so the palette never depends on traversal order
+  or on `table.sort` stability. Palette entries a pixel never lands on are dropped.
+- Measured offline (pure Lua codecs, no `C_EncodingUtil`, so in game these are smaller):
+  32x32 pal8 368 B / 2 chunks, 32x32 rgb24 979 B / 5 chunks, 64x64 pal8 1133 B / 5
+  chunks, 64x64 rgb24 3278 B / 14 chunks. Worst case 64x64 rgb24 noise is 12391 B /
+  51 chunks, which is the number the budget has to survive.
 
 ## Protocol v2
 
@@ -150,14 +170,19 @@ scope creep and another download gate).
 
 - `PhotoFingerDB = { version, profile = { w, h, fmt, image, desc, sum, updated },
   settings, layout }`.
+- `profile.image` is `EncodeLogged(Compress(Serialize(img), "max", "auto"))`, so
+  SavedVariables stays printable text. `"max"` is correct here because there is no peer;
+  on the wire the capability must come from the handshake.
 - Received PhotoFingers are **memory only**, with `/pf purge`. Migrate from the old
-  `PhotofingerSavedBitmapData`.
+  `PhotofingerSavedBitmapData`, which is cleared once migrated.
 
 ## Phases
 
 0. **done** - `Core` `Util` `Codec`, TOC, `/pf` command registry, `/pf selftest`,
    `Tools/` offline harness.
-1. `Store` + `Image` + extend `/pf selftest` (codec edges: 1x1, flat, worst-case noise).
+1. **done** - `Image` (packing, validation, median cut) and `Store` (profile, migration,
+   memory-only received cache), `/pf profile`, `/pf testcard`, `/pf purge`. Selftest is
+   now a suite registry: 143 checks offline, 0 failed.
 2. `Comm` v2, combat gate, `/pf inject` harness so protocol paths are testable with one
    account.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
@@ -190,7 +215,7 @@ the packager.
 
 Offline, from `Tools/`:
 
-    luac -p ../Core.lua ../Util.lua ../Codec.lua
+    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 

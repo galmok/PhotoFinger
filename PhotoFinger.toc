@@ -17,3 +17,5 @@ Libs\ChatThrottleLib\ChatThrottleLib.lua
 Core.lua
 Util.lua
 Codec.lua
+Image.lua
+Store.lua
