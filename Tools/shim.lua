@@ -86,3 +86,5 @@ end
 function GetTime() return os.clock() end
 function GetBuildInfo() return "12.1.0", 120100, "Release", "2026-10-04", 43000 end
 function debugprofilestop() return os.clock() * 1000 end
+time = os.time
+date = os.date

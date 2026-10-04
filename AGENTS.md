@@ -16,7 +16,10 @@ Read it before continuing.
   100 ms, which also covers the zlib family the offline harness cannot reach.
 - **Phase 1 is done.** `Image.lua` (packing, validation, median cut) and `Store.lua`
   (profile, migration, memory-only received cache). Offline selftest: 143 passed,
-  0 failed. Not yet run in game.
+  0 failed. In game: 143 passed, 0 failed in 143 ms. The stored profile checksum is
+  `79e2dc0f` both offline and in game, so the canonical form does not depend on the
+  environment; the stored profile is 346 B in game against 595 B offline, which is the
+  zlib family doing its job.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from

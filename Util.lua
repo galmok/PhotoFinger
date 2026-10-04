@@ -99,6 +99,28 @@ function Util.Now()
 	return GetTime() * 1000
 end
 
+-- GetTime() resets every session, so anything that outlives a reload needs server time
+function Util.stamp()
+	if _G.time then
+		return math.floor(_G.time())
+	end
+	return math.floor(GetTime())
+end
+
+function Util.formatStamp(stamp)
+	if type(stamp) ~= "number" or stamp <= 0 then
+		return "unknown"
+	end
+	if not _G.date then
+		return tostring(stamp)
+	end
+	local ok, text = pcall(_G.date, "%Y-%m-%d %H:%M", stamp)
+	if not ok or type(text) ~= "string" then
+		return tostring(stamp)
+	end
+	return text
+end
+
 function Util.Bytes(count)
 	if count < 1024 then
 		return string.format("%d B", count)

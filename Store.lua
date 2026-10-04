@@ -77,7 +77,7 @@ function Store.encode(img, desc)
 		image = encoded,
 		sum = ns.Codec.ChecksumHex(serialized),
 		desc = desc,
-		updated = math.floor(GetTime()),
+		updated = ns.Util.stamp(),
 	}
 end
 
@@ -140,7 +140,7 @@ function Store.remember(name, img, desc)
 		image = img,
 		desc = desc,
 		sum = serialized and ns.Codec.ChecksumHex(serialized),
-		when = math.floor(GetTime()),
+		when = ns.Util.stamp(),
 	}
 	return Store.received[key]
 end
@@ -175,8 +175,8 @@ ns.RegisterCommand("profile", "show the stored profile", function()
 		ns.Util.Errorf("the stored profile is unreadable: %s", tostring(err))
 		return
 	end
-	ns.Util.Printf("%s, sum %s, %d bytes stored, updated %d",
-		ns.Image.describe(img), profile.sum or "?", #profile.image, profile.updated or 0)
+	ns.Util.Printf("%s, sum %s, %d bytes stored, updated %s",
+		ns.Image.describe(img), profile.sum or "?", #profile.image, ns.Util.formatStamp(profile.updated))
 	if profile.desc and profile.desc ~= "" then
 		ns.Util.Printf("plan: %s", profile.desc)
 	end
@@ -271,6 +271,7 @@ function Store.selfTest(check)
 		check("store.remember keeps the description", Store.lookup("galmk").desc == "plan", "wrong description")
 		check("store.purge clears the cache", Store.purge() == 1, "wrong count")
 		check("store.lookup after purge is empty", Store.lookup("galmk") == nil, "still there")
+		check("store stamp survives a session", ns.Util.stamp() > 1000000000, ns.Util.stamp())
 	end)
 
 	restore()

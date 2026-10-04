@@ -14,6 +14,8 @@ globals = {
 	"GetTime",
 	"GetBuildInfo",
 	"debugprofilestop",
+	"time",
+	"date",
 	"UnitName",
 	"AreOutgoingAddonChatMessagesRestricted",
 	"C_ChatInfo",
