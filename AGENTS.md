@@ -20,6 +20,11 @@ Read it before continuing.
   `79e2dc0f` both offline and in game, so the canonical form does not depend on the
   environment; the stored profile is 346 B in game against 595 B offline, which is the
   zlib family doing its job.
+- **Phase 2 is done offline.** `Comm.lua` implements protocol v2, the responder and
+  requester state machines, the policy gate, the combat gate and `/pf inject`. Offline:
+  179 passed, 0 failed, and `/pf inject round keep` followed by `/pf who` and `/pf stats`
+  shows a full 6 frame, 554 byte transfer. Not yet run in game, so the ChatThrottleLib
+  and `CHAT_MSG_ADDON_LOGGED` paths are still unverified.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -150,15 +155,41 @@ scope creep and another download gate).
 
 ## Protocol v2
 
-- Printable `key=value` control frames; binary payload in data frames.
-- Opcodes: `Q` query, `S` start, `H` header, `D` data, `T` text, `N` not-ok, `K` ok.
-  Field lists still to be written down in phase 3.
-- Header carries `v=`, `w=`, `h=`, `fmt=`, `sum=`, `n=`, `len=` - self-describing, so a
-  future format change is a new value, not a protocol break.
-- Capability handshake: exchange `LibCompress.COMPRESS_CAPABILITY`, compress with the
-  lower of the two. Capability 1 is the floor.
-- Limits: 64 KB payload, 1024 chunks, at most 2 concurrent inbound transfers, 30 second
-  timeout, per-sender reply cooldown, duplicate suppression by checksum.
+- Prefix `PhotoFinger` (11 characters), whisper only. Every frame goes through
+  ChatThrottleLib at `BULK` with a per-peer `queueName` of `PhotoFinger:<name>`. CTL
+  **errors** above 255 bytes, so assert the length locally before calling.
+- Data frames are compact binary: `D` + 8 byte transfer id + 2 byte chunk index + payload.
+  Overhead is 11 bytes, so a chunk carries at most 244 bytes. The index is a **base 255
+  pair** (`floor((i-1)/255)+1`, `((i-1)%255)+1`), not a big endian integer: a plain
+  16 bit index puts a literal NUL in the high byte of every frame under 256 chunks, and
+  NUL is illegal on the addon channel. This only showed up in the harness.
+- Control frames are printable: `<OP> v=2 t=<id>[ k=v]...`. One byte opcode, single
+  space separated fields. `T` is the exception: everything after the fields is free text.
+- Opcodes and their fields:
+  - `Q v=2 t=<id> c=<cap>[ p=1]` - request; `p=1` asks for the `.plan` text only.
+  - `S v=2 t=<id> c=<cap> n=<chunks> len=<bytes>` - responder accepts and announces size.
+  - `H v=2 t=<id> w= h= fmt= sum= n= len= c= p=` - image header, ahead of the chunks;
+    `p=` is the number of `T` pieces that follow, so completion needs all chunks and all
+    plan pieces.
+  - `D<id><index><payload>` - one chunk.
+  - `T v=2 t=<id> i=<piece> <text>` - `.plan`. 512 characters does not fit in one 255
+    byte message, so the plan is split into pieces of at most 200 characters.
+  - `K v=2 t=<id>` - complete, checksum verified.
+  - `N v=2 t=<id> r=<reason>` - refuse or abort.
+- Reasons: `busy policy combat locked size version rate sum timeout unknown`.
+- `emit` is the single choke point and asserts, in order: length, no NUL, not locked
+  down, internal limiter. The lockdown check lives there rather than in the transport so
+  it still holds when the transport is replaced by the harness.
+- Flow: `Q` -> `S` -> `H` -> `D`* -> `T`; the requester runs `fcs32` over the
+  concatenated chunk payloads and answers `K`, or `N r=sum`. A `T` whose image fails is
+  discarded.
+- Payload bytes are `Encode(Compress(Image.serialize(img), min(both capabilities),
+  "auto"))` through the addon encode table. Capability 1 is the floor; `c=` carries
+  `LibCompress.COMPRESS_CAPABILITY`.
+- Limits: 64 KB payload, 1024 chunks, 2 concurrent inbound transfers, 30 second timeout,
+  2 second per sender reply cooldown, duplicate suppression by checksum.
+- `Comm.transport` is replaceable, which is what lets the whole state machine run in the
+  offline harness and under `/pf inject` with a single account.
 - Policy: request/response only, unsolicited `H`/`D`/`T` dropped unless a request is
   outstanding. Default responder set party + raid + guild + friends, configurable from
   friends-only to everyone.
@@ -186,8 +217,9 @@ scope creep and another download gate).
 1. **done** - `Image` (packing, validation, median cut) and `Store` (profile, migration,
    memory-only received cache), `/pf profile`, `/pf testcard`, `/pf purge`. Selftest is
    now a suite registry: 143 checks offline, 0 failed.
-2. `Comm` v2, combat gate, `/pf inject` harness so protocol paths are testable with one
-   account.
+2. **done offline** - `Comm` v2, combat gate, `/pf inject` with eight scenarios
+   (`round plan corrupt truncated oversize unsolicited locked limiter`), `/pf stats`,
+   `/pf policy`, `/pf request`, `/pf plan`, `/pf who`.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
    purge.
@@ -218,7 +250,7 @@ the packager.
 
 Offline, from `Tools/`:
 
-    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua
+    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
@@ -232,9 +264,9 @@ explicitly, and integer division `/` yields a float. Both are worth catching her
 do not loosen the harness.
 
 In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partial-data
-paths, a two-account request/round-trip run with `/pf stats` chunk counters, and a
-`/reload` persistence check. Run LibCompress' own `/lctest` before touching anything
-above phase 0.
+paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
+request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
+Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 ## Resuming after a compaction
 

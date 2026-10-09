@@ -19,7 +19,7 @@ assert(LibStub and LibStub:GetLibrary("LibCompress", true), "LibCompress did not
 local root = os.getenv("PHOTOFINGER") or ".."
 
 local ns = {}
-for _, file in ipairs({ "Core.lua", "Util.lua", "Codec.lua", "Image.lua", "Store.lua" }) do
+for _, file in ipairs({ "Core.lua", "Util.lua", "Codec.lua", "Image.lua", "Store.lua", "Comm.lua" }) do
 	local chunk, loadError = loadfile(root .. "/" .. file)
 	assert(chunk, loadError)("PhotoFinger", ns)
 end
@@ -29,4 +29,7 @@ ns.addon.Dispatch("ADDON_LOADED", "PhotoFinger")
 SlashCmdList["PHOTOFINGER"]("")
 SlashCmdList["PHOTOFINGER"]("testcard 32")
 SlashCmdList["PHOTOFINGER"]("profile")
+SlashCmdList["PHOTOFINGER"]("inject round keep")
+SlashCmdList["PHOTOFINGER"]("who")
+SlashCmdList["PHOTOFINGER"]("stats")
 SlashCmdList["PHOTOFINGER"]("selftest")

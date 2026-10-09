@@ -19,3 +19,4 @@ Util.lua
 Codec.lua
 Image.lua
 Store.lua
+Comm.lua

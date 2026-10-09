@@ -29,6 +29,18 @@ SlashCmdList = {}
 DEFAULT_CHAT_FRAME = { AddMessage = function(self, text) print(text) end }
 C_ChatInfo = { RegisterAddonMessagePrefix = function(prefix) return true end }
 
+-- the harness has no roster and no timer: policy is overridden by the inject
+-- scenarios, and timeouts are exercised in game
+C_Timer = { After = function(delay, callback) end, NewTicker = function(delay, callback) end }
+C_FriendList = { GetFriendInfo = function(name) return nil end }
+function IsInRaid() return false end
+function IsInParty() return false end
+function IsInGuild() return false end
+function GetNumGroupMembers() return 0 end
+function GetNumGuildMembers() return 0 end
+function GetGuildRosterInfo(index) return nil end
+function UnitName(unitId) return nil end
+
 -- Lua 5.1 reads patterns as C strings and truncates them at an embedded NUL, while
 -- modern Lua does not. Emulate the old behaviour so pattern bugs fail here too.
 do

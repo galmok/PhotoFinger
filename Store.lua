@@ -129,6 +129,19 @@ function Store.description()
 	return profile and profile.desc
 end
 
+function Store.setting(key, default)
+	local settings = Store.init().settings
+	if settings[key] == nil then
+		return default
+	end
+	return settings[key]
+end
+
+function Store.setSetting(key, value)
+	Store.init().settings[key] = value
+	return value
+end
+
 function Store.remember(name, img, desc)
 	local key = Store.key(name)
 	if not key then
@@ -265,11 +278,16 @@ function Store.selfTest(check)
 		end
 		check("migration clears the old variable", _G.PhotofingerSavedBitmapData == nil, "still set")
 
+		local existing = 0
+		for _ in pairs(Store.received) do
+			existing = existing + 1
+		end
+
 		Store.remember("Galmk", card, "plan")
 		check("store.lookup is case insensitive", Store.lookup("galmk") ~= nil, "not found")
 		check("store.lookup trims", Store.lookup("  GALMK  ") ~= nil, "not found")
 		check("store.remember keeps the description", Store.lookup("galmk").desc == "plan", "wrong description")
-		check("store.purge clears the cache", Store.purge() == 1, "wrong count")
+		check("store.purge clears the cache", Store.purge() == existing + 1, Store.purge() .. " of " .. (existing + 1))
 		check("store.lookup after purge is empty", Store.lookup("galmk") == nil, "still there")
 		check("store stamp survives a session", ns.Util.stamp() > 1000000000, ns.Util.stamp())
 	end)
