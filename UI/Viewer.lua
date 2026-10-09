@@ -8,12 +8,14 @@ local MAX_ZOOM = 16
 local DEFAULT_ZOOM = 8
 local POOL_CAP = 4096
 local PADDING = 12
+local HEADER = 26
+local FOOTER = 46
 
 Viewer.MIN_ZOOM = MIN_ZOOM
 Viewer.MAX_ZOOM = MAX_ZOOM
 Viewer.POOL_CAP = POOL_CAP
 
-local frame, content, label, planLine, statusLine, zoomButton
+local frame, content, title, planLine, statusLine, zoomInButton, zoomOutButton
 local textures = {}
 local poolSize = 0
 local zoom = DEFAULT_ZOOM
@@ -80,6 +82,14 @@ local function releaseFrom(index)
 	end
 end
 
+local function refreshZoomButtons()
+	if not zoomInButton then
+		return
+	end
+	zoomInButton:SetEnabled(zoom < MAX_ZOOM)
+	zoomOutButton:SetEnabled(zoom > MIN_ZOOM)
+end
+
 local function build()
 	if frame then
 		return
@@ -89,6 +99,7 @@ local function build()
 	frame:SetSize(300, 300)
 	frame:SetPoint("CENTER")
 	frame:SetMovable(true)
+	frame:SetClampedToScreen(true)
 	frame:EnableMouse(true)
 	frame:EnableMouseWheel(true)
 	frame:RegisterForDrag("LeftButton")
@@ -101,40 +112,50 @@ local function build()
 		insets = { left = 6, right = 6, top = 6, bottom = 6 },
 	})
 
+	-- the image area is bounded by a header band and a footer band, so nothing
+	-- ever lands on top of the picture
 	content = CreateFrame("Frame", nil, frame)
-	content:SetPoint("TOPLEFT", PADDING, -PADDING)
-	content:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + 34)
+	content:SetPoint("TOPLEFT", PADDING, -(PADDING + HEADER))
+	content:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + FOOTER)
 
-	label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	label:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 20)
+	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	title:SetPoint("BOTTOMLEFT", PADDING + 2, -(PADDING + 2))
+	title:SetPoint("BOTTOMRIGHT", -(PADDING + 34), -(PADDING + 2))
+	title:SetJustifyH("LEFT")
+	title:SetWordWrap(false)
 
-	planLine = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 6)
-	planLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 6)
-	planLine:SetJustifyH("LEFT")
-	planLine:SetWordWrap(false)
-
-	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 20)
-
-	zoomButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	zoomButton:SetSize(72, 22)
-	zoomButton:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + 42)
-	zoomButton:SetText("Zoom")
-	zoomButton:SetScript("OnClick", function()
-		Viewer.setZoom(zoom + 1)
-	end)
-
-	local closeButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	closeButton:SetSize(52, 22)
-	closeButton:SetPoint("BOTTOMRIGHT", zoomButton, "BOTTOMLEFT", 6, 0)
-	closeButton:SetText("Close")
+	local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+	closeButton:SetSize(26, 26)
+	closeButton:SetPoint("TOPRIGHT", -(PADDING + 2), -(PADDING + 2))
 	closeButton:SetScript("OnClick", function()
 		Viewer.close()
 	end)
 
+	zoomOutButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	zoomOutButton:SetSize(28, 22)
+	zoomOutButton:SetPoint("BOTTOMLEFT", PADDING, PADDING + 24)
+	zoomOutButton:SetText("-")
+	zoomOutButton:SetScript("OnClick", Viewer.zoomOut)
+
+	zoomInButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	zoomInButton:SetSize(28, 22)
+	zoomInButton:SetPoint("BOTTOMLEFT", zoomOutButton, "BOTTOMRIGHT", 4, 0)
+	zoomInButton:SetText("+")
+	zoomInButton:SetScript("OnClick", Viewer.zoomIn)
+
+	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 26)
+
+	planLine = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 4)
+	planLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 4)
+	planLine:SetJustifyH("LEFT")
+	planLine:SetWordWrap(false)
+
+	-- the wheel zooms; paging stays on /pf next and /pf prev, because one wheel
+	-- cannot serve both without the user guessing which one it is
 	frame:SetScript("OnMouseWheel", function(_, delta)
-		Viewer.step(delta > 0 and 1 or -1)
+		Viewer.setZoom(zoom + (delta > 0 and 1 or -1))
 	end)
 end
 
@@ -142,7 +163,7 @@ end
 -- grip: SetResizable alone would not give one, and a resized frame would clip the
 -- content, which is anchored to the frame, not scaled with it.
 local function fit(w, h)
-	frame:SetSize(w * zoom + PADDING * 2, h * zoom + PADDING * 2 + 34)
+	frame:SetSize(w * zoom + PADDING * 2, h * zoom + PADDING * 2 + HEADER + FOOTER)
 end
 
 local function paint(img)
@@ -218,10 +239,11 @@ function Viewer.showEntry(entry)
 
 	shown = entry
 	shownIndex = Viewer.indexOf(entry)
-	label:SetText(entry.name or "")
+	title:SetText(entry.name or "")
 	planLine:SetText(entry.desc or "")
 	statusLine:SetText(string.format("%s  %dx zoom  %d runs",
 		ns.Image.describe(entry.image), zoom, runCount))
+	refreshZoomButtons()
 
 	frame:Show()
 	return true
@@ -242,6 +264,7 @@ function Viewer.setZoom(value)
 		return
 	end
 	zoom = value
+	refreshZoomButtons()
 
 	if shown then
 		local ok, runCount = paint(shown.image)
@@ -255,6 +278,19 @@ end
 
 function Viewer.zoom()
 	return zoom
+end
+
+function Viewer.zoomIn()
+	Viewer.setZoom(zoom + 1)
+end
+
+function Viewer.zoomOut()
+	Viewer.setZoom(zoom - 1)
+end
+
+-- the window itself, so the Browser and the inspect surface can raise or reuse it
+function Viewer.frame()
+	return frame
 end
 
 function Viewer.step(delta)
@@ -456,6 +492,27 @@ function Viewer.selfTest(check)
 	check("viewer/a smaller image is accepted", Viewer.showEntry(
 		{ name = "Small", image = ns.Image.testCard(4, 4), desc = "" }) == true, "rejected")
 	check("viewer/a smaller image reuses the pool", Viewer.poolSize() == poolBefore, Viewer.poolSize())
+
+	-- the controls the user actually touches. SetScript stores the handler on the
+	-- widget, so the harness can invoke the wheel exactly as the client would
+	local window = Viewer.frame()
+	Viewer.setZoom(8)
+	local wheelZoom = Viewer.zoom()
+	window.OnMouseWheel(window, 1)
+	check("viewer/the wheel zooms in", Viewer.zoom() == wheelZoom + 1, Viewer.zoom())
+	window.OnMouseWheel(window, -1)
+	check("viewer/the wheel zooms out", Viewer.zoom() == wheelZoom, Viewer.zoom())
+	Viewer.zoomIn()
+	check("viewer/the plus button zooms in", Viewer.zoom() == wheelZoom + 1, Viewer.zoom())
+	Viewer.zoomOut()
+	Viewer.zoomOut()
+	check("viewer/the minus button zooms out", Viewer.zoom() == wheelZoom - 1, Viewer.zoom())
+	Viewer.setZoom(Viewer.MAX_ZOOM)
+	Viewer.zoomIn()
+	check("viewer/zoom in stops at the ceiling", Viewer.zoom() == Viewer.MAX_ZOOM, Viewer.zoom())
+	Viewer.setZoom(Viewer.MIN_ZOOM)
+	Viewer.zoomOut()
+	check("viewer/zoom out stops at the floor", Viewer.zoom() == Viewer.MIN_ZOOM, Viewer.zoom())
 
 	check("viewer/an entry with no image is refused",
 		Viewer.showEntry({ name = "Bare" }) == nil, "accepted")

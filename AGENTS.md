@@ -36,10 +36,12 @@ Read it before continuing.
   for that card, so the run computation does not depend on the environment. Close works,
   the zoom button enlarges, the name and `.plan` lines render.
   `UI/Browser` has not been started.
-- **Known Viewer gap, not yet fixed:** the `Zoom` button only steps **up** and
-  saturates at `MAX_ZOOM`, so there is no discoverable way to shrink the window. The
-  mouse wheel does work (`EnableMouseWheel`), but nothing advertises it. Needs a
-  `+`/`-` pair or a cycling button.
+- **First Viewer round-trip fixes applied.** The `Zoom` button only stepped **up** and
+  saturated at `MAX_ZOOM`, and the mouse wheel was wired to `Viewer.step` (next/prev
+  paging) instead of zoom - with one entry in the cache `step` returns early, so the
+  wheel looked dead. The window now has a `-`/`+` pair, a title-bar close button, header
+  and footer bands that keep the controls off the image, and the wheel zooms.
+  Offline: 228 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -134,8 +136,8 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
   `abortAll` `flushQueued` `pending` `transport` (replaceable) `stats` `capability`
   `scenarios` `limits`.
 - `UI/Viewer.lua` - `ns.Viewer`: `runs` `show` `showProfile` `showEntry` `close`
-  `isOpen` `current` `step` `setZoom` `zoom` `receivedOrder` `indexOf` `poolSize`,
-  plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
+  `isOpen` `current` `step` `setZoom` `zoom` `zoomIn` `zoomOut` `frame` `receivedOrder`
+  `indexOf` `poolSize`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
@@ -225,6 +227,15 @@ image, store, comm, viewer.
   anchored to the frame rather than scaled.
 - `showEntry` refuses while `ns.addon.Locked()` is true, which keeps frame creation out
   of the combat lockdown path.
+- Layout: a **header band** (name at the left, close button at the right) above the image
+  and a **footer band** (`-`/`+`, status line, `.plan` line) below it. `HEADER` and
+  `FOOTER` are those band heights and `fit` adds both to the frame height, so no control
+  can ever land on the picture. The first build put the buttons in the same 34 px strip
+  as the two text lines and they sat on top of the icon.
+- The wheel **zooms**; paging is `/pf next` and `/pf prev` only. One wheel cannot do both
+  without the user guessing which one it is.
+- `zoomIn`/`zoomOut` are public so the buttons, the wheel and a future Browser toolbar
+  all go through the same clamp, and the harness can call them directly.
 
 ## Protocol v2
 
@@ -398,7 +409,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `222 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `228 passed, 0 failed`. If it does not, fix that before anything else.
 Phase 3 is next: run `/pf selftest` and `/pf view` in game to confirm the Viewer
 geometry, then `UI/Browser`. The open item before a release is a real two-account
 `/pf request` run.

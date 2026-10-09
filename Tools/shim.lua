@@ -85,6 +85,7 @@ local widgetMethods = {
 	SetColorTexture = true, SetTexture = true, SetDrawLayer = true,
 	SetText = true, GetText = true, SetJustifyH = true, SetWordWrap = true,
 	SetBackdrop = true, SetMovable = true, SetResizable = true, SetResizeBounds = true,
+	SetClampedToScreen = true, SetEnabled = true, IsEnabled = true,
 	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true,
 	StartMoving = true, StopMovingOrSizing = true,
 }
