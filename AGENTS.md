@@ -22,9 +22,10 @@ Read it before continuing.
   zlib family doing its job.
 - **Phase 2 is done offline.** `Comm.lua` implements protocol v2, the responder and
   requester state machines, the policy gate, the combat gate and `/pf inject`. Offline:
-  179 passed, 0 failed, and `/pf inject round keep` followed by `/pf who` and `/pf stats`
-  shows a full 6 frame, 554 byte transfer. Not yet run in game, so the ChatThrottleLib
-  and `CHAT_MSG_ADDON_LOGGED` paths are still unverified.
+  188 passed, 0 failed, and `/pf inject round keep` followed by `/pf who` and `/pf stats`
+  shows a full 6 frame, 554 byte transfer (5 frames, 381 B in game, because the zlib
+  family fits the payload in one chunk). The ChatThrottleLib and
+  `CHAT_MSG_ADDON_LOGGED` paths are still unverified in game.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -267,6 +268,12 @@ In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partia
 paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
 request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
+
+Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
+the selftest runs every scenario twice - once with an empty cache and once with a
+PhotoFinger already in it. The second pass is what catches assertions written as "the
+cache is empty" instead of "this transfer added nothing", which is exactly the bug that
+only showed up in game.
 
 ## Resuming after a compaction
 
