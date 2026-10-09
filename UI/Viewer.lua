@@ -1,0 +1,502 @@
+local _, ns = ...
+
+local Viewer = {}
+ns.Viewer = Viewer
+
+local MIN_ZOOM = 1
+local MAX_ZOOM = 16
+local DEFAULT_ZOOM = 8
+local POOL_CAP = 4096
+local PADDING = 12
+
+Viewer.MIN_ZOOM = MIN_ZOOM
+Viewer.MAX_ZOOM = MAX_ZOOM
+Viewer.POOL_CAP = POOL_CAP
+
+local frame, content, label, planLine, statusLine, zoomButton
+local textures = {}
+local poolSize = 0
+local zoom = DEFAULT_ZOOM
+local shown = nil
+local shownIndex = 0
+
+--------------------------------------------------------------------------------
+-- run length encoding
+
+-- Consecutive same colour pixels in a row become one texture. Runs never span a
+-- row, and transparent pixels produce nothing at all, which is what keeps a
+-- 64x64 image inside a sane texture count.
+function Viewer.runs(img)
+	local runs = {}
+	local count = 0
+	for y = 0, img.h - 1 do
+		local rowStart = y * img.w
+		local x = 0
+		while x < img.w do
+			local r, g, b = ns.Image.colorAt(img, rowStart + x + 1)
+			if not r then
+				x = x + 1
+			else
+				local length = 1
+				while x + length < img.w do
+					local r2, g2, b2 = ns.Image.colorAt(img, rowStart + x + length + 1)
+					if r2 ~= r or g2 ~= g or b2 ~= b then
+						break
+					end
+					length = length + 1
+				end
+				count = count + 1
+				runs[count] = { x = x, y = y, w = length, r = r, g = g, b = b }
+				x = x + length
+			end
+		end
+	end
+	return runs, count
+end
+
+--------------------------------------------------------------------------------
+-- widgets
+
+local function acquireTexture(index)
+	if textures[index] then
+		return textures[index]
+	end
+	if poolSize >= POOL_CAP then
+		return nil
+	end
+	poolSize = poolSize + 1
+	textures[poolSize] = content:CreateTexture(nil, "ARTWORK")
+	textures[poolSize]:SetDrawLayer("ARTWORK")
+	return textures[poolSize]
+end
+
+local function releaseFrom(index)
+	for i = index, poolSize do
+		local texture = textures[i]
+		if texture then
+			texture:Hide()
+			texture:ClearAllPoints()
+		end
+	end
+end
+
+local function build()
+	if frame then
+		return
+	end
+
+	frame = CreateFrame("Frame", "PhotoFingerViewer", UIParent, "BackdropTemplate")
+	frame:SetSize(300, 300)
+	frame:SetPoint("CENTER")
+	frame:SetMovable(true)
+	frame:EnableMouse(true)
+	frame:EnableMouseWheel(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", frame.StartMoving)
+	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+	frame:SetBackdrop({
+		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+		edgeSize = 12,
+		insets = { left = 6, right = 6, top = 6, bottom = 6 },
+	})
+
+	content = CreateFrame("Frame", nil, frame)
+	content:SetPoint("TOPLEFT", PADDING, -PADDING)
+	content:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + 34)
+
+	label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	label:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 20)
+
+	planLine = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 6)
+	planLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 6)
+	planLine:SetJustifyH("LEFT")
+	planLine:SetWordWrap(false)
+
+	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 20)
+
+	zoomButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	zoomButton:SetSize(72, 22)
+	zoomButton:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + 42)
+	zoomButton:SetText("Zoom")
+	zoomButton:SetScript("OnClick", function()
+		Viewer.setZoom(zoom + 1)
+	end)
+
+	local closeButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	closeButton:SetSize(52, 22)
+	closeButton:SetPoint("BOTTOMRIGHT", zoomButton, "BOTTOMLEFT", 6, 0)
+	closeButton:SetText("Close")
+	closeButton:SetScript("OnClick", function()
+		Viewer.close()
+	end)
+
+	frame:SetScript("OnMouseWheel", function(_, delta)
+		Viewer.step(delta > 0 and 1 or -1)
+	end)
+end
+
+-- The frame sizes itself to the image at the current zoom. There is no resize
+-- grip: SetResizable alone would not give one, and a resized frame would clip the
+-- content, which is anchored to the frame, not scaled with it.
+local function fit(w, h)
+	frame:SetSize(w * zoom + PADDING * 2, h * zoom + PADDING * 2 + 34)
+end
+
+local function paint(img)
+	local runs, count = Viewer.runs(img)
+	if count > poolSize and count > POOL_CAP then
+		return false, count
+	end
+
+	for i = 1, count do
+		local run = runs[i]
+		local texture = acquireTexture(i)
+		if not texture then
+			-- hide everything, including what was already placed: half an image on
+			-- screen is worse than none
+			releaseFrom(1)
+			return false, count
+		end
+		texture:ClearAllPoints()
+		texture:SetColorTexture(run.r / 255, run.g / 255, run.b / 255, 1)
+		texture:SetSize(run.w * zoom, zoom)
+		texture:SetPoint("BOTTOMLEFT", content, "TOPLEFT", run.x * zoom, -(run.y + 1) * zoom)
+		texture:Show()
+	end
+
+	releaseFrom(count + 1)
+	return true, count
+end
+
+--------------------------------------------------------------------------------
+-- public
+
+function Viewer.isOpen()
+	return frame ~= nil and frame:IsShown()
+end
+
+function Viewer.current()
+	return shown
+end
+
+function Viewer.show(name)
+	local entry = ns.Store.lookup(name)
+	if not entry then
+		return nil, "nothing received from " .. tostring(name)
+	end
+	return Viewer.showEntry(entry)
+end
+
+function Viewer.showProfile()
+	local img = ns.Store.profileImage()
+	if not img then
+		return nil, "no profile stored"
+	end
+	return Viewer.showEntry({ name = "You", image = img, desc = ns.Store.description() })
+end
+
+function Viewer.showEntry(entry)
+	if not entry or not entry.image then
+		return nil, "that PhotoFinger has no image"
+	end
+	if ns.addon.Locked() then
+		return nil, "the client is not accepting addon messages right now"
+	end
+
+	build()
+
+	local ok, runCount = paint(entry.image)
+	if not ok then
+		ns.Util.Errorf("that image needs %d textures, the pool holds %d.", runCount, POOL_CAP)
+		return nil, "too many runs"
+	end
+
+	fit(entry.image.w, entry.image.h)
+
+	shown = entry
+	shownIndex = Viewer.indexOf(entry)
+	label:SetText(entry.name or "")
+	planLine:SetText(entry.desc or "")
+	statusLine:SetText(string.format("%s  %dx zoom  %d runs",
+		ns.Image.describe(entry.image), zoom, runCount))
+
+	frame:Show()
+	return true
+end
+
+function Viewer.setZoom(value)
+	if type(value) ~= "number" then
+		return
+	end
+	value = math.floor(value)
+	if value < MIN_ZOOM then
+		value = MIN_ZOOM
+	end
+	if value > MAX_ZOOM then
+		value = MAX_ZOOM
+	end
+	if value == zoom then
+		return
+	end
+	zoom = value
+
+	if shown then
+		local ok, runCount = paint(shown.image)
+		if ok then
+			fit(shown.image.w, shown.image.h)
+			statusLine:SetText(string.format("%s  %dx zoom  %d runs",
+				ns.Image.describe(shown.image), zoom, runCount))
+		end
+	end
+end
+
+function Viewer.zoom()
+	return zoom
+end
+
+function Viewer.step(delta)
+	if not shown then
+		return
+	end
+	local order = Viewer.receivedOrder()
+	if #order < 2 then
+		return
+	end
+	shownIndex = shownIndex + (delta > 0 and 1 or -1)
+	if shownIndex < 1 then
+		shownIndex = #order
+	end
+	if shownIndex > #order then
+		shownIndex = 1
+	end
+	Viewer.showEntry(order[shownIndex])
+end
+
+function Viewer.receivedOrder()
+	local order = {}
+	for _, entry in pairs(ns.Store.received) do
+		if entry.image then
+			order[#order + 1] = entry
+		end
+	end
+	table.sort(order, function(a, b)
+		if a.when == b.when then
+			return (a.name or "") < (b.name or "")
+		end
+		return (a.when or 0) > (b.when or 0)
+	end)
+	return order
+end
+
+-- 0 when the entry is not a received one, e.g. the local profile
+function Viewer.indexOf(entry)
+	local order = Viewer.receivedOrder()
+	for i = 1, #order do
+		if order[i] == entry then
+			return i
+		end
+	end
+	return 0
+end
+
+function Viewer.poolSize()
+	return poolSize
+end
+
+function Viewer.close()
+	if frame then
+		frame:Hide()
+	end
+	shown = nil
+end
+
+--------------------------------------------------------------------------------
+-- commands
+
+ns.RegisterCommand("view", "show a received PhotoFinger, or your own profile", function(input)
+	if input == "" or input == "me" then
+		local ok, why = Viewer.showProfile()
+		if not ok then
+			ns.Util.Errorf("%s", tostring(why))
+		end
+		return
+	end
+	local ok, why = Viewer.show(input)
+	if not ok then
+		ns.Util.Errorf("%s", tostring(why))
+	end
+end)
+
+ns.RegisterCommand("zoom", "set the pixel size, 1 to 16", function(input)
+	local value = tonumber(input)
+	if not value then
+		ns.Util.Printf("zoom is %d (range %d to %d).", zoom, MIN_ZOOM, MAX_ZOOM)
+		return
+	end
+	Viewer.setZoom(value)
+end)
+
+ns.RegisterCommand("next", "show the next received PhotoFinger", function()
+	Viewer.step(1)
+end)
+
+ns.RegisterCommand("prev", "show the previous received PhotoFinger", function()
+	Viewer.step(-1)
+end)
+
+--------------------------------------------------------------------------------
+-- checks
+
+function Viewer.selfTest(check)
+	local flat = ns.Image.new(8, 4, "pal8")
+	ns.Image.setPalette(flat, { { 10, 20, 30 } })
+	for i = 1, 32 do
+		ns.Image.setIndex(flat, i, 1)
+	end
+	local runs, count = Viewer.runs(flat)
+	check("viewer/flat image is one run per row", count == 4, count)
+	check("viewer/flat run spans the row", runs[1].w == 8 and runs[1].x == 0, runs[1].w)
+	check("viewer/flat runs are stacked", runs[4].y == 3, runs[4].y)
+
+	local stripes = ns.Image.new(8, 2, "pal8")
+	ns.Image.setPalette(stripes, { { 255, 0, 0 }, { 0, 255, 0 } })
+	for y = 0, 1 do
+		for x = 0, 7 do
+			ns.Image.setIndex(stripes, y * 8 + x + 1, (x % 2) + 1)
+		end
+	end
+	local stripeRuns, stripeCount = Viewer.runs(stripes)
+	check("viewer/alternating pixels give one run per pixel", stripeCount == 16, stripeCount)
+	local spansRow = false
+	for i = 1, stripeCount do
+		if stripeRuns[i].w > 1 then
+			spansRow = true
+		end
+	end
+	check("viewer/alternating runs are single pixels", not spansRow, "a run spans two pixels")
+
+	local empty = ns.Image.new(6, 6, "pal8")
+	local emptyCount = select(2, Viewer.runs(empty))
+	check("viewer/transparent image has no runs", emptyCount == 0, emptyCount)
+
+	local edges = ns.Image.new(4, 2, "pal8")
+	ns.Image.setPalette(edges, { { 1, 2, 3 }, { 4, 5, 6 } })
+	ns.Image.setIndex(edges, 1, 1)
+	ns.Image.setIndex(edges, 2, 1)
+	ns.Image.setIndex(edges, 3, 2)
+	ns.Image.setIndex(edges, 4, 2)
+	ns.Image.setIndex(edges, 5, 2)
+	ns.Image.setIndex(edges, 6, 2)
+	ns.Image.setIndex(edges, 7, 1)
+	ns.Image.setIndex(edges, 8, 1)
+	local edgeRuns, edgeCount = Viewer.runs(edges)
+	check("viewer/row boundary splits a run", edgeCount == 4, edgeCount)
+	check("viewer/the second row starts a new run",
+		edgeRuns[3].x == 0 and edgeRuns[3].y == 1 and edgeRuns[3].w == 2,
+		edgeRuns[3].x .. "," .. edgeRuns[3].y .. "," .. edgeRuns[3].w)
+
+	local crossed = 0
+	for i = 1, edgeCount do
+		if edgeRuns[i].x + edgeRuns[i].w > edges.w then
+			crossed = crossed + 1
+		end
+	end
+	check("viewer/no run crosses the row end", crossed == 0, crossed .. " runs cross")
+
+	local card = ns.Image.testCard(32, 32)
+	local cardRuns, cardCount = Viewer.runs(card)
+	check("viewer/test card stays inside the pool", cardCount <= Viewer.POOL_CAP, cardCount)
+	check("viewer/run count is below the pixel count", cardCount < 32 * 32, cardCount)
+	local covered = 0
+	for i = 1, cardCount do
+		covered = covered + cardRuns[i].w
+	end
+	check("viewer/runs cover every opaque pixel", covered == 32 * 32, covered)
+
+	local noise = ns.Image.new(16, 16, "rgb24")
+	noise.pixels = ns.Util.Noise(16 * 16 * 3, 31337)
+	local noiseCount = select(2, Viewer.runs(noise))
+	check("viewer/noise worst case is one run per pixel", noiseCount == 16 * 16, noiseCount)
+
+	-- this is what POOL_CAP is sized against: a MAX_DIM noise image is the legal
+	-- worst case, and it must still render rather than be refused
+	local worst = ns.Image.new(ns.Image.MAX_DIM, ns.Image.MAX_DIM, "rgb24")
+	worst.pixels = ns.Util.Noise(ns.Image.MAX_DIM * ns.Image.MAX_DIM * 3, 7)
+	local worstCount = select(2, Viewer.runs(worst))
+	check("viewer/the pool covers the worst case at MAX_DIM",
+		worstCount <= Viewer.POOL_CAP, worstCount .. " runs against a pool of " .. Viewer.POOL_CAP)
+
+	check("viewer/zoom starts inside the range",
+		Viewer.zoom() >= Viewer.MIN_ZOOM and Viewer.zoom() <= Viewer.MAX_ZOOM, Viewer.zoom())
+	Viewer.setZoom(-5)
+	check("viewer/zoom clamps low", Viewer.zoom() == Viewer.MIN_ZOOM, Viewer.zoom())
+	Viewer.setZoom(999)
+	check("viewer/zoom clamps high", Viewer.zoom() == Viewer.MAX_ZOOM, Viewer.zoom())
+
+	-- the widget path. The shim only implements the methods the add-on actually
+	-- calls, so a typo here raises instead of silently doing nothing.
+	local entry = { name = "Tester", image = ns.Image.testCard(16, 16), desc = "hello" }
+	local expected = select(2, Viewer.runs(entry.image))
+	local opened = Viewer.showEntry(entry)
+	check("viewer/showEntry opens", opened == true, tostring(opened))
+	check("viewer/the frame is shown", Viewer.isOpen() == true, Viewer.isOpen())
+	check("viewer/the shown entry is remembered", Viewer.current() == entry, tostring(Viewer.current()))
+	check("viewer/the pool grew to the run count", Viewer.poolSize() == expected,
+		Viewer.poolSize() .. " textures against " .. expected .. " runs")
+
+	local poolBefore = Viewer.poolSize()
+	Viewer.setZoom(2)
+	check("viewer/the zoom took", Viewer.zoom() == 2, Viewer.zoom())
+	check("viewer/repainting at another zoom does not grow the pool",
+		Viewer.poolSize() == poolBefore, Viewer.poolSize())
+
+	check("viewer/a smaller image is accepted", Viewer.showEntry(
+		{ name = "Small", image = ns.Image.testCard(4, 4), desc = "" }) == true, "rejected")
+	check("viewer/a smaller image reuses the pool", Viewer.poolSize() == poolBefore, Viewer.poolSize())
+
+	check("viewer/an entry with no image is refused",
+		Viewer.showEntry({ name = "Bare" }) == nil, "accepted")
+
+	-- paging through received entries; the cache is restored afterwards so the
+	-- other suites keep their assumptions about it
+	local saved = {}
+	for key, value in pairs(ns.Store.received) do
+		saved[key] = value
+	end
+	wipe(ns.Store.received)
+	local alpha = ns.Store.remember("Alpha", ns.Image.testCard(4, 4), "a")
+	local beta = ns.Store.remember("Beta", ns.Image.testCard(4, 4), "b")
+	-- stamp() is whole seconds, so two remembers can land in the same one and make
+	-- the ordering check depend on a clock tick; pin them instead
+	alpha.when, beta.when = 1000, 2000
+	local order = Viewer.receivedOrder()
+	check("viewer/received entries are listed", #order == 2, #order)
+	check("viewer/the list is newest first",
+		order[1].name == "Beta" and order[2].name == "Alpha",
+		order[1].name .. " then " .. order[2].name)
+	Viewer.showEntry(order[1])
+	check("viewer/the shown entry is located in the list",
+		Viewer.indexOf(order[1]) == 1, Viewer.indexOf(order[1]))
+	check("viewer/the profile is not in the list", Viewer.indexOf(entry) == 0, Viewer.indexOf(entry))
+	Viewer.step(1)
+	check("viewer/step advances", Viewer.current() == order[2],
+		tostring(Viewer.current() and Viewer.current().name))
+	Viewer.step(-1)
+	check("viewer/step goes back", Viewer.current() == order[1],
+		tostring(Viewer.current() and Viewer.current().name))
+
+	Viewer.close()
+	check("viewer/close hides the frame", Viewer.isOpen() == false, Viewer.isOpen())
+	check("viewer/close clears the shown entry", Viewer.current() == nil, tostring(Viewer.current()))
+
+	wipe(ns.Store.received)
+	for key, value in pairs(saved) do
+		ns.Store.received[key] = value
+	end
+	Viewer.setZoom(8)
+end
+
+ns.RegisterTests("viewer", Viewer.selfTest)

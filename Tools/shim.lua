@@ -74,17 +74,41 @@ do
 	}
 end
 
+-- Deliberately an allowlist: a method the add-on calls that is not listed here
+-- resolves to nil and raises, so a typo in a widget call fails here rather than
+-- silently doing nothing. Add a method when the add-on genuinely starts using it.
 local widgetMethods = {
 	RegisterEvent = true, UnregisterEvent = true, RegisterAllEvents = true,
 	SetScript = true, Show = true, Hide = true, IsShown = true,
+	CreateTexture = true, CreateFontString = true,
+	SetPoint = true, ClearAllPoints = true, SetSize = true, SetWidth = true, SetHeight = true,
+	SetColorTexture = true, SetTexture = true, SetDrawLayer = true,
+	SetText = true, GetText = true, SetJustifyH = true, SetWordWrap = true,
+	SetBackdrop = true, SetMovable = true, SetResizable = true, SetResizeBounds = true,
+	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true,
+	StartMoving = true, StopMovingOrSizing = true,
 }
 
-local function newWidget()
-	return setmetatable({}, {
+local function newWidget(kind)
+	local widget = { shown = true, kind = kind, children = {} }
+	return setmetatable(widget, {
 		__index = function(self, key)
 			if not widgetMethods[key] then return nil end
 			if key == "SetScript" then
 				return function(_, script, handler) rawset(self, script, handler) end
+			elseif key == "Show" then
+				return function(_) self.shown = true end
+			elseif key == "Hide" then
+				return function(_) self.shown = false end
+			elseif key == "IsShown" then
+				return function(_) return self.shown end
+			elseif key == "CreateTexture" or key == "CreateFontString" then
+				return function(_, name, layer, template)
+					local child = newWidget(key)
+					child.parent = self
+					self.children[#self.children + 1] = child
+					return child
+				end
 			end
 			return function() end
 		end,
@@ -92,7 +116,7 @@ local function newWidget()
 end
 
 function CreateFrame(frameType, name, parent, template)
-	return newWidget()
+	return newWidget("Frame")
 end
 
 function GetTime() return os.clock() end
