@@ -918,6 +918,10 @@ local function capture(peer, fields)
 end
 
 local function runScenario(scenario, profile)
+	-- every scenario starts from a clean slate; simulate puts back whatever was
+	-- there afterwards, so a kept PhotoFinger from an earlier run survives
+	ns.Store.received[lower(SIM_PEER)] = nil
+
 	if scenario == "locked" then
 		local before = #simSent
 		ns.addon.Dispatch("PLAYER_REGEN_DISABLED")
@@ -933,7 +937,9 @@ local function runScenario(scenario, profile)
 	end
 
 	if scenario == "limiter" then
-		local savedBypass = limiter.bypass
+		local savedTokens, savedAt = limiter.tokens, limiter.at
+		limiter.tokens = 8
+		limiter.at = GetTime()
 		limiter.bypass = false
 		local accepted = 0
 		for _ = 1, 30 do
@@ -942,11 +948,12 @@ local function runScenario(scenario, profile)
 			end
 		end
 		limiter.bypass = savedBypass
+		limiter.tokens, limiter.at = savedTokens, savedAt
 		if accepted >= 30 then
 			return "the limiter never pushed back"
 		end
-		if accepted == 0 then
-			return "the limiter blocked everything"
+		if accepted < 8 then
+			return "the limiter only let " .. accepted .. " through, expected at least the 8 token bucket"
 		end
 		return true
 	end
@@ -1272,6 +1279,16 @@ function Comm.selfTest(check)
 		local ok, detail = Comm.simulate(scenario)
 		check("comm/inject " .. scenario, ok, detail)
 	end
+
+	-- the same scenarios with a PhotoFinger already sitting in the received cache,
+	-- which is what /pf inject round keep leaves behind
+	local kept = Comm.simulate("round", true)
+	check("comm/inject round keep", kept, "could not seed the cache")
+	for _, scenario in ipairs(Comm.scenarios) do
+		local ok, detail = Comm.simulate(scenario)
+		check("comm/inject cached " .. scenario, ok, detail)
+	end
+	ns.Store.received[lower(SIM_PEER)] = nil
 
 	Comm.transport = savedTransport
 	Comm.stats = savedStats
