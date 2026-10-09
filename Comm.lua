@@ -1124,8 +1124,10 @@ function Comm.simulate(scenario, keep)
 	local savedTransport = Comm.transport
 	local savedAllowed = Comm.allowed
 	local savedSent = simSent
+	local savedSums = recentSums
 
 	Comm.stats = freshStats()
+	recentSums = {}
 	limiter.bypass = true
 	simSent = {}
 	Comm.transport = function(target, message)
@@ -1146,10 +1148,14 @@ function Comm.simulate(scenario, keep)
 	if keep then
 		mergeStats(savedStats, Comm.stats)
 		Comm.stats = savedStats
+		for sum, when in pairs(recentSums) do
+			savedSums[sum] = when
+		end
 	else
 		Comm.stats = savedStats
 		ns.Store.received[lower(SIM_PEER)] = savedReceived
 	end
+	recentSums = savedSums
 
 	if not ok then
 		return false, tostring(result)
