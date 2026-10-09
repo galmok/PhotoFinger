@@ -20,12 +20,14 @@ Read it before continuing.
   `79e2dc0f` both offline and in game, so the canonical form does not depend on the
   environment; the stored profile is 346 B in game against 595 B offline, which is the
   zlib family doing its job.
-- **Phase 2 is done offline.** `Comm.lua` implements protocol v2, the responder and
-  requester state machines, the policy gate, the combat gate and `/pf inject`. Offline:
-  188 passed, 0 failed, and `/pf inject round keep` followed by `/pf who` and `/pf stats`
-  shows a full 6 frame, 554 byte transfer (5 frames, 381 B in game, because the zlib
-  family fits the payload in one chunk). The ChatThrottleLib and
-  `CHAT_MSG_ADDON_LOGGED` paths are still unverified in game.
+- **Phase 2 is done and verified in game.** `Comm.lua` implements protocol v2, the
+  responder and requester state machines, the policy gate, the combat gate and
+  `/pf inject`. Offline: 188 passed, 0 failed. In game: 188 passed, 0 failed in 184 ms,
+  and `/pf inject round keep` then `/pf who` and `/pf stats` shows a complete transfer
+  (6 frames, 554 B offline; 5 frames, 381 B in game, because the zlib family fits the
+  payload in one chunk). `/pf inject corrupt` and `/pf inject truncated` pass in game.
+  A real two-account request has still not been run, so the ChatThrottleLib and
+  `CHAT_MSG_ADDON_LOGGED` paths are unverified.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -93,6 +95,40 @@ Delete `PhotoFinger.xml`; load everything from the TOC. Modules over
 
 Stay dependency-free apart from the three libraries; no AceAddon (a lifecycle library is
 scope creep and another download gate).
+
+## What exists right now
+
+Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`. All
+modules share one namespace table via `local _, ns = ...`.
+
+- `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
+  pcall isolation, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from `_G` at
+  `ADDON_LOADED`), `ns.prefix = "PhotoFinger"`, `ns.RegisterCommand`,
+  `ns.RegisterTests`, the `/pf` parser and the aggregated `selftest` command.
+- `Util.lua` - `ns.Util`: `Print` `Printf` `Errorf` `Split` `Hex` `Unhex` `Noise`
+  `ContainsByte` `PrintableOnly` `Now` (ms for timing) `stamp` (server seconds for
+  persisted data) `formatStamp` `Bytes`.
+- `Codec.lua` - `ns.Codec`: `Compress(data, capability, filter, level)` `Decompress`
+  `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`, `Checksum`/`ChecksumHex`,
+  `capability`. Decodes are wrapped so malformed input returns nil instead of raising.
+- `Image.lua` - `ns.Image`: `new` `copy` `validate` `serialize` `deserialize` `quantize`
+  `setPixel` `setIndex` `setPalette` `colorAt` `indexAt` `paletteColor` `paletteSize`
+  `checksum` `checksumHex` `describe` `testCard` `formats` `expectedPixelBytes`,
+  `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
+- `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
+  `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge`, and
+  `Store.received` (memory only, keyed by lowercased name).
+- `Comm.lua` - `ns.Comm`: `receive` `request` `simulate` `allowed` `isFriend`
+  `abortAll` `flushQueued` `pending` `transport` (replaceable) `stats` `capability`
+  `scenarios` `limits`.
+
+Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
+`stats` `policy [value] [name]` `request <name>` `plan <name>`
+`inject <scenario> [keep]`.
+
+Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
+`check(label, ok, detail)` callback and the runner totals the result. Suites: codec,
+image, store, comm.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -247,6 +283,33 @@ Same procedure as LibCompress, once the CurseForge project exists:
 Keep CurseForge automatic packaging **off** on the project page; the GitHub Action is
 the packager.
 
+## WoW and Lua traps hit so far
+
+Each of these cost a run.
+
+- `string.byte(s, i, j)` is a **range**, not three indices: `string.byte(s, o+1, o+2, o+3)`
+  silently returns two values. Pass `(s, o+1, o+3)`.
+- Lua 5.1 has no hex escapes: `\xc3` becomes the literal text `xc3`. CI rejects the escape
+  in any `.lua` file; use decimal escapes.
+- NUL is illegal on the addon channel, and that applies to binary protocol fields too. A
+  plain 16 bit chunk index puts a NUL in the high byte of every frame under 256 chunks.
+- ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it.
+- `CHAT_MSG_ADDON_LOGGED` delivers `prefix, text, channel, sender` - the same first four
+  arguments as `CHAT_MSG_ADDON`.
+- SavedVariables stays printable: store `EncodeLogged(Compress(...))`, not raw bytes.
+- `GetTime()` is seconds since login and resets every session; anything persisted needs
+  `time()`.
+- 512 characters of `.plan` do not fit one 255 byte message; split it and announce the
+  piece count.
+- `table.sort` is not stable and `pairs` order is unspecified. Any comparator whose result
+  ends up in a checksum must be a total order, and any algorithm that builds the palette
+  must not depend on traversal order.
+- LibStub's `NewLibrary` returns nil, not an error, for an equal or higher minor, and all
+  three libraries bail out on nil - so an embedded copy alongside a loaded standalone copy
+  is a safe no-op.
+- The local Lua is 5.5, which is stricter than the client: `string.format("%d", 3.7)`
+  raises here but truncates in game, and `/` yields a float. Floor explicitly.
+
 ## Verification
 
 Offline, from `Tools/`:
@@ -281,3 +344,12 @@ This file is the authoritative plan. The full original discussion is in
 `full-pf-lc.json` (UTF-16; parse with Python, do not read it whole). LibCompress
 behaviour and its release procedure are in
 `C:\Users\bme\source\repos\LibCompress\AGENTS.md` and `ReadMe.md`.
+
+To re-establish ground truth in one command, from `Tools/`:
+
+    LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
+        PHOTOFINGER=.. lua run.lua
+
+It should print `188 passed, 0 failed`. If it does not, fix that before anything else.
+The next phase is 3 (`UI/Viewer` and `UI/Browser`); the open item before that is a real
+two-account `/pf request` run.
