@@ -937,6 +937,7 @@ local function runScenario(scenario, profile)
 	end
 
 	if scenario == "limiter" then
+		local savedBypass = limiter.bypass
 		local savedTokens, savedAt = limiter.tokens, limiter.at
 		limiter.tokens = 8
 		limiter.at = GetTime()
