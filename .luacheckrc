@@ -29,6 +29,7 @@ globals = {
 	"GetNumGuildMembers",
 	"GetGuildRosterInfo",
 	"UnitName",
+	"IsRealFriend",
 	"Enum",
 	"bit",
 	"strtrim",

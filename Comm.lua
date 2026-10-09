@@ -1211,14 +1211,14 @@ function Comm.selfTest(check)
 
 	local noNul = true
 	local widest
-	for _, index in ipairs({ 1, 2, 255, 256, 257, 1023, 1024 }) do
-		local probe = buildData("abcd1234", index, "x")
+	for _, probeIndex in ipairs({ 1, 2, 255, 256, 257, 1023, 1024 }) do
+		local probe = buildData("abcd1234", probeIndex, "x")
 		if ns.Util.ContainsByte(probe, 0) then
 			noNul = false
 		end
 		local roundTripped = select(2, parseData(probe))
-		if roundTripped ~= index then
-			widest = index .. " came back as " .. tostring(roundTripped)
+		if roundTripped ~= probeIndex then
+			widest = probeIndex .. " came back as " .. tostring(roundTripped)
 		end
 	end
 	check("comm/data frames never contain NUL", noNul, "NUL in an index byte")
