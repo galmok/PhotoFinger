@@ -28,6 +28,18 @@ Read it before continuing.
   payload in one chunk). `/pf inject corrupt` and `/pf inject truncated` pass in game.
   A real two-account request has still not been run, so the ChatThrottleLib and
   `CHAT_MSG_ADDON_LOGGED` paths are unverified.
+- **Phase 3 is in progress.** `UI/Viewer.lua` is written and green offline: horizontal
+  run-length rendering into a reusable texture pool, integer zoom, `/pf view`,
+  `/pf zoom`, `/pf next`, `/pf prev`. Offline: 222 passed, 0 failed. **Confirmed in
+  game**: `/pf view me` on the stored 32x32 pal8 profile (`79e2dc0f`, 346 B) opens the
+  window and the status line reports **395 runs**, which is exactly the offline figure
+  for that card, so the run computation does not depend on the environment. Close works,
+  the zoom button enlarges, the name and `.plan` lines render.
+  `UI/Browser` has not been started.
+- **Known Viewer gap, not yet fixed:** the `Zoom` button only steps **up** and
+  saturates at `MAX_ZOOM`, so there is no discoverable way to shrink the window. The
+  mouse wheel does work (`EnableMouseWheel`), but nothing advertises it. Needs a
+  `+`/`-` pair or a cycling button.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -98,8 +110,8 @@ scope creep and another download gate).
 
 ## What exists right now
 
-Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`. All
-modules share one namespace table via `local _, ns = ...`.
+Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
+`UI/Viewer`. All modules share one namespace table via `local _, ns = ...`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
   pcall isolation, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from `_G` at
@@ -121,14 +133,17 @@ modules share one namespace table via `local _, ns = ...`.
 - `Comm.lua` - `ns.Comm`: `receive` `request` `simulate` `allowed` `isFriend`
   `abortAll` `flushQueued` `pending` `transport` (replaceable) `stats` `capability`
   `scenarios` `limits`.
+- `UI/Viewer.lua` - `ns.Viewer`: `runs` `show` `showProfile` `showEntry` `close`
+  `isOpen` `current` `step` `setZoom` `zoom` `receivedOrder` `indexOf` `poolSize`,
+  plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
-`inject <scenario> [keep]`.
+`inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev`.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: codec,
-image, store, comm.
+image, store, comm, viewer.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -189,6 +204,27 @@ image, store, comm.
   32x32 pal8 368 B / 2 chunks, 32x32 rgb24 979 B / 5 chunks, 64x64 pal8 1133 B / 5
   chunks, 64x64 rgb24 3278 B / 14 chunks. Worst case 64x64 rgb24 noise is 12391 B /
   51 chunks, which is the number the budget has to survive.
+
+## Viewer rendering
+
+- There is no pixel readback, so an image is drawn as one colour texture per
+  **horizontal run** of identical opaque pixels. Runs never span a row, and
+  transparent pixels emit nothing.
+- Measured run counts (test card, offline): 32x32 = 395 runs against 1024 pixels,
+  64x64 = 1315 against 4096. The format does not matter - pal8 and pal4 quantize to the
+  same regions. Worst case is a 64x64 noise image at one run per pixel = 4096.
+- `POOL_CAP` is therefore **4096**: the legal worst case at `MAX_DIM` must render rather
+  than be refused. A cap of 2048 was the first guess and would have rejected a legal
+  64x64 image. The selftest pins this with `viewer/the pool covers the worst case at
+  MAX_DIM`.
+- Textures are created once, reused across images and zoom changes, and released from
+  `count + 1` upwards. Zoom is an integer pixel size applied per texture; there is no
+  shared `PIXEL_SIZE` to mutate.
+- The frame sizes itself to the image and is draggable but **not** resizable:
+  `SetResizable` alone gives no grip, and a resized frame would clip content that is
+  anchored to the frame rather than scaled.
+- `showEntry` refuses while `ns.addon.Locked()` is true, which keeps frame creation out
+  of the combat lockdown path.
 
 ## Protocol v2
 
@@ -309,12 +345,22 @@ Each of these cost a run.
   is a safe no-op.
 - The local Lua is 5.5, which is stricter than the client: `string.format("%d", 3.7)`
   raises here but truncates in game, and `/` yields a float. Floor explicitly.
+- `ns.addon.Locked` is a **function**. `if ns.addon.Locked then` is always true and
+  silently blocks every view; the guard has to be `ns.addon.Locked()`.
+- `EnableMouse(true)` does not enable `OnMouseWheel`. A frame that wants the wheel needs
+  `EnableMouseWheel(true)` as well.
+- `Store.remember` stamps with `time()`, which is whole seconds, so two remembers in one
+  test can share a timestamp. Pin `when` when asserting receive order.
+- `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
+  not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
+  testable offline. When the add-on starts using a new widget method, add it to that
+  list, otherwise the harness fails on a method that is perfectly valid in game.
 
 ## Verification
 
 Offline, from `Tools/`:
 
-    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua
+    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
@@ -330,6 +376,8 @@ do not loosen the harness.
 In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partial-data
 paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
 request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
+For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
+the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -350,6 +398,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `188 passed, 0 failed`. If it does not, fix that before anything else.
-The next phase is 3 (`UI/Viewer` and `UI/Browser`); the open item before that is a real
-two-account `/pf request` run.
+It should print `222 passed, 0 failed`. If it does not, fix that before anything else.
+Phase 3 is next: run `/pf selftest` and `/pf view` in game to confirm the Viewer
+geometry, then `UI/Browser`. The open item before a release is a real two-account
+`/pf request` run.
