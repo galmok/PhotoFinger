@@ -255,9 +255,9 @@ codec, image, store, comm, viewer, browser.
   `describe + checksum + received time`, then the `.plan` line. Rows are `Button`
   frames inside a `UIPanelScrollFrameTemplate` scroll child whose height is
   `rowCount * ROW_H`; the template derives the scroll range from that height, so nothing
-  sets the range by hand. The template's scrollbar **overlays** the right edge of the
-  scroll frame, so the rows are narrower than the frame rather than the frame being
-  narrowed - otherwise the right-aligned text sits under the scrollbar.
+  sets the range by hand. The template puts its scrollbar just **outside** the right edge
+  of the scroll frame, so the scroll frame is inset by `SCROLLBAR` or the bar hangs off
+  the window.
 - Left click selects, right click selects **and** opens the Viewer. The footer has
   `View`, `Re-request` and `Purge`, enabled only when something is selected, with
   `View` additionally requiring an image so a plan-only entry cannot be "viewed".
@@ -419,6 +419,11 @@ Each of these cost a run.
   came back from `GetHeight()` as `92.000022888184` in game, because the client adjusts
   the child. Compare geometry with a tolerance, never with `==`; offline the shim hands
   back the exact value, so an exact compare passes here and fails there.
+- `SetPoint(point, x, y)` with only offsets anchors to the **same corner of the parent**.
+  A header written as `SetPoint("BOTTOMLEFT", 14, -14)` hangs the text under the window
+  instead of inside it - it has to be `SetPoint("TOPLEFT", 14, -14)`. Both the Viewer
+  title and the Browser title did this, and the harness cannot see it: the shim does no
+  layout. A header or title is anchored from the top edge, a footer from the bottom.
 - `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
   not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
   testable offline. When the add-on starts using a new widget method, add it to that

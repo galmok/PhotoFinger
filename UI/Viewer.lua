@@ -118,15 +118,18 @@ local function build()
 	content:SetPoint("TOPLEFT", PADDING, -(PADDING + HEADER))
 	content:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + FOOTER)
 
+	-- an anchor given with only offsets is relative to the same corner of the
+	-- parent, so a header must hang from TOPLEFT: BOTTOMLEFT with a negative y puts
+	-- the text under the window instead of inside it
 	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	title:SetPoint("BOTTOMLEFT", PADDING + 2, -(PADDING + 2))
-	title:SetPoint("BOTTOMRIGHT", -(PADDING + 34), -(PADDING + 2))
+	title:SetPoint("TOPLEFT", PADDING + 2, -(PADDING + 2))
+	title:SetPoint("TOPRIGHT", -(PADDING + 34), -(PADDING + 2))
 	title:SetJustifyH("LEFT")
 	title:SetWordWrap(false)
 
 	local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-	closeButton:SetSize(26, 26)
-	closeButton:SetPoint("TOPRIGHT", -(PADDING + 2), -(PADDING + 2))
+	closeButton:SetSize(24, 24)
+	closeButton:SetPoint("TOPRIGHT", -(PADDING - 4), -(PADDING - 4))
 	closeButton:SetScript("OnClick", function()
 		Viewer.close()
 	end)

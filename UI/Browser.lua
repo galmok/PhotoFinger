@@ -134,13 +134,14 @@ local function build()
 	})
 
 	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	title:SetPoint("BOTTOMLEFT", PADDING + 2, -(PADDING + 2))
-	title:SetPoint("BOTTOMRIGHT", -(PADDING + 34), -(PADDING + 2))
+	title:SetPoint("TOPLEFT", PADDING + 2, -(PADDING + 2))
+	title:SetPoint("TOPRIGHT", -(PADDING + 34), -(PADDING + 2))
+	title:SetJustifyH("LEFT")
 	title:SetText("Received PhotoFingers")
 
 	local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-	closeButton:SetSize(26, 26)
-	closeButton:SetPoint("TOPRIGHT", -(PADDING + 2), -(PADDING + 2))
+	closeButton:SetSize(24, 24)
+	closeButton:SetPoint("TOPRIGHT", -(PADDING - 4), -(PADDING - 4))
 	closeButton:SetScript("OnClick", function()
 		Browser.close()
 	end)
@@ -148,10 +149,10 @@ local function build()
 	scrollFrame = CreateFrame("ScrollFrame", "PhotoFingerBrowserScrollFrame", frame,
 		"UIPanelScrollFrameTemplate")
 	scrollFrame:SetPoint("TOPLEFT", PADDING, -(PADDING + HEADER))
-	scrollFrame:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + FOOTER)
+	-- the template puts its scrollbar just outside the right edge of the scroll
+	-- frame, so the frame is pulled in by that much or the bar lands off the window
+	scrollFrame:SetPoint("BOTTOMRIGHT", -(PADDING + SCROLLBAR), PADDING + FOOTER)
 
-	-- the template's scrollbar overlays the right edge of the scroll frame, so the
-	-- rows are kept narrower than the frame instead of the frame being narrowed
 	scrollChild = CreateFrame("Frame", nil, scrollFrame)
 	scrollChild:SetWidth(rowWidth())
 	scrollChild:SetHeight(0)
