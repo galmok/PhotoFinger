@@ -87,6 +87,7 @@ local widgetMethods = {
 	SetText = true, GetText = true, SetJustifyH = true, SetWordWrap = true,
 	SetBackdrop = true, SetMovable = true, SetResizable = true, SetResizeBounds = true,
 	SetClampedToScreen = true, SetEnabled = true, IsEnabled = true,
+	SetFrameStrata = true, SetToplevel = true, Raise = true, Lower = true,
 	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true, RegisterForClicks = true,
 	SetScrollChild = true, GetScrollChildFrame = true,
 	SetVerticalScroll = true, GetVerticalScroll = true,

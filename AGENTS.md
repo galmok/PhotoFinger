@@ -49,6 +49,12 @@ Read it before continuing.
   both raised in game while passing offline. Scripts are only readable through
   `GetScript`, and the scroll range is the template's job. `Tools/shim.lua` now refuses
   both patterns, so neither can regress: 261 passed, 0 failed offline.
+- **Second in game layout round.** The titles hung below the window (the `SetPoint`
+  corner bug), the scrollbar hung off the right edge, the backdrop `edgeSize` tiled the
+  border art into a thin ring inside the frame, and the two windows fought over layering.
+  Both now share `ns.dialogBackdrop`, sit in the `DIALOG` stratum with `SetToplevel(true)`
+  and raise on click. The Browser API stopped printing, so the selftest no longer prints
+  `forgot Alpha.`.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -273,6 +279,21 @@ codec, image, store, comm, viewer, browser.
 - `Browser.refresh()` populates `entries()` before the window exists but must not paint
   before `build()` has created `scrollChild`.
 
+## Window chrome
+
+- Both windows use `ns.dialogBackdrop` from `Core.lua` - the stock
+  `Interface\DialogFrame\UI-DialogBox-Border` with `edgeSize = 32` and insets around 11.
+  `edgeSize` must match the corner size of the art: an `edgeSize` of 12 tiles the 32 px
+  border and draws a thin ring just **inside** the frame edge, which is what the first
+  build looked like.
+- Both windows are `SetFrameStrata("DIALOG")` and `SetToplevel(true)`, and raise
+  themselves on `OnMouseDown`. They share a stratum, so whichever was clicked last is
+  the one on top; `showEntry` and `open` also `Raise()` so opening the Viewer from the
+  Browser puts the Viewer in front.
+- The Browser API does not print. `rerequest()` returns the transfer id and
+  `purgeSelected()` returns the name it forgot; the button handlers produce the chat
+  feedback. A suite that calls the API then stays quiet.
+
 ## Protocol v2
 
 - Prefix `PhotoFinger` (11 characters), whisper only. Every frame goes through
@@ -424,6 +445,9 @@ Each of these cost a run.
   instead of inside it - it has to be `SetPoint("TOPLEFT", 14, -14)`. Both the Viewer
   title and the Browser title did this, and the harness cannot see it: the shim does no
   layout. A header or title is anchored from the top edge, a footer from the bottom.
+- A backdrop `edgeSize` smaller than the corner size of the border art **tiles** the art.
+  `UI-DialogBox-Border` has 32 px corners, so `edgeSize = 12` drew a thin ring just
+  inside the frame edge. Use 32 with insets around 11.
 - `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
   not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
   testable offline. When the add-on starts using a new widget method, add it to that

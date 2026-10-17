@@ -126,12 +126,13 @@ local function build()
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", frame.StartMoving)
 	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-	frame:SetBackdrop({
-		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-		edgeSize = 12,
-		insets = { left = 6, right = 6, top = 6, bottom = 6 },
-	})
+	frame:SetBackdrop(ns.dialogBackdrop)
+	frame:SetFrameStrata("DIALOG")
+	frame:SetToplevel(true)
+	-- both windows share a stratum, so whichever was clicked last is the one on top
+	frame:SetScript("OnMouseDown", function(self)
+		self:Raise()
+	end)
 
 	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	title:SetPoint("TOPLEFT", PADDING + 2, -(PADDING + 2))
@@ -174,9 +175,12 @@ local function build()
 	requestButton:SetPoint("BOTTOMLEFT", viewButton, "BOTTOMRIGHT", 4, 0)
 	requestButton:SetText("Re-request")
 	requestButton:SetScript("OnClick", function()
-		local ok, why = Browser.rerequest()
-		if not ok then
+		local entry = Browser.selected()
+		local id, why = Browser.rerequest()
+		if not id then
 			ns.Util.Errorf("%s", tostring(why))
+		elseif entry then
+			ns.Util.Printf("requested a PhotoFinger from %s.", entry.name)
 		end
 	end)
 
@@ -185,9 +189,11 @@ local function build()
 	purgeButton:SetPoint("BOTTOMLEFT", requestButton, "BOTTOMRIGHT", 4, 0)
 	purgeButton:SetText("Purge")
 	purgeButton:SetScript("OnClick", function()
-		local ok, why = Browser.purgeSelected()
-		if not ok then
-			ns.Util.Errorf("%s", tostring(why))
+		local name = Browser.purgeSelected()
+		if not name then
+			ns.Util.Errorf("nothing is selected")
+		else
+			ns.Util.Printf("forgot %s.", name)
 		end
 	end)
 
@@ -302,7 +308,6 @@ function Browser.rerequest()
 	if not id then
 		return nil, why
 	end
-	ns.Util.Printf("requested a PhotoFinger from %s.", entry.name)
 	return id
 end
 
@@ -315,8 +320,7 @@ function Browser.purgeSelected()
 	ns.Store.forget(name)
 	selectedKey = nil
 	Browser.refresh()
-	ns.Util.Printf("forgot %s.", name)
-	return true
+	return name
 end
 
 function Browser.open(name)
@@ -327,6 +331,7 @@ function Browser.open(name)
 		Browser.refresh()
 	end
 	frame:Show()
+	frame:Raise()
 	return true
 end
 
@@ -397,7 +402,8 @@ function Browser.selfTest(check)
 		ns.Viewer.current() == Browser.selected(), "wrong entry")
 
 	local before = Browser.rowCount()
-	check("browser/purge removes the selection", Browser.purgeSelected() == true, "refused")
+	local forgot = Browser.purgeSelected()
+	check("browser/purge returns the name it forgot", forgot == "Alpha", tostring(forgot))
 	check("browser/purge drops a row", Browser.rowCount() == before - 1, Browser.rowCount())
 	check("browser/purge clears the selection", Browser.selected() == nil, "still selected")
 	check("browser/purge leaves the other entry",

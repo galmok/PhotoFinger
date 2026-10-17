@@ -7,6 +7,18 @@ ns.prefix = "PhotoFinger"
 
 addon.version = "@project-version@"
 
+-- The stock dialog chrome. edgeSize has to match the art's own corner size; a
+-- smaller value tiles the border texture and shows up as a thin ring just inside
+-- the frame edge.
+ns.dialogBackdrop = {
+	bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+	edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+	tile = true,
+	tileSize = 32,
+	edgeSize = 32,
+	insets = { left = 11, right = 12, top = 12, bottom = 11 },
+}
+
 local frame = CreateFrame("Frame")
 addon.frame = frame
 

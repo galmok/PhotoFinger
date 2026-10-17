@@ -105,12 +105,13 @@ local function build()
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", frame.StartMoving)
 	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-	frame:SetBackdrop({
-		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-		edgeSize = 12,
-		insets = { left = 6, right = 6, top = 6, bottom = 6 },
-	})
+	frame:SetBackdrop(ns.dialogBackdrop)
+	frame:SetFrameStrata("DIALOG")
+	frame:SetToplevel(true)
+	-- both windows share a stratum, so whichever was clicked last is the one on top
+	frame:SetScript("OnMouseDown", function(self)
+		self:Raise()
+	end)
 
 	-- the image area is bounded by a header band and a footer band, so nothing
 	-- ever lands on top of the picture
@@ -136,7 +137,7 @@ local function build()
 
 	zoomOutButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	zoomOutButton:SetSize(28, 22)
-	zoomOutButton:SetPoint("BOTTOMLEFT", PADDING, PADDING + 24)
+	zoomOutButton:SetPoint("BOTTOMLEFT", PADDING, PADDING + 20)
 	zoomOutButton:SetText("-")
 	zoomOutButton:SetScript("OnClick", Viewer.zoomOut)
 
@@ -147,7 +148,7 @@ local function build()
 	zoomInButton:SetScript("OnClick", Viewer.zoomIn)
 
 	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 26)
+	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 22)
 
 	planLine = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 4)
@@ -249,6 +250,7 @@ function Viewer.showEntry(entry)
 	refreshZoomButtons()
 
 	frame:Show()
+	frame:Raise()
 	return true
 end
 
