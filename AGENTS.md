@@ -43,8 +43,12 @@ Read it before continuing.
   for a name it does not know, so `Browser` subscribing `PhotoFingerReceived` crashed the
   add-on at load. Internal events are namespaced with `ns.prefix` and `addon.Subscribe`
   no longer registers them with the client. `Tools/shim.lua` now emulates that rejection,
-  so the bug cannot come back unnoticed. A new `core` suite pins the bus behaviour:
-  260 passed, 0 failed offline.
+  so the bug cannot come back unnoticed. A new `core` suite pins the bus behaviour.
+- **First in game Browser run failed on two invented APIs.** `window.OnMouseWheel(...)`
+  in the viewer suite and `scrollFrame:SetVerticalScrollStep(...)` in the browser build
+  both raised in game while passing offline. Scripts are only readable through
+  `GetScript`, and the scroll range is the template's job. `Tools/shim.lua` now refuses
+  both patterns, so neither can regress: 261 passed, 0 failed offline.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -250,7 +254,10 @@ codec, image, store, comm, viewer, browser.
 - A scrolling list of `Store.received`, newest first, one row per sender: name, then
   `describe + checksum + received time`, then the `.plan` line. Rows are `Button`
   frames inside a `UIPanelScrollFrameTemplate` scroll child whose height is
-  `rowCount * ROW_H`, so the scroll range is real arithmetic the harness can assert.
+  `rowCount * ROW_H`; the template derives the scroll range from that height, so nothing
+  sets the range by hand. The template's scrollbar **overlays** the right edge of the
+  scroll frame, so the rows are narrower than the frame rather than the frame being
+  narrowed - otherwise the right-aligned text sits under the scrollbar.
 - Left click selects, right click selects **and** opens the Viewer. The footer has
   `View`, `Re-request` and `Purge`, enabled only when something is selected, with
   `View` additionally requiring an image so a plan-only entry cannot be "viewed".
@@ -400,10 +407,20 @@ Each of these cost a run.
   `Attempt to register unknown event "PhotoFingerReceived"` at load time after a client
   update. Internal events are namespaced with `ns.prefix` and `addon.Subscribe` skips
   the registration for them; `addon.isInternal(event)` is the single test for that.
+- `SetScript` does **not** put the handler in a field. `frame.OnMouseWheel` is nil in
+  game; only `frame:GetScript("OnMouseWheel")` reads a script back. A test that called
+  `window.OnMouseWheel(window, 1)` passed offline and raised in game.
+- Invented ScrollFrame methods: `SetVerticalScrollStep`, `SetHorizontalScrollRange` and
+  `SetVerticalScrollRange` are **not** callable on a `ScrollFrame`. `UIPanelScrollFrameTemplate`
+  derives the scroll range from the scroll child's size, so set the child height and let
+  the template do the rest. Nothing in the installed addons calls those three, which is
+  how it was settled without a client run.
 - `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
   not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
   testable offline. When the add-on starts using a new widget method, add it to that
-  list, otherwise the harness fails on a method that is perfectly valid in game.
+  list **only after confirming the client really has it** - the list is also what stops
+  invented methods from coming back. Scripts live in a `scripts` table, not on the
+  widget, so `frame.SomeScript` is nil here too and only `GetScript` reads one back.
 
 ## Verification
 
@@ -451,6 +468,6 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `260 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `261 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer is confirmed in game; `/pf browse` has not been opened there yet. The open
 item before a release is a real two-account `/pf request` run.

@@ -145,16 +145,17 @@ local function build()
 		Browser.close()
 	end)
 
-	scrollFrame = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
+	scrollFrame = CreateFrame("ScrollFrame", "PhotoFingerBrowserScrollFrame", frame,
+		"UIPanelScrollFrameTemplate")
 	scrollFrame:SetPoint("TOPLEFT", PADDING, -(PADDING + HEADER))
-	scrollFrame:SetPoint("BOTTOMRIGHT", -(PADDING + SCROLLBAR), PADDING + FOOTER)
+	scrollFrame:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + FOOTER)
 
+	-- the template's scrollbar overlays the right edge of the scroll frame, so the
+	-- rows are kept narrower than the frame instead of the frame being narrowed
 	scrollChild = CreateFrame("Frame", nil, scrollFrame)
 	scrollChild:SetWidth(rowWidth())
 	scrollChild:SetHeight(0)
 	scrollFrame:SetScrollChild(scrollChild)
-	scrollFrame:SetVerticalScrollStep(ROW_H)
-	scrollFrame:SetHorizontalScrollRange(0)
 
 	viewButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	viewButton:SetSize(64, 22)
@@ -247,9 +248,9 @@ function Browser.refresh()
 	end
 	hideFrom(#shown + 1)
 
+	-- the child height is the arithmetic that drives the scrollbar; the template
+	-- computes the scroll range from it, so do not set the range by hand
 	scrollChild:SetHeight(#shown * ROW_H)
-	local viewHeight = frame:GetHeight() - HEADER - FOOTER - PADDING * 2
-	scrollFrame:SetVerticalScrollRange(math.max(0, #shown * ROW_H - viewHeight))
 
 	if #all > #shown then
 		statusLine:SetText(string.format("%d received, showing %d", #all, #shown))

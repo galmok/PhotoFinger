@@ -487,15 +487,19 @@ function Viewer.selfTest(check)
 		{ name = "Small", image = ns.Image.testCard(4, 4), desc = "" }) == true, "rejected")
 	check("viewer/a smaller image reuses the pool", Viewer.poolSize() == poolBefore, Viewer.poolSize())
 
-	-- the controls the user actually touches. SetScript stores the handler on the
-	-- widget, so the harness can invoke the wheel exactly as the client would
+	-- the controls the user actually touches. GetScript is the only supported way
+	-- back to a script the client installed, in game and out
 	local window = Viewer.frame()
+	local wheel = window:GetScript("OnMouseWheel")
+	check("viewer/the wheel handler is installed", wheel ~= nil, "no OnMouseWheel script")
 	Viewer.setZoom(8)
 	local wheelZoom = Viewer.zoom()
-	window.OnMouseWheel(window, 1)
-	check("viewer/the wheel zooms in", Viewer.zoom() == wheelZoom + 1, Viewer.zoom())
-	window.OnMouseWheel(window, -1)
-	check("viewer/the wheel zooms out", Viewer.zoom() == wheelZoom, Viewer.zoom())
+	if wheel then
+		wheel(window, 1)
+		check("viewer/the wheel zooms in", Viewer.zoom() == wheelZoom + 1, Viewer.zoom())
+		wheel(window, -1)
+		check("viewer/the wheel zooms out", Viewer.zoom() == wheelZoom, Viewer.zoom())
+	end
 	Viewer.zoomIn()
 	check("viewer/the plus button zooms in", Viewer.zoom() == wheelZoom + 1, Viewer.zoom())
 	Viewer.zoomOut()

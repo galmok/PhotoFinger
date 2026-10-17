@@ -79,7 +79,7 @@ end
 -- silently doing nothing. Add a method when the add-on genuinely starts using it.
 local widgetMethods = {
 	RegisterEvent = true, UnregisterEvent = true, RegisterAllEvents = true,
-	SetScript = true, Show = true, Hide = true, IsShown = true,
+	SetScript = true, GetScript = true, Show = true, Hide = true, IsShown = true,
 	CreateTexture = true, CreateFontString = true,
 	SetPoint = true, ClearAllPoints = true, SetAllPoints = true,
 	SetSize = true, SetWidth = true, SetHeight = true, GetWidth = true, GetHeight = true,
@@ -90,8 +90,6 @@ local widgetMethods = {
 	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true, RegisterForClicks = true,
 	SetScrollChild = true, GetScrollChildFrame = true,
 	SetVerticalScroll = true, GetVerticalScroll = true,
-	SetVerticalScrollRange = true, GetVerticalScrollRange = true,
-	SetVerticalScrollStep = true, SetHorizontalScrollRange = true,
 	StartMoving = true, StopMovingOrSizing = true,
 }
 
@@ -104,8 +102,6 @@ local accessors = {
 	GetHeight = { field = "height", default = 0 },
 	SetVerticalScroll = { field = "verticalScroll", default = 0 },
 	GetVerticalScroll = { field = "verticalScroll", default = 0 },
-	SetVerticalScrollRange = { field = "verticalScrollRange", default = 0 },
-	GetVerticalScrollRange = { field = "verticalScrollRange", default = 0 },
 }
 
 local function newWidget(kind)
@@ -114,7 +110,17 @@ local function newWidget(kind)
 		__index = function(self, key)
 			if not widgetMethods[key] then return nil end
 			if key == "SetScript" then
-				return function(_, script, handler) rawset(self, script, handler) end
+				-- scripts live in their own table, not on the widget: the client does
+				-- not expose a script as a field, so frame.OnMouseWheel must be nil
+				-- here too and only GetScript can read a script back
+				return function(_, script, handler)
+					self.scripts = self.scripts or {}
+					self.scripts[script] = handler
+				end
+			elseif key == "GetScript" then
+				return function(_, script)
+					return self.scripts and self.scripts[script]
+				end
 			elseif key == "RegisterEvent" then
 				-- the client raises for an event it does not know, and every client
 				-- event name is upper case, so this catches internal events that were
