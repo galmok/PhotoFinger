@@ -313,17 +313,11 @@ end
 
 function Viewer.receivedOrder()
 	local order = {}
-	for _, entry in pairs(ns.Store.received) do
+	for _, entry in ipairs(ns.Store.order()) do
 		if entry.image then
 			order[#order + 1] = entry
 		end
 	end
-	table.sort(order, function(a, b)
-		if a.when == b.when then
-			return (a.name or "") < (b.name or "")
-		end
-		return (a.when or 0) > (b.when or 0)
-	end)
 	return order
 end
 

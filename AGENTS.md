@@ -28,14 +28,11 @@ Read it before continuing.
   payload in one chunk). `/pf inject corrupt` and `/pf inject truncated` pass in game.
   A real two-account request has still not been run, so the ChatThrottleLib and
   `CHAT_MSG_ADDON_LOGGED` paths are unverified.
-- **Phase 3 is in progress.** `UI/Viewer.lua` is written and green offline: horizontal
-  run-length rendering into a reusable texture pool, integer zoom, `/pf view`,
-  `/pf zoom`, `/pf next`, `/pf prev`. Offline: 222 passed, 0 failed. **Confirmed in
-  game**: `/pf view me` on the stored 32x32 pal8 profile (`79e2dc0f`, 346 B) opens the
-  window and the status line reports **395 runs**, which is exactly the offline figure
-  for that card, so the run computation does not depend on the environment. Close works,
-  the zoom button enlarges, the name and `.plan` lines render.
-  `UI/Browser` has not been started.
+- **Phase 3 is done offline.** `UI/Viewer.lua` (horizontal run-length rendering into a
+  reusable texture pool, integer zoom, `/pf view`, `/pf zoom`, `/pf next`, `/pf prev`)
+  and `UI/Browser.lua` (scrolling list of received PhotoFingers with select, View,
+  Re-request and Purge, `/pf browse`). Offline: 254 passed, 0 failed. The Viewer is
+  **confirmed in game**; the Browser has not been opened in game yet.
 - **First Viewer round-trip fixes applied.** The `Zoom` button only stepped **up** and
   saturated at `MAX_ZOOM`, and the mouse wheel was wired to `Viewer.step` (next/prev
   paging) instead of zoom - with one entry in the cache `step` returns early, so the
@@ -113,7 +110,7 @@ scope creep and another download gate).
 ## What exists right now
 
 Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
-`UI/Viewer`. All modules share one namespace table via `local _, ns = ...`.
+`UI/Viewer` `UI/Browser`. All modules share one namespace table via `local _, ns = ...`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
   pcall isolation, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from `_G` at
@@ -130,22 +127,26 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
   `checksum` `checksumHex` `describe` `testCard` `formats` `expectedPixelBytes`,
   `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
 - `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
-  `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge`, and
-  `Store.received` (memory only, keyed by lowercased name).
+  `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge` `forget` `order`,
+  and `Store.received` (memory only, keyed by lowercased name). Entries carry their own
+  `key`, so the UI can hold an identity rather than a name.
 - `Comm.lua` - `ns.Comm`: `receive` `request` `simulate` `allowed` `isFriend`
   `abortAll` `flushQueued` `pending` `transport` (replaceable) `stats` `capability`
   `scenarios` `limits`.
 - `UI/Viewer.lua` - `ns.Viewer`: `runs` `show` `showProfile` `showEntry` `close`
   `isOpen` `current` `step` `setZoom` `zoom` `zoomIn` `zoomOut` `frame` `receivedOrder`
   `indexOf` `poolSize`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
+- `UI/Browser.lua` - `ns.Browser`: `open` `close` `isOpen` `refresh` `entries`
+  `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `purgeSelected`
+  `scrollHeight` `frame`, plus `ROW_H`/`VISIBLE_ROWS`/`MAX_ROWS`.
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
-`inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev`.
+`inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: codec,
-image, store, comm, viewer.
+image, store, comm, viewer, browser.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -237,6 +238,27 @@ image, store, comm, viewer.
 - `zoomIn`/`zoomOut` are public so the buttons, the wheel and a future Browser toolbar
   all go through the same clamp, and the harness can call them directly.
 
+## Browser
+
+- A scrolling list of `Store.received`, newest first, one row per sender: name, then
+  `describe + checksum + received time`, then the `.plan` line. Rows are `Button`
+  frames inside a `UIPanelScrollFrameTemplate` scroll child whose height is
+  `rowCount * ROW_H`, so the scroll range is real arithmetic the harness can assert.
+- Left click selects, right click selects **and** opens the Viewer. The footer has
+  `View`, `Re-request` and `Purge`, enabled only when something is selected, with
+  `View` additionally requiring an image so a plan-only entry cannot be "viewed".
+- `Store.remember` dispatches `PhotoFingerReceived` on the existing event bus; the
+  Browser refreshes when it hears that and it is open, so a finished transfer appears
+  without reopening the window.
+- Selection is held as `selectedKey`, the entry's own `key`, not a name: entries carry
+  `key` precisely so a purge or a rename cannot leave the UI pointing at the wrong
+  person. `refresh` drops a selection whose entry is gone **before** painting, or a
+  stale key would highlight a row that no longer belongs to it.
+- `MAX_ROWS` is 64. Beyond that the list shows the newest 64 and the status line says
+  `N received, showing 64`; the cache is memory only, so a hard cap is honest.
+- `Browser.refresh()` populates `entries()` before the window exists but must not paint
+  before `build()` has created `scrollChild`.
+
 ## Protocol v2
 
 - Prefix `PhotoFinger` (11 characters), whisper only. Every frame goes through
@@ -306,7 +328,7 @@ image, store, comm, viewer.
    `/pf policy`, `/pf request`, `/pf plan`, `/pf who`.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
-   purge.
+   purge. **Done offline, Viewer confirmed in game.**
 4. Surfaces: options via `Settings.RegisterCanvasLayoutCategory` +
    `RegisterAddOnCategory`; `GameTooltip` `OnTooltipSetUnit` line; **button** on
    `InspectFrame` (hook `InspectFrame_Show` and `INSPECT_READY`, per-unit cache, manual
@@ -362,6 +384,10 @@ Each of these cost a run.
   `EnableMouseWheel(true)` as well.
 - `Store.remember` stamps with `time()`, which is whole seconds, so two remembers in one
   test can share a timestamp. Pin `when` when asserting receive order.
+- A check that asserts an **absolute index** in `Store.received` breaks as soon as an
+  earlier command leaves an entry behind - `store/order is newest first` failed offline
+  because `/pf inject round keep` had already put `Injectpeer` in the cache. Assert
+  relative order, or wipe the cache and restore it.
 - `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
   not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
   testable offline. When the add-on starts using a new widget method, add it to that
@@ -371,7 +397,7 @@ Each of these cost a run.
 
 Offline, from `Tools/`:
 
-    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua
+    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua ../UI/Browser.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
@@ -388,7 +414,9 @@ In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partia
 paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
 request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
 For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
-the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`.
+the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. For the
+Browser: `/pf browse`, then select a row, `View`, `Re-request` and `Purge`, and check the
+scrollbar once more than `VISIBLE_ROWS` entries exist.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -409,7 +437,6 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `228 passed, 0 failed`. If it does not, fix that before anything else.
-Phase 3 is next: run `/pf selftest` and `/pf view` in game to confirm the Viewer
-geometry, then `UI/Browser`. The open item before a release is a real two-account
-`/pf request` run.
+It should print `254 passed, 0 failed`. If it does not, fix that before anything else.
+The Viewer is confirmed in game; `/pf browse` has not been opened there yet. The open
+item before a release is a real two-account `/pf request` run.

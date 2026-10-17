@@ -1,0 +1,425 @@
+local _, ns = ...
+
+local Browser = {}
+ns.Browser = Browser
+
+local WIDTH = 400
+local PADDING = 12
+local HEADER = 26
+local FOOTER = 26
+local ROW_H = 46
+local VISIBLE_ROWS = 6
+local MAX_ROWS = 64
+local SCROLLBAR = 24
+
+Browser.ROW_H = ROW_H
+Browser.VISIBLE_ROWS = VISIBLE_ROWS
+Browser.MAX_ROWS = MAX_ROWS
+
+local frame, scrollFrame, scrollChild, title, statusLine
+local viewButton, requestButton, purgeButton
+local rows = {}
+local shown = {}
+local selectedKey = nil
+
+--------------------------------------------------------------------------------
+-- rows
+
+local function rowWidth()
+	return WIDTH - PADDING * 2 - SCROLLBAR
+end
+
+local function makeRow(index)
+	local row = CreateFrame("Button", nil, scrollChild)
+	row:SetSize(rowWidth(), ROW_H)
+	row:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -(index - 1) * ROW_H)
+
+	local highlight = row:CreateTexture(nil, "BACKGROUND")
+	highlight:SetAllPoints(row)
+	highlight:SetColorTexture(0.2, 0.4, 0.8, 0.35)
+	highlight:Hide()
+
+	local name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	name:SetPoint("TOPLEFT", 8, -6)
+
+	local meta = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	meta:SetPoint("TOPLEFT", 8, -22)
+
+	local plan = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	plan:SetPoint("BOTTOMLEFT", 8, 6)
+	plan:SetPoint("BOTTOMRIGHT", -8, 6)
+	plan:SetJustifyH("LEFT")
+	plan:SetWordWrap(false)
+
+	row.highlight = highlight
+	row.nameLine = name
+	row.metaLine = meta
+	row.planLine = plan
+	row.index = index
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	row:SetScript("OnClick", function(_, button)
+		Browser.selectEntry(shown[row.index])
+		if button == "RightButton" then
+			Browser.view()
+		end
+	end)
+
+	rows[index] = row
+	return row
+end
+
+local function describe(entry)
+	if entry.image then
+		return string.format("%s  %s  %s", ns.Image.describe(entry.image),
+			entry.sum or "no checksum", ns.Util.formatStamp(entry.when))
+	end
+	return string.format("plan only  %s  %s", entry.sum or "no checksum",
+		ns.Util.formatStamp(entry.when))
+end
+
+local function hasImage(key)
+	local entry = ns.Store.received[key]
+	return entry ~= nil and entry.image ~= nil
+end
+
+local function paintRow(index)
+	local row = rows[index] or makeRow(index)
+	local entry = shown[index]
+
+	row:Show()
+	row.nameLine:SetText(entry.name or "")
+	row.metaLine:SetText(describe(entry))
+	row.planLine:SetText(entry.desc or "")
+	if entry.key == selectedKey then
+		row.highlight:Show()
+	else
+		row.highlight:Hide()
+	end
+
+	return row
+end
+
+local function hideFrom(index)
+	for i = index, #rows do
+		local row = rows[i]
+		if not row then
+			break
+		end
+		row:Hide()
+	end
+end
+
+--------------------------------------------------------------------------------
+-- window
+
+local function build()
+	if frame then
+		return
+	end
+
+	frame = CreateFrame("Frame", "PhotoFingerBrowser", UIParent, "BackdropTemplate")
+	frame:SetSize(WIDTH, HEADER + FOOTER + PADDING * 2 + VISIBLE_ROWS * ROW_H)
+	frame:SetPoint("CENTER")
+	frame:SetMovable(true)
+	frame:SetClampedToScreen(true)
+	frame:EnableMouse(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", frame.StartMoving)
+	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+	frame:SetBackdrop({
+		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+		edgeSize = 12,
+		insets = { left = 6, right = 6, top = 6, bottom = 6 },
+	})
+
+	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	title:SetPoint("BOTTOMLEFT", PADDING + 2, -(PADDING + 2))
+	title:SetPoint("BOTTOMRIGHT", -(PADDING + 34), -(PADDING + 2))
+	title:SetText("Received PhotoFingers")
+
+	local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+	closeButton:SetSize(26, 26)
+	closeButton:SetPoint("TOPRIGHT", -(PADDING + 2), -(PADDING + 2))
+	closeButton:SetScript("OnClick", function()
+		Browser.close()
+	end)
+
+	scrollFrame = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
+	scrollFrame:SetPoint("TOPLEFT", PADDING, -(PADDING + HEADER))
+	scrollFrame:SetPoint("BOTTOMRIGHT", -(PADDING + SCROLLBAR), PADDING + FOOTER)
+
+	scrollChild = CreateFrame("Frame", nil, scrollFrame)
+	scrollChild:SetWidth(rowWidth())
+	scrollChild:SetHeight(0)
+	scrollFrame:SetScrollChild(scrollChild)
+	scrollFrame:SetVerticalScrollStep(ROW_H)
+	scrollFrame:SetHorizontalScrollRange(0)
+
+	viewButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	viewButton:SetSize(64, 22)
+	viewButton:SetPoint("BOTTOMLEFT", PADDING, PADDING)
+	viewButton:SetText("View")
+	viewButton:SetScript("OnClick", function()
+		local ok, why = Browser.view()
+		if not ok then
+			ns.Util.Errorf("%s", tostring(why))
+		end
+	end)
+
+	requestButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	requestButton:SetSize(96, 22)
+	requestButton:SetPoint("BOTTOMLEFT", viewButton, "BOTTOMRIGHT", 4, 0)
+	requestButton:SetText("Re-request")
+	requestButton:SetScript("OnClick", function()
+		local ok, why = Browser.rerequest()
+		if not ok then
+			ns.Util.Errorf("%s", tostring(why))
+		end
+	end)
+
+	purgeButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	purgeButton:SetSize(64, 22)
+	purgeButton:SetPoint("BOTTOMLEFT", requestButton, "BOTTOMRIGHT", 4, 0)
+	purgeButton:SetText("Purge")
+	purgeButton:SetScript("OnClick", function()
+		local ok, why = Browser.purgeSelected()
+		if not ok then
+			ns.Util.Errorf("%s", tostring(why))
+		end
+	end)
+
+	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 4)
+end
+
+--------------------------------------------------------------------------------
+-- public
+
+function Browser.isOpen()
+	return frame ~= nil and frame:IsShown()
+end
+
+function Browser.entries()
+	return shown
+end
+
+function Browser.rowCount()
+	return #shown
+end
+
+function Browser.selected()
+	if selectedKey == nil then
+		return nil
+	end
+	return ns.Store.received[selectedKey]
+end
+
+function Browser.frame()
+	return frame
+end
+
+function Browser.scrollHeight()
+	return scrollChild:GetHeight()
+end
+
+function Browser.refresh()
+	local all = ns.Store.order()
+	shown = {}
+	for i = 1, math.min(#all, MAX_ROWS) do
+		shown[i] = all[i]
+	end
+
+	-- drop a selection whose entry vanished before anything is painted, or a stale
+	-- key would light up a row that no longer belongs to it
+	if selectedKey and not ns.Store.received[selectedKey] then
+		selectedKey = nil
+	end
+
+	-- shown is populated even before the window exists, so rowCount and entries are
+	-- usable without opening it; painting needs the widgets
+	if not frame then
+		return
+	end
+
+	for i = 1, #shown do
+		paintRow(i)
+	end
+	hideFrom(#shown + 1)
+
+	scrollChild:SetHeight(#shown * ROW_H)
+	local viewHeight = frame:GetHeight() - HEADER - FOOTER - PADDING * 2
+	scrollFrame:SetVerticalScrollRange(math.max(0, #shown * ROW_H - viewHeight))
+
+	if #all > #shown then
+		statusLine:SetText(string.format("%d received, showing %d", #all, #shown))
+	else
+		statusLine:SetText(string.format("%d received", #all))
+	end
+
+	local hasSelection = selectedKey ~= nil
+	viewButton:SetEnabled(hasSelection and hasImage(selectedKey))
+	requestButton:SetEnabled(hasSelection)
+	purgeButton:SetEnabled(hasSelection)
+end
+
+function Browser.select(name)
+	local entry = ns.Store.lookup(name)
+	if not entry then
+		return false
+	end
+	return Browser.selectEntry(entry)
+end
+
+function Browser.selectEntry(entry)
+	if not entry then
+		return false
+	end
+	selectedKey = entry.key
+	Browser.refresh()
+	return true
+end
+
+function Browser.view()
+	local entry = Browser.selected()
+	if not entry then
+		return nil, "nothing is selected"
+	end
+	if not entry.image then
+		return nil, "that PhotoFinger has no image"
+	end
+	return ns.Viewer.showEntry(entry)
+end
+
+function Browser.rerequest()
+	local entry = Browser.selected()
+	if not entry then
+		return nil, "nothing is selected"
+	end
+	local id, why = ns.Comm.request(entry.name)
+	if not id then
+		return nil, why
+	end
+	ns.Util.Printf("requested a PhotoFinger from %s.", entry.name)
+	return id
+end
+
+function Browser.purgeSelected()
+	local entry = Browser.selected()
+	if not entry then
+		return nil, "nothing is selected"
+	end
+	local name = entry.name
+	ns.Store.forget(name)
+	selectedKey = nil
+	Browser.refresh()
+	ns.Util.Printf("forgot %s.", name)
+	return true
+end
+
+function Browser.open(name)
+	build()
+	if name and name ~= "" then
+		Browser.select(name)
+	else
+		Browser.refresh()
+	end
+	frame:Show()
+	return true
+end
+
+function Browser.close()
+	if frame then
+		frame:Hide()
+	end
+end
+
+ns.addon.Subscribe("PhotoFingerReceived", function()
+	if Browser.isOpen() then
+		Browser.refresh()
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- commands
+
+ns.RegisterCommand("browse", "list the received PhotoFingers", function(input)
+	Browser.open(input)
+end)
+
+--------------------------------------------------------------------------------
+-- checks
+
+function Browser.selfTest(check)
+	local saved = {}
+	for key, value in pairs(ns.Store.received) do
+		saved[key] = value
+	end
+	wipe(ns.Store.received)
+	selectedKey = nil
+	-- /pf browse may already have opened the window in the harness, so start from a
+	-- known state rather than assuming nobody opened it
+	Browser.close()
+
+	local card = ns.Image.testCard(8, 8)
+	local first = ns.Store.remember("Alpha", card, "first plan")
+	local second = ns.Store.remember("Beta", card, "second plan")
+	first.when, second.when = 1000, 2000
+
+	local safe, why = pcall(Browser.refresh)
+	check("browser/refresh before the window exists is safe", safe, why)
+	check("browser/entries are listed before opening", Browser.rowCount() == 2, Browser.rowCount())
+	check("browser/the window is not open yet", Browser.isOpen() == false, Browser.isOpen())
+
+	Browser.open()
+	check("browser/the window opens", Browser.isOpen() == true, Browser.isOpen())
+	check("browser/both entries are listed", Browser.rowCount() == 2, Browser.rowCount())
+	check("browser/the list is newest first",
+		Browser.entries()[1].name == "Beta" and Browser.entries()[2].name == "Alpha",
+		Browser.entries()[1].name .. " then " .. Browser.entries()[2].name)
+	check("browser/the scroll child is as tall as the rows",
+		Browser.scrollHeight() == 2 * Browser.ROW_H, Browser.scrollHeight())
+
+	check("browser/select by name works", Browser.select("alpha") == true, "not selected")
+	check("browser/the selection is reported",
+		Browser.selected() ~= nil and Browser.selected().name == "Alpha",
+		tostring(Browser.selected() and Browser.selected().name))
+	check("browser/select on an unknown name is false", Browser.select("nobody") == false, "selected anyway")
+
+	local opened = Browser.view()
+	check("browser/view opens the viewer", opened == true, tostring(opened))
+	check("browser/the viewer shows the selected entry",
+		ns.Viewer.current() == Browser.selected(), "wrong entry")
+
+	local before = Browser.rowCount()
+	check("browser/purge removes the selection", Browser.purgeSelected() == true, "refused")
+	check("browser/purge drops a row", Browser.rowCount() == before - 1, Browser.rowCount())
+	check("browser/purge clears the selection", Browser.selected() == nil, "still selected")
+	check("browser/purge leaves the other entry",
+		Browser.rowCount() == 1 and Browser.entries()[1].name == "Beta", Browser.rowCount())
+
+	check("browser/purge with nothing selected is refused",
+		Browser.purgeSelected() == nil, "purged anyway")
+	check("browser/view with nothing selected is refused",
+		Browser.view() == nil, "viewed anyway")
+
+	local planOnly = ns.Store.remember("Gamma", nil, "text only")
+	planOnly.when = 3000
+	Browser.refresh()
+	check("browser/a plan only entry is listed", Browser.rowCount() == 2, Browser.rowCount())
+	Browser.select("gamma")
+	local refused, why = Browser.view()
+	check("browser/view refuses a plan only entry", refused == nil, why or "viewed it")
+
+	Browser.close()
+	check("browser/close hides the window", Browser.isOpen() == false, Browser.isOpen())
+	ns.Viewer.close()
+
+	wipe(ns.Store.received)
+	for key, value in pairs(saved) do
+		ns.Store.received[key] = value
+	end
+	selectedKey = nil
+end
+
+ns.RegisterTests("browser", Browser.selfTest)

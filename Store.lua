@@ -149,12 +149,15 @@ function Store.remember(name, img, desc)
 	end
 	local serialized = ns.Image.serialize(img)
 	Store.received[key] = {
+		key = key,
 		name = strtrim(name),
 		image = img,
 		desc = desc,
 		sum = serialized and ns.Codec.ChecksumHex(serialized),
 		when = ns.Util.stamp(),
 	}
+	-- the Browser listens for this so a finished transfer appears without a reopen
+	ns.addon.Dispatch("PhotoFingerReceived", Store.received[key])
 	return Store.received[key]
 end
 
@@ -175,6 +178,31 @@ function Store.purge()
 		Store.received[key] = nil
 	end
 	return count
+end
+
+function Store.forget(name)
+	local key = Store.key(name)
+	if not key or not Store.received[key] then
+		return false
+	end
+	Store.received[key] = nil
+	return true
+end
+
+-- newest first, with the name as the tiebreak so the order never depends on the
+-- traversal order of pairs
+function Store.order()
+	local order = {}
+	for _, entry in pairs(Store.received) do
+		order[#order + 1] = entry
+	end
+	table.sort(order, function(a, b)
+		if (a.when or 0) ~= (b.when or 0) then
+			return (a.when or 0) > (b.when or 0)
+		end
+		return (a.name or "") < (b.name or "")
+	end)
+	return order
 end
 
 ns.RegisterCommand("profile", "show the stored profile", function()
@@ -287,6 +315,26 @@ function Store.selfTest(check)
 		check("store.lookup is case insensitive", Store.lookup("galmk") ~= nil, "not found")
 		check("store.lookup trims", Store.lookup("  GALMK  ") ~= nil, "not found")
 		check("store.remember keeps the description", Store.lookup("galmk").desc == "plan", "wrong description")
+
+		-- stamp() is whole seconds, so pin the timestamps: the order must come from
+		-- the data, never from a clock tick or from pairs traversal. The positions are
+		-- relative because the cache may already hold entries from an earlier suite.
+		Store.lookup("galmk").when = 1000
+		local later = Store.remember("Bert", card, "later")
+		later.when = 2000
+		local position = {}
+		for index, entry in ipairs(Store.order()) do
+			position[entry.name] = index
+		end
+		check("store.order is newest first",
+			position["Bert"] ~= nil and position["Galmk"] ~= nil
+				and position["Bert"] < position["Galmk"],
+			"Bert at " .. tostring(position["Bert"]) .. ", Galmk at " .. tostring(position["Galmk"]))
+		check("store.order lists every entry", #Store.order() == existing + 2, #Store.order())
+		check("store.forget removes one entry", Store.forget("galmk") == true, "not removed")
+		check("store.forget leaves the rest", Store.lookup("bert") ~= nil, "removed the wrong entry")
+		check("store.forget on an unknown name is false", Store.forget("nobody") == false, "claimed success")
+
 		check("store.purge clears the cache", Store.purge() == existing + 1, Store.purge() .. " of " .. (existing + 1))
 		check("store.lookup after purge is empty", Store.lookup("galmk") == nil, "still there")
 		check("store stamp survives a session", ns.Util.stamp() > 1000000000, ns.Util.stamp())

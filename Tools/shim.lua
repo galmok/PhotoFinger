@@ -81,13 +81,31 @@ local widgetMethods = {
 	RegisterEvent = true, UnregisterEvent = true, RegisterAllEvents = true,
 	SetScript = true, Show = true, Hide = true, IsShown = true,
 	CreateTexture = true, CreateFontString = true,
-	SetPoint = true, ClearAllPoints = true, SetSize = true, SetWidth = true, SetHeight = true,
+	SetPoint = true, ClearAllPoints = true, SetAllPoints = true,
+	SetSize = true, SetWidth = true, SetHeight = true, GetWidth = true, GetHeight = true,
 	SetColorTexture = true, SetTexture = true, SetDrawLayer = true,
 	SetText = true, GetText = true, SetJustifyH = true, SetWordWrap = true,
 	SetBackdrop = true, SetMovable = true, SetResizable = true, SetResizeBounds = true,
 	SetClampedToScreen = true, SetEnabled = true, IsEnabled = true,
-	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true,
+	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true, RegisterForClicks = true,
+	SetScrollChild = true, GetScrollChildFrame = true,
+	SetVerticalScroll = true, GetVerticalScroll = true,
+	SetVerticalScrollRange = true, GetVerticalScrollRange = true,
+	SetVerticalScrollStep = true, SetHorizontalScrollRange = true,
 	StartMoving = true, StopMovingOrSizing = true,
+}
+
+-- geometry that the tests assert on, so the scroll maths is real rather than a
+-- no-op swallowed by the shim
+local accessors = {
+	SetWidth = { field = "width", default = 0 },
+	SetHeight = { field = "height", default = 0 },
+	GetWidth = { field = "width", default = 0 },
+	GetHeight = { field = "height", default = 0 },
+	SetVerticalScroll = { field = "verticalScroll", default = 0 },
+	GetVerticalScroll = { field = "verticalScroll", default = 0 },
+	SetVerticalScrollRange = { field = "verticalScrollRange", default = 0 },
+	GetVerticalScrollRange = { field = "verticalScrollRange", default = 0 },
 }
 
 local function newWidget(kind)
@@ -103,12 +121,27 @@ local function newWidget(kind)
 				return function(_) self.shown = false end
 			elseif key == "IsShown" then
 				return function(_) return self.shown end
+			elseif key == "SetSize" then
+				return function(_, w, h) self.width, self.height = w, h end
+			elseif key == "SetScrollChild" then
+				return function(_, child) self.scrollChild = child end
+			elseif key == "GetScrollChildFrame" then
+				return function(_) return self.scrollChild end
 			elseif key == "CreateTexture" or key == "CreateFontString" then
 				return function(_, name, layer, template)
 					local child = newWidget(key)
 					child.parent = self
 					self.children[#self.children + 1] = child
 					return child
+				end
+			elseif accessors[key] then
+				local spec = accessors[key]
+				if key:sub(1, 3) == "Set" then
+					return function(_, value) self[spec.field] = value end
+				end
+				return function(_)
+					local value = self[spec.field]
+					return value == nil and spec.default or value
 				end
 			end
 			return function() end
