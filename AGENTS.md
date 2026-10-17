@@ -427,11 +427,26 @@ decision, not an implementation detail:
    whether the unit menu sets one at all: PetTracker monkey patches Blizzard's
    `Setup_Dropdown` just to add `rootDescription:SetTag('MENU_WORLD_MAP_TRACKING')`,
    because Blizzard forgot it, and `ModifyMenu` against an untagged menu does **nothing
-   silently**. Discover the unit menu's tag by hooking the manager and then
-   right-clicking a player:
+   silently**.
 
-       /run hooksecurefunc(Menu.GetManager(),"OpenMenu",function(s,o,r)
-            print("PF-TAG", r and r.GetTag and r:GetTag()) end)
+   Probed so far, right-clicking a player nameplate:
+
+   - `hooksecurefunc(Menu.GetManager(), "OpenMenu", ...)` never fired. Either the unit
+     menu is not opened through the manager, or `GetManager()` hands out a fresh object
+     per call and the hook was attached to a throwaway.
+   - `hooksecurefunc(MenuUtil, "CreateContextMenu", ...)` **did** fire. So
+     `MenuUtil.CreateContextMenu(owner, setupfn)` is the choke point every right-click
+     menu goes through. The owner is an anonymous frame: `GetName()` is nil and it has no
+     `GetUnit`, so the unit cannot be read off the owner. It has to come from the
+     description the setup callback receives, which is exactly what `ModifyMenu`'s
+     callback is handed - there is no `Menu.GetSelectedData()` in this client, the seven
+     functions above are the whole namespace.
+
+   Tags cannot be read by typing a command, because focusing the chat box closes the
+   menu. Read them from a timer instead - run this, then right-click a player and touch
+   nothing:
+
+       /run C_Timer.After(4,function() Menu.PrintOpenMenuTags() end)
 
    If the unit menu has a tag, `Menu.ModifyMenu(tag, ...)` is the send/request entry
    point. If it has none, the primary send path falls back to the chat link
@@ -521,6 +536,9 @@ Each of these cost a run.
   earlier command leaves an entry behind - `store/order is newest first` failed offline
   because `/pf inject round keep` had already put `Injectpeer` in the cache. Assert
   relative order, or wipe the cache and restore it.
+- Focusing the chat box **closes** an open dropdown, so a probe that reads the state of
+  an open menu cannot be typed while the menu is open. Arm it first with
+  `C_Timer.After(n, ...)`, then open the menu and touch nothing.
 - `Menu.ModifyMenu(tag, cb)` only fires for a menu whose own code called `SetTag(tag)`,
   and it does **nothing at all** when the tag is absent - no error, no item. A menu you
   cannot tag is a menu you cannot extend, so check for the tag before writing the item.
