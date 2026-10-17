@@ -31,8 +31,8 @@ Read it before continuing.
 - **Phase 3 is done offline.** `UI/Viewer.lua` (horizontal run-length rendering into a
   reusable texture pool, integer zoom, `/pf view`, `/pf zoom`, `/pf next`, `/pf prev`)
   and `UI/Browser.lua` (scrolling list of received PhotoFingers with select, View,
-  Re-request and Purge, `/pf browse`). Offline: 254 passed, 0 failed. The Viewer is
-  **confirmed in game**; the Browser has not been opened in game yet.
+   Re-request and Purge, `/pf browse`). Offline: 261 passed, 0 failed. The Viewer is
+   **confirmed in game**; the Browser has been opened there but not yet checked visually.
 - **First Viewer round-trip fixes applied.** The `Zoom` button only stepped **up** and
   saturated at `MAX_ZOOM`, and the mouse wheel was wired to `Viewer.step` (next/prev
   paging) instead of zoom - with one entry in the cache `step` returns early, so the
@@ -415,6 +415,10 @@ Each of these cost a run.
   derives the scroll range from the scroll child's size, so set the child height and let
   the template do the rest. Nothing in the installed addons calls those three, which is
   how it was settled without a client run.
+- Widget geometry is **floats, not what you set**. `SetHeight(92)` on a scroll child
+  came back from `GetHeight()` as `92.000022888184` in game, because the client adjusts
+  the child. Compare geometry with a tolerance, never with `==`; offline the shim hands
+  back the exact value, so an exact compare passes here and fails there.
 - `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
   not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
   testable offline. When the add-on starts using a new widget method, add it to that
@@ -447,7 +451,9 @@ request/round-trip run with `/pf stats` chunk counters, and a `/reload` persiste
 For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
 the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. For the
 Browser: `/pf browse`, then select a row, `View`, `Re-request` and `Purge`, and check the
-scrollbar once more than `VISIBLE_ROWS` entries exist.
+scrollbar once more than `VISIBLE_ROWS` entries exist. The selftest opens both windows and
+closes them again, so it deliberately leaves nothing on screen - use `/pf view me` and
+`/pf browse` to look at them.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -469,5 +475,6 @@ To re-establish ground truth in one command, from `Tools/`:
         PHOTOFINGER=.. lua run.lua
 
 It should print `261 passed, 0 failed`. If it does not, fix that before anything else.
-The Viewer is confirmed in game; `/pf browse` has not been opened there yet. The open
-item before a release is a real two-account `/pf request` run.
+The Viewer is confirmed in game; the Browser has been opened there but its layout has
+not been reviewed yet. The open item before a release is a real two-account
+`/pf request` run.

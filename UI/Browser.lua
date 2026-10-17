@@ -378,8 +378,11 @@ function Browser.selfTest(check)
 	check("browser/the list is newest first",
 		Browser.entries()[1].name == "Beta" and Browser.entries()[2].name == "Alpha",
 		Browser.entries()[1].name .. " then " .. Browser.entries()[2].name)
+	-- the client adjusts the scroll child by a fraction of a pixel, so geometry is
+	-- compared with a tolerance rather than exactly
+	local height = Browser.scrollHeight()
 	check("browser/the scroll child is as tall as the rows",
-		Browser.scrollHeight() == 2 * Browser.ROW_H, Browser.scrollHeight())
+		math.abs(height - 2 * Browser.ROW_H) < 0.01, height)
 
 	check("browser/select by name works", Browser.select("alpha") == true, "not selected")
 	check("browser/the selection is reported",
