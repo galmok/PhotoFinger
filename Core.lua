@@ -160,8 +160,13 @@ end)
 local commands = {}
 ns.Commands = commands
 
-function ns.RegisterCommand(name, help, handler)
-	commands[name] = { help = help, handler = handler }
+function ns.RegisterCommand(name, help, handler, advanced)
+	commands[name] = { help = help, handler = handler, advanced = advanced and true or false }
+end
+
+-- development and test surface, off by default and hidden from the command list
+function ns.advanced()
+	return ns.Store ~= nil and ns.Store.setting("advanced", false) == true
 end
 
 local function sortedCommands()
@@ -175,8 +180,18 @@ end
 
 local function usage()
 	ns.Util.Print("usage: /pf <command>")
+	local showAdvanced = ns.advanced()
+	local hidden = 0
 	for _, name in ipairs(sortedCommands()) do
-		DEFAULT_CHAT_FRAME:AddMessage(string.format("  |cffcccccc%-12s|r %s", name, commands[name].help))
+		local command = commands[name]
+		if command.advanced and not showAdvanced then
+			hidden = hidden + 1
+		else
+			DEFAULT_CHAT_FRAME:AddMessage(string.format("  |cffcccccc%-12s|r %s", name, command.help))
+		end
+	end
+	if hidden > 0 then
+		ns.Util.Printf("%d development commands are hidden; /pf advanced shows them.", hidden)
 	end
 end
 ns.Usage = usage
@@ -214,6 +229,15 @@ ns.RegisterCommand("version", "show the running version", function()
 		version = "development checkout"
 	end
 	ns.Util.Printf("PhotoFinger %s, client %s", version, GetBuildInfo())
+end)
+
+ns.RegisterCommand("advanced", "turn the development surface on or off", function(input)
+	if input == "on" or input == "off" then
+		ns.Store.setSetting("advanced", input == "on")
+	else
+		ns.Store.setSetting("advanced", not ns.advanced())
+	end
+	ns.Util.Printf("development mode is %s.", ns.advanced() and "on" or "off")
 end)
 
 local testSuites = {}
@@ -278,6 +302,21 @@ function addon.selfTest(check)
 	addon.Unsubscribe("PhotoFingerProbe", handler)
 	addon.Dispatch("PhotoFingerProbe", "x")
 	check("core/unsubscribing stops delivery", heard == 2, heard)
+
+	local marked = 0
+	for _, command in pairs(ns.Commands) do
+		if command.advanced then
+			marked = marked + 1
+		end
+	end
+	check("core/development commands are marked", marked >= 3, marked)
+
+	local savedAdvanced = ns.Store.setting("advanced", false)
+	ns.Store.setSetting("advanced", false)
+	check("core/advanced is off by default", ns.advanced() == false, "on")
+	ns.Store.setSetting("advanced", true)
+	check("core/advanced can be turned on", ns.advanced() == true, "off")
+	ns.Store.setSetting("advanced", savedAdvanced)
 end
 
 ns.RegisterTests("core", addon.selfTest)

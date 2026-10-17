@@ -245,7 +245,7 @@ ns.RegisterCommand("testcard", "store a generated test image as the profile [siz
 		return
 	end
 	ns.Util.Printf("stored %s, sum %s, %d bytes.", ns.Image.describe(pal8), profile.sum, #profile.image)
-end)
+end, true)
 
 ns.RegisterCommand("purge", "drop every received PhotoFinger from memory", function()
 	ns.Util.Print("dropped %d received PhotoFinger(s).", Store.purge())

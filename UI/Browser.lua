@@ -7,7 +7,7 @@ local WIDTH = 400
 local PADDING = 12
 local HEADER = 26
 local FOOTER = 26
-local ROW_H = 46
+local ROW_H = 34
 local VISIBLE_ROWS = 6
 local MAX_ROWS = 64
 local SCROLLBAR = 24
@@ -40,21 +40,14 @@ local function makeRow(index)
 	highlight:Hide()
 
 	local name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	name:SetPoint("TOPLEFT", 8, -6)
+	name:SetPoint("TOPLEFT", 8, -4)
 
 	local meta = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	meta:SetPoint("TOPLEFT", 8, -22)
-
-	local plan = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	plan:SetPoint("BOTTOMLEFT", 8, 6)
-	plan:SetPoint("BOTTOMRIGHT", -8, 6)
-	plan:SetJustifyH("LEFT")
-	plan:SetWordWrap(false)
+	meta:SetPoint("TOPLEFT", 8, -20)
 
 	row.highlight = highlight
 	row.nameLine = name
 	row.metaLine = meta
-	row.planLine = plan
 	row.index = index
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row:SetScript("OnClick", function(_, button)
@@ -69,12 +62,12 @@ local function makeRow(index)
 end
 
 local function describe(entry)
-	if entry.image then
-		return string.format("%s  %s  %s", ns.Image.describe(entry.image),
-			entry.sum or "no checksum", ns.Util.formatStamp(entry.when))
+	local what = entry.image and ns.Image.describe(entry.image) or "plan only"
+	if ns.advanced() then
+		return string.format("%s  %s  %s", what, entry.sum or "no checksum",
+			ns.Util.formatStamp(entry.when))
 	end
-	return string.format("plan only  %s  %s", entry.sum or "no checksum",
-		ns.Util.formatStamp(entry.when))
+	return string.format("%s  %s", what, ns.Util.formatStamp(entry.when))
 end
 
 local function hasImage(key)
@@ -89,7 +82,6 @@ local function paintRow(index)
 	row:Show()
 	row.nameLine:SetText(entry.name or "")
 	row.metaLine:SetText(describe(entry))
-	row.planLine:SetText(entry.desc or "")
 	if entry.key == selectedKey then
 		row.highlight:Show()
 	else
@@ -229,6 +221,16 @@ end
 
 function Browser.scrollHeight()
 	return scrollChild:GetHeight()
+end
+
+-- what a row actually says, for the checks and for anything that needs to audit
+-- the list without reading widgets
+function Browser.rowText(index)
+	local row = rows[index]
+	if not row then
+		return nil
+	end
+	return row.nameLine:GetText(), row.metaLine:GetText()
 end
 
 function Browser.refresh()
@@ -389,6 +391,22 @@ function Browser.selfTest(check)
 	local height = Browser.scrollHeight()
 	check("browser/the scroll child is as tall as the rows",
 		math.abs(height - 2 * Browser.ROW_H) < 0.01, height)
+
+	local name, meta = Browser.rowText(1)
+	check("browser/the row shows the sender name", name == "Beta", tostring(name))
+	check("browser/the row shows the size and format",
+		meta ~= nil and meta:find("8x8", 1, true) ~= nil, tostring(meta))
+	check("browser/the row does not show the plan text",
+		meta ~= nil and not meta:find("second plan", 1, true), tostring(meta))
+
+	ns.Store.setSetting("advanced", true)
+	Browser.refresh()
+	local advancedMeta = select(2, Browser.rowText(1))
+	ns.Store.setSetting("advanced", false)
+	Browser.refresh()
+	check("browser/advanced mode adds the checksum",
+		advancedMeta ~= nil and meta ~= nil and #advancedMeta > #meta,
+		tostring(meta) .. " / " .. tostring(advancedMeta))
 
 	check("browser/select by name works", Browser.select("alpha") == true, "not selected")
 	check("browser/the selection is reported",

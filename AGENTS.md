@@ -31,7 +31,7 @@ Read it before continuing.
 - **Phase 3 is done offline.** `UI/Viewer.lua` (horizontal run-length rendering into a
   reusable texture pool, integer zoom, `/pf view`, `/pf zoom`, `/pf next`, `/pf prev`)
   and `UI/Browser.lua` (scrolling list of received PhotoFingers with select, View,
-   Re-request and Purge, `/pf browse`). Offline: 261 passed, 0 failed. The Viewer is
+   Re-request and Purge, `/pf browse`). Offline: 268 passed, 0 failed. The Viewer is
    **confirmed in game**; the Browser has been opened there but not yet checked visually.
 - **First Viewer round-trip fixes applied.** The `Zoom` button only stepped **up** and
   saturated at `MAX_ZOOM`, and the mouse wheel was wired to `Viewer.step` (next/prev
@@ -55,6 +55,17 @@ Read it before continuing.
   Both now share `ns.dialogBackdrop`, sit in the `DIALOG` stratum with `SetToplevel(true)`
   and raise on click. The Browser API stopped printing, so the selftest no longer prints
   `forgot Alpha.`.
+- **Third round: list content and advanced mode.** A Browser row is now **name** plus
+  `size format  timestamp`; the `.plan` text is gone from the list because it belongs to
+  the Viewer. `advanced` is a persisted setting toggled by `/pf advanced`, and it gates
+  the checksum in the list, the run count in the Viewer status line, and the
+  `inject`/`stats`/`testcard` commands in `/pf` help.
+- **Open: window chrome and Escape.** The goal is the stock retail panel look - grey
+  header, centred title, circular icon top-left. tdBattlePetScript closes on Escape with
+  no Escape handling anywhere in its own Lua, so that behaviour comes from a Blizzard
+  template rather than from addon code, and `UIPanelWindows` is used by nobody installed.
+  The plan is to dump the texture names off a real retail frame in game and hand-draw the
+  same chrome, which would also give Escape handling for free.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -159,7 +170,9 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
-`inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`.
+`inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
+`advanced`. Of these, `inject`, `stats` and `testcard` are marked development only and
+are hidden until `advanced` is on.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
@@ -257,13 +270,14 @@ codec, image, store, comm, viewer, browser.
 
 ## Browser
 
-- A scrolling list of `Store.received`, newest first, one row per sender: name, then
-  `describe + checksum + received time`, then the `.plan` line. Rows are `Button`
-  frames inside a `UIPanelScrollFrameTemplate` scroll child whose height is
-  `rowCount * ROW_H`; the template derives the scroll range from that height, so nothing
-  sets the range by hand. The template puts its scrollbar just **outside** the right edge
-  of the scroll frame, so the scroll frame is inset by `SCROLLBAR` or the bar hangs off
-  the window.
+- A scrolling list of `Store.received`, newest first. A row is **name** plus one info
+  line (`describe + received time`, and the checksum only in advanced mode). The `.plan`
+  text is deliberately **not** in the list - it belongs to the Viewer, and showing it
+  made the rows unreadable. Rows are `Button` frames inside a
+  `UIPanelScrollFrameTemplate` scroll child whose height is `rowCount * ROW_H`; the
+  template derives the scroll range from that height, so nothing sets the range by hand.
+  The template puts its scrollbar just **outside** the right edge of the scroll frame, so
+  the scroll frame is inset by `SCROLLBAR` or the bar hangs off the window.
 - Left click selects, right click selects **and** opens the Viewer. The footer has
   `View`, `Re-request` and `Purge`, enabled only when something is selected, with
   `View` additionally requiring an image so a plan-only entry cannot be "viewed".
@@ -278,6 +292,19 @@ codec, image, store, comm, viewer, browser.
   `N received, showing 64`; the cache is memory only, so a hard cap is honest.
 - `Browser.refresh()` populates `entries()` before the window exists but must not paint
   before `build()` has created `scrollChild`.
+
+## Advanced mode
+
+- `ns.advanced()` reads the persisted `advanced` setting; `/pf advanced` (or
+  `on`/`off`) toggles it. It is off by default and gates everything that is only useful
+  while developing.
+- `ns.RegisterCommand(name, help, handler, advanced)` - the fourth argument marks a
+  command as development only. `inject`, `stats` and `testcard` are marked; `usage()`
+  hides them and prints how many are hidden, but always lists `advanced` itself so the
+  gate is discoverable.
+- What it reveals: the checksum in the Browser info line, and the run/texture count in
+  the Viewer status line. Anything else diagnostic belongs behind the same flag rather
+  than on the face of the UI.
 
 ## Window chrome
 
@@ -503,7 +530,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `261 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `268 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer is confirmed in game; the Browser has been opened there but its layout has
 not been reviewed yet. The open item before a release is a real two-account
 `/pf request` run.

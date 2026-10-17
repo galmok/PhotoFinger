@@ -103,6 +103,8 @@ local accessors = {
 	GetHeight = { field = "height", default = 0 },
 	SetVerticalScroll = { field = "verticalScroll", default = 0 },
 	GetVerticalScroll = { field = "verticalScroll", default = 0 },
+	SetText = { field = "text", default = "" },
+	GetText = { field = "text", default = "" },
 }
 
 local function newWidget(kind)

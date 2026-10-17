@@ -170,6 +170,13 @@ local function fit(w, h)
 	frame:SetSize(w * zoom + PADDING * 2, h * zoom + PADDING * 2 + HEADER + FOOTER)
 end
 
+local function statusText(img, runCount)
+	if ns.advanced() then
+		return string.format("%s  %dx zoom  %d runs", ns.Image.describe(img), zoom, runCount)
+	end
+	return string.format("%s  %dx zoom", ns.Image.describe(img), zoom)
+end
+
 local function paint(img)
 	local runs, count = Viewer.runs(img)
 	if count > poolSize and count > POOL_CAP then
@@ -245,8 +252,7 @@ function Viewer.showEntry(entry)
 	shownIndex = Viewer.indexOf(entry)
 	title:SetText(entry.name or "")
 	planLine:SetText(entry.desc or "")
-	statusLine:SetText(string.format("%s  %dx zoom  %d runs",
-		ns.Image.describe(entry.image), zoom, runCount))
+	statusLine:SetText(statusText(entry.image, runCount))
 	refreshZoomButtons()
 
 	frame:Show()
@@ -275,8 +281,7 @@ function Viewer.setZoom(value)
 		local ok, runCount = paint(shown.image)
 		if ok then
 			fit(shown.image.w, shown.image.h)
-			statusLine:SetText(string.format("%s  %dx zoom  %d runs",
-				ns.Image.describe(shown.image), zoom, runCount))
+			statusLine:SetText(statusText(shown.image, runCount))
 		end
 	end
 end

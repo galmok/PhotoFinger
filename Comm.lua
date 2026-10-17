@@ -854,7 +854,7 @@ ns.RegisterCommand("stats", "show the transfer counters", function()
 		table.sort(reasons)
 		ns.Util.Print("reasons: " .. table.concat(reasons, " "))
 	end
-end)
+end, true)
 
 ns.RegisterCommand("policy", "show or set who may ask: everyone guild group friends group+guild+friends", function(input)
 	local choices = { ["everyone"] = true, ["guild"] = true, ["group"] = true, ["friends"] = true, ["group+guild+friends"] = true }
@@ -1190,7 +1190,7 @@ ns.RegisterCommand("inject", "run a protocol scenario on one account: " .. table
 	else
 		ns.Util.Errorf("inject %s failed: %s", scenario, tostring(detail))
 	end
-end)
+end, true)
 
 --------------------------------------------------------------------------------
 -- checks
