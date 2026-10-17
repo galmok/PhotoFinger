@@ -14,12 +14,25 @@ local subscribers = {}
 local lockdownWatchers = {}
 local inCombat = false
 
+-- The bus carries real client events and our own. The client only knows about the
+-- first kind, and RegisterEvent on a name it does not know is an error, so internal
+-- events are namespaced and never reach the frame.
+local function isInternal(event)
+	return type(event) == "string" and event:sub(1, #ns.prefix) == ns.prefix
+end
+
+function addon.isInternal(event)
+	return isInternal(event)
+end
+
 function addon.Subscribe(event, handler)
 	local list = subscribers[event]
 	if not list then
 		list = {}
 		subscribers[event] = list
-		frame:RegisterEvent(event)
+		if not isInternal(event) then
+			frame:RegisterEvent(event)
+		end
 	end
 	for i = 1, #list do
 		if list[i] == handler then
@@ -38,7 +51,9 @@ function addon.Unsubscribe(event, handler)
 		if list[i] == handler then
 			table.remove(list, i)
 			if #list == 0 then
-				frame:UnregisterEvent(event)
+				if not isInternal(event) then
+					frame:UnregisterEvent(event)
+				end
 				subscribers[event] = nil
 			end
 			return
@@ -221,3 +236,36 @@ ns.RegisterCommand("selftest", "run the built in checks", function()
 	end
 	ns.Util.Printf("%d passed, %d failed in %d ms", passed, failed, math.floor(ns.Util.Now() - started))
 end)
+
+function addon.selfTest(check)
+	check("core/internal events are namespaced",
+		addon.isInternal(ns.prefix .. "Received") == true, "not internal")
+	check("core/client events are not internal",
+		addon.isInternal("CHAT_MSG_ADDON") == false, "internal")
+
+	local heard = 0
+	local handler = function()
+		heard = heard + 1
+	end
+
+	-- the harness raises on RegisterEvent for a name that is not shaped like a client
+	-- event, exactly as the client does, so merely getting here is the assertion
+	addon.Subscribe("PhotoFingerProbe", handler)
+	local registered = addon.frame.events and addon.frame.events["PhotoFingerProbe"]
+	check("core/an internal event is not registered with the client",
+		registered == nil, tostring(registered))
+
+	addon.Dispatch("PhotoFingerProbe", "x")
+	check("core/an internal event is delivered", heard == 1, heard)
+
+	addon.Subscribe("PhotoFingerProbe", handler)
+	addon.Dispatch("PhotoFingerProbe", "x")
+	check("core/subscribing the same handler twice delivers once", heard == 2, heard)
+
+	addon.Unsubscribe("PhotoFingerProbe", handler)
+	addon.Unsubscribe("PhotoFingerProbe", handler)
+	addon.Dispatch("PhotoFingerProbe", "x")
+	check("core/unsubscribing stops delivery", heard == 2, heard)
+end
+
+ns.RegisterTests("core", addon.selfTest)

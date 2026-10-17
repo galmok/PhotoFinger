@@ -39,6 +39,12 @@ Read it before continuing.
   wheel looked dead. The window now has a `-`/`+` pair, a title-bar close button, header
   and footer bands that keep the controls off the image, and the wheel zooms.
   Offline: 228 passed, 0 failed.
+- **Internal event bus fix.** After a client update, `frame:RegisterEvent()` **raises**
+  for a name it does not know, so `Browser` subscribing `PhotoFingerReceived` crashed the
+  add-on at load. Internal events are namespaced with `ns.prefix` and `addon.Subscribe`
+  no longer registers them with the client. `Tools/shim.lua` now emulates that rejection,
+  so the bug cannot come back unnoticed. A new `core` suite pins the bus behaviour:
+  260 passed, 0 failed offline.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -113,9 +119,10 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
 `UI/Viewer` `UI/Browser`. All modules share one namespace table via `local _, ns = ...`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
-  pcall isolation, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from `_G` at
-  `ADDON_LOADED`), `ns.prefix = "PhotoFinger"`, `ns.RegisterCommand`,
-  `ns.RegisterTests`, the `/pf` parser and the aggregated `selftest` command.
+  pcall isolation, `isInternal`, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from
+  `_G` at `ADDON_LOADED`), `ns.prefix = "PhotoFinger"`, `ns.RegisterCommand`,
+  `ns.RegisterTests`, the `/pf` parser and the aggregated `selftest` command. Events
+  named with `ns.prefix` are bus-only and never reach `frame:RegisterEvent`.
 - `Util.lua` - `ns.Util`: `Print` `Printf` `Errorf` `Split` `Hex` `Unhex` `Noise`
   `ContainsByte` `PrintableOnly` `Now` (ms for timing) `stamp` (server seconds for
   persisted data) `formatStamp` `Bytes`.
@@ -145,8 +152,8 @@ Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` 
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
-`check(label, ok, detail)` callback and the runner totals the result. Suites: codec,
-image, store, comm, viewer, browser.
+`check(label, ok, detail)` callback and the runner totals the result. Suites: core,
+codec, image, store, comm, viewer, browser.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -388,6 +395,11 @@ Each of these cost a run.
   earlier command leaves an entry behind - `store/order is newest first` failed offline
   because `/pf inject round keep` had already put `Injectpeer` in the cache. Assert
   relative order, or wipe the cache and restore it.
+- `frame:RegisterEvent()` **raises** for a name the client does not know. The internal
+  event bus must not hand its own events to the frame: `PhotoFingerReceived` produced
+  `Attempt to register unknown event "PhotoFingerReceived"` at load time after a client
+  update. Internal events are namespaced with `ns.prefix` and `addon.Subscribe` skips
+  the registration for them; `addon.isInternal(event)` is the single test for that.
 - `Tools/shim.lua` keeps a deliberate **allowlist** of widget methods: a method that is
   not listed resolves to nil and raises, which is what makes the `UI/Viewer` paint path
   testable offline. When the add-on starts using a new widget method, add it to that
@@ -402,8 +414,10 @@ Offline, from `Tools/`:
         PHOTOFINGER=.. lua run.lua
 
 `Tools/shim.lua` fakes the WoW API and emulates the Lua 5.1 pattern-truncation-at-NUL
-bug, so pattern mistakes fail here too. There is no `C_EncodingUtil` offline, so the
-zlib family is only covered in game.
+bug, so pattern mistakes fail here too. It also raises from `RegisterEvent` for a name
+that is not shaped like a client event (every client event name is upper case), which is
+what catches internal events being handed to the frame. There is no `C_EncodingUtil`
+offline, so the zlib family is only covered in game.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
@@ -437,6 +451,6 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `254 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `260 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer is confirmed in game; `/pf browse` has not been opened there yet. The open
 item before a release is a real two-account `/pf request` run.

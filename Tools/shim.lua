@@ -115,6 +115,25 @@ local function newWidget(kind)
 			if not widgetMethods[key] then return nil end
 			if key == "SetScript" then
 				return function(_, script, handler) rawset(self, script, handler) end
+			elseif key == "RegisterEvent" then
+				-- the client raises for an event it does not know, and every client
+				-- event name is upper case, so this catches internal events that were
+				-- wrongly handed to the frame
+				return function(_, event)
+					if type(event) ~= "string" or not event:find("^%u[%u%d_]*$") then
+						error(string.format(
+							'Frame:RegisterEvent(): Attempt to register unknown event "%s"',
+							tostring(event)), 0)
+					end
+					self.events = self.events or {}
+					self.events[event] = true
+				end
+			elseif key == "UnregisterEvent" then
+				return function(_, event)
+					if self.events then
+						self.events[event] = nil
+					end
+				end
 			elseif key == "Show" then
 				return function(_) self.shown = true end
 			elseif key == "Hide" then
