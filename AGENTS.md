@@ -396,25 +396,47 @@ codec, image, store, comm, viewer, browser.
 The point of the add-on is that sending is easy, so the ranking of surfaces is a design
 decision, not an implementation detail:
 
-1. **Unit right-click menu - the primary way to send and request.** Retail has had a
-   generic Menu framework since Dragonflight, and the documented way to extend it is
-   `Menu.AddItems("unit", { { text = ..., notCheckable = true,
-   initialize = function(level, menuName, assembly, data) ... end,
-   onClickData = ... } })`. **That call is not available in 12.1.5**: the probe
-   `/run print(type(Menu), type(Menu.AddItems))` printed `table nil`. The global `Menu`
-   is there, the item-registration function is not, so the framework is either renamed
-   or the unit menu is no longer extensible through that entry point. Enumerate the real
-   surface before writing a line of menu code:
+1. **Unit right-click menu - the primary way to send and request.** `Menu.AddItems` is
+   **gone in 12.1.5** (`type(Menu)` is `table`, `type(Menu.AddItems)` is `nil`), and so
+   is the legacy `UnitPopup` surface (`UnitPopup_OnUnits`, `UnitPopupButtons`,
+   `UnitPopup1` all nil). The framework is still there, reshaped. `Menu` has **no
+   metatable**, so these seven are the whole namespace:
 
-       /run local t={} for k,v in pairs(Menu) do t[#t+1]=k.."("..type(v)..")" end
-            table.sort(t) print(#t, table.concat(t," "))
-       /run print(getmetatable(Menu) ~= nil)
-       /run print("UnitPopup_OnUnits",type(UnitPopup_OnUnits),
-            "UnitPopupButtons",type(UnitPopupButtons),"UnitPopup1",type(UnitPopup1))
+       CreateMenuElementDescription  CreateRootMenuDescription  GetManager
+       GetOpenMenuTags               ModifyMenu                 PopulateDescription
+       PrintOpenMenuTags
 
-   If nothing can extend the unit menu, the primary send path falls back to the chat
-   link (`hooksecurefunc("SetItemRef")`, listed under phase 5) plus `/pf request <name>`,
-   and the Inspect button moves up the ranking. Do not invent a menu API: an add-on that
+   What the addons installed here that run on this client actually call (PetTracker,
+   Sushi 3.2):
+
+       Menu.ModifyMenu('MENU_WORLD_MAP_TRACKING', function(_, drop) ... end)
+       MenuUtil.CreateContextMenu(self, function(_, drop) ... end)
+       MenuUtil.CreateRootMenuDescription(MenuVariants.GetDefaultMenuMixin())
+       Menu.PopulateDescription(cb, self, root)
+       Menu.GetManager():OpenMenu(owner, root, anchor)
+       Menu.GetManager():CloseMenus()
+
+   The second argument of the callback is the item builder, and the item methods are
+   `CreateTitle`, `CreateDivider`, `CreateCheckbox(label, getter, setter, key)`,
+   `CreateRadio(label, getter, setter, key)`, `CreateButton(label)` (a submenu parent),
+   `CreateTemplate(name)` with `AddInitializer`, `SetTag`, `SetMinimumWidth`,
+   `SetTitleAndTextTooltip`.
+
+   `ModifyMenu` keys off a **tag** that the menu's own code sets with `SetTag`, and
+   `GetOpenMenuTags`/`PrintOpenMenuTags` exist to discover tags. The open question is
+   whether the unit menu sets one at all: PetTracker monkey patches Blizzard's
+   `Setup_Dropdown` just to add `rootDescription:SetTag('MENU_WORLD_MAP_TRACKING')`,
+   because Blizzard forgot it, and `ModifyMenu` against an untagged menu does **nothing
+   silently**. Discover the unit menu's tag by hooking the manager and then
+   right-clicking a player:
+
+       /run hooksecurefunc(Menu.GetManager(),"OpenMenu",function(s,o,r)
+            print("PF-TAG", r and r.GetTag and r:GetTag()) end)
+
+   If the unit menu has a tag, `Menu.ModifyMenu(tag, ...)` is the send/request entry
+   point. If it has none, the primary send path falls back to the chat link
+   (`hooksecurefunc("SetItemRef")`, listed under phase 5) plus `/pf request <name>`, and
+   the Inspect button moves up the ranking. Do not invent a menu API: an add-on that
    calls a nil function fails at the moment the user right-clicks, which is the worst
    possible time to find out.
 2. **`GameTooltip` line - passive, read only.** `GameTooltip:HookScript("OnTooltipSetUnit",
@@ -499,6 +521,9 @@ Each of these cost a run.
   earlier command leaves an entry behind - `store/order is newest first` failed offline
   because `/pf inject round keep` had already put `Injectpeer` in the cache. Assert
   relative order, or wipe the cache and restore it.
+- `Menu.ModifyMenu(tag, cb)` only fires for a menu whose own code called `SetTag(tag)`,
+  and it does **nothing at all** when the tag is absent - no error, no item. A menu you
+  cannot tag is a menu you cannot extend, so check for the tag before writing the item.
 - A global being a **table** says nothing about its methods. `type(Menu)` is `table` in
   12.1.5 while `type(Menu.AddItems)` is `nil`: the Dragonflight menu-item registration
   entry point is gone under that name. Enumerate the table and check the specific
