@@ -391,6 +391,28 @@ codec, image, store, comm, viewer, browser.
 - Received PhotoFingers are **memory only**, with `/pf purge`. Migrate from the old
   `PhotofingerSavedBitmapData`, which is cleared once migrated.
 
+## Phase 4 surfaces
+
+The point of the add-on is that sending is easy, so the ranking of surfaces is a design
+decision, not an implementation detail:
+
+1. **Unit right-click menu - the primary way to send and request.** Retail has had a
+   generic Menu framework since Dragonflight: `Menu.AddItems("unit", { { text = ...,
+   notCheckable = true, initialize = function(level, menuName, assembly, data) ... end,
+   onClickData = ... } })`. This is supported and is what the user asked for, so it goes
+   before the Inspect button. **Not yet verified in 12.1.5** - probe with
+   `/run print(type(Menu), type(Menu.AddItems))` before writing against it.
+2. **`GameTooltip` line - passive, read only.** `GameTooltip:HookScript("OnTooltipSetUnit",
+   ...)` and add one line naming what is stored for that player (`64x64 pal8, received
+   2026-10-17`, or `no PhotoFinger`). It is awareness and discovery only: a tooltip
+   cannot carry a button, so it must never be presented as the way to send.
+3. **`InspectFrame` button - for looking at and editing your own card.** Hook
+   `InspectFrame_Show` and `INSPECT_READY`, cache per unit, fetch only on demand, keep a
+   last-fetched stamp. A button, not a tab: a 4th tab is phase 5 and guarded.
+4. **Options panel** via `Settings.RegisterCanvasLayoutCategory` +
+   `Settings.RegisterAddOnCategory`, with the category registered only once. It owns the
+   responder policy and the `advanced` toggle.
+
 ## Phases
 
 0. **done** - `Core` `Util` `Codec`, TOC, `/pf` command registry, `/pf selftest`,
@@ -404,10 +426,9 @@ codec, image, store, comm, viewer, browser.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
    purge. **Done offline, Viewer confirmed in game.**
-4. Surfaces: options via `Settings.RegisterCanvasLayoutCategory` +
-   `RegisterAddOnCategory`; `GameTooltip` `OnTooltipSetUnit` line; **button** on
-   `InspectFrame` (hook `InspectFrame_Show` and `INSPECT_READY`, per-unit cache, manual
-   fetch only, last-fetched stamp); `.plan` display.
+4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. Options
+   panel, unit right-click menu, `GameTooltip` line, `InspectFrame` button, `.plan`
+   display.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
@@ -546,4 +567,9 @@ To re-establish ground truth in one command, from `Tools/`:
 It should print `268 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer is confirmed in game; the Browser has been opened there but its layout has
 not been reviewed yet. The open item before a release is a real two-account
-`/pf request` run.
+`/pf request` run - the owner has no second account, so this needs a fresh one or a
+willing friend.
+
+Next up is phase 4: `UI/Options.lua` first (it owns the responder policy and the
+`advanced` toggle, both of which already work as slash commands), then the unit-menu
+probe and `UI/Inspect.lua`.
