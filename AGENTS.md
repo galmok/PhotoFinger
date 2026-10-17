@@ -397,11 +397,26 @@ The point of the add-on is that sending is easy, so the ranking of surfaces is a
 decision, not an implementation detail:
 
 1. **Unit right-click menu - the primary way to send and request.** Retail has had a
-   generic Menu framework since Dragonflight: `Menu.AddItems("unit", { { text = ...,
-   notCheckable = true, initialize = function(level, menuName, assembly, data) ... end,
-   onClickData = ... } })`. This is supported and is what the user asked for, so it goes
-   before the Inspect button. **Not yet verified in 12.1.5** - probe with
-   `/run print(type(Menu), type(Menu.AddItems))` before writing against it.
+   generic Menu framework since Dragonflight, and the documented way to extend it is
+   `Menu.AddItems("unit", { { text = ..., notCheckable = true,
+   initialize = function(level, menuName, assembly, data) ... end,
+   onClickData = ... } })`. **That call is not available in 12.1.5**: the probe
+   `/run print(type(Menu), type(Menu.AddItems))` printed `table nil`. The global `Menu`
+   is there, the item-registration function is not, so the framework is either renamed
+   or the unit menu is no longer extensible through that entry point. Enumerate the real
+   surface before writing a line of menu code:
+
+       /run local t={} for k,v in pairs(Menu) do t[#t+1]=k.."("..type(v)..")" end
+            table.sort(t) print(#t, table.concat(t," "))
+       /run print(getmetatable(Menu) ~= nil)
+       /run print("UnitPopup_OnUnits",type(UnitPopup_OnUnits),
+            "UnitPopupButtons",type(UnitPopupButtons),"UnitPopup1",type(UnitPopup1))
+
+   If nothing can extend the unit menu, the primary send path falls back to the chat
+   link (`hooksecurefunc("SetItemRef")`, listed under phase 5) plus `/pf request <name>`,
+   and the Inspect button moves up the ranking. Do not invent a menu API: an add-on that
+   calls a nil function fails at the moment the user right-clicks, which is the worst
+   possible time to find out.
 2. **`GameTooltip` line - passive, read only.** `GameTooltip:HookScript("OnTooltipSetUnit",
    ...)` and add one line naming what is stored for that player (`64x64 pal8, received
    2026-10-17`, or `no PhotoFinger`). It is awareness and discovery only: a tooltip
@@ -484,6 +499,11 @@ Each of these cost a run.
   earlier command leaves an entry behind - `store/order is newest first` failed offline
   because `/pf inject round keep` had already put `Injectpeer` in the cache. Assert
   relative order, or wipe the cache and restore it.
+- A global being a **table** says nothing about its methods. `type(Menu)` is `table` in
+  12.1.5 while `type(Menu.AddItems)` is `nil`: the Dragonflight menu-item registration
+  entry point is gone under that name. Enumerate the table and check the specific
+  function you intend to call; `type(x.SomeFunc)` is the whole test and it costs one line
+  in chat, whereas a nil call costs the user a Lua error at the worst possible moment.
 - `frame:RegisterEvent()` **raises** for a name the client does not know. The internal
   event bus must not hand its own events to the frame: `PhotoFingerReceived` produced
   `Attempt to register unknown event "PhotoFingerReceived"` at load time after a client
