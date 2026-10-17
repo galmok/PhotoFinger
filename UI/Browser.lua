@@ -129,7 +129,7 @@ local function build()
 	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	title:SetPoint("TOPLEFT", PADDING + 2, -(PADDING + 2))
 	title:SetPoint("TOPRIGHT", -(PADDING + 34), -(PADDING + 2))
-	title:SetJustifyH("LEFT")
+	title:SetJustifyH("CENTER")
 	title:SetText("Received PhotoFingers")
 
 	local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")

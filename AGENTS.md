@@ -60,12 +60,16 @@ Read it before continuing.
   the Viewer. `advanced` is a persisted setting toggled by `/pf advanced`, and it gates
   the checksum in the list, the run count in the Viewer status line, and the
   `inject`/`stats`/`testcard` commands in `/pf` help.
-- **Open: window chrome and Escape.** The goal is the stock retail panel look - grey
-  header, centred title, circular icon top-left. tdBattlePetScript closes on Escape with
-  no Escape handling anywhere in its own Lua, so that behaviour comes from a Blizzard
-  template rather than from addon code, and `UIPanelWindows` is used by nobody installed.
-  The plan is to dump the texture names off a real retail frame in game and hand-draw the
-  same chrome, which would also give Escape handling for free.
+- **Window chrome decision: no Blizzard window templates.** `PortraitFrameTemplate` and
+  `ButtonFrameTemplate` both exist in 12.1.5 and emit the same chrome FileDataIDs as
+  CharacterFrame and FriendsFrame (`374155`, `1723833`), but the icon socket is baked
+  into the frame art - `SetPortraitShown(false)` hides the icon, not the socket.
+  `UIPanelFrameTemplate` does **not** exist, so template names do get renamed away, and
+  `CreateFrame` with a missing template raises at load and kills the add-on. Escape
+  belongs to retail's window-anchoring system, which this add-on deliberately does not
+  join, and a plain template frame does not close on Escape either. Both windows
+  therefore keep their own `BackdropTemplate` + `ns.dialogBackdrop` chrome with the title
+  centred in the header band, and the close button is the only way to dismiss them.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -317,6 +321,15 @@ codec, image, store, comm, viewer, browser.
   themselves on `OnMouseDown`. They share a stratum, so whichever was clicked last is
   the one on top; `showEntry` and `open` also `Raise()` so opening the Viewer from the
   Browser puts the Viewer in front.
+- The title is **centred** in the header band (`SetJustifyH("CENTER")` between a TOPLEFT
+  and a TOPRIGHT anchor), because that is what retail panels do.
+- There is **no Escape handling**, on purpose. In retail Escape belongs to the window
+  anchoring system, and joining it would make these windows snap to other panels and
+  displace them. The close button is the dismissal. Do not add a global Escape hook: it
+  swallows the key while the user is typing or has a popup open.
+- Retail hands out **FileDataIDs, not texture paths** - `GetTexture()` returns `374155`,
+  not a filename. Hardcoding those numbers would break across client versions and the
+  other interfaces in the TOC, so nothing in this add-on refers to a FileDataID.
 - The Browser API does not print. `rerequest()` returns the transfer id and
   `purgeSelected()` returns the name it forgot; the button handlers produce the chat
   feedback. A suite that calls the API then stays quiet.
