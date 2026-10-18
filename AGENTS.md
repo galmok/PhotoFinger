@@ -81,9 +81,10 @@ Read it before continuing.
   image is stored, *Forget PhotoFinger* only in advanced mode, and for self only *View my
   PhotoFinger*. A persisted `menu` setting (default on) turns the items off, and the
   options panel will own   it. Offline: 293 passed, 0 failed. **Confirmed in game**: *View my PhotoFinger* opens the
-  own card and *Request PhotoFinger* goes out to another player. Still unchecked there: the
-  conditional *View PhotoFinger* / *Forget PhotoFinger* items and the silence on pets and
-  creatures.
+  own card, *Request PhotoFinger* goes out to another player, and the items appear **only**
+  for self and for other friendly players - nothing on pets, creatures or other targets,
+  which is the intended behaviour. Still unchecked there: the conditional *View
+  PhotoFinger* / *Forget PhotoFinger* items.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -586,13 +587,12 @@ decision, not an implementation detail:
    only once. It owns the responder policy, the `advanced` toggle and the `menu` toggle.
    SetRoleButtons shows the vertical route working with `Settings.RegisterProxySetting(category, name, type, label, default, getter, setter)`,
    `Settings.CreateCheckbox(category, setting, tooltip)`, `Settings.CreateSliderOptions`
-   and `Settings.CreateSlider`; that addon's TOC is Classic Era, so confirm the client has
-   these before choosing a route:
-
-       /run print(type(Settings.RegisterCanvasLayoutCategory),
-            type(Settings.RegisterVerticalLayoutCategory),
-            type(Settings.RegisterAddOnCategory), type(Settings.RegisterProxySetting),
-            type(Settings.CreateCheckbox), type(Settings.CreateSlider))
+   and `Settings.CreateSlider`; that addon's TOC is Classic Era, so it was confirmed on
+   this client instead. **All six are functions in 12.1.5**: `RegisterCanvasLayoutCategory`,
+   `RegisterVerticalLayoutCategory`, `RegisterAddOnCategory`, `RegisterProxySetting`,
+   `CreateCheckbox` and `CreateSlider`. Not yet checked: `CreateSliderOptions`,
+   `CreateDropdown`, `CreateDropdownOptions` and `MinimalSliderWithSteppersMixin`, which is
+   what decides how the responder policy is presented.
 
 ## Phases
 
