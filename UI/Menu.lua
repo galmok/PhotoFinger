@@ -229,6 +229,7 @@ function PFMenu.selfTest(check)
 	end
 
 	local card = ns.Image.testCard(8, 8)
+	local PEER = "Test Peer"
 
 	check("menu/the tags are registered once",
 		PFMenu.registered() == true and PFMenu.register() == false, "not registered")
@@ -242,7 +243,36 @@ function PFMenu.selfTest(check)
 		return d
 	end
 
-	local other = open("target")
+	-- the resolution against the units this environment really has: "player" always
+	-- exists and is a player, and a token nobody defines never resolves anywhere
+	check("menu/the player unit resolves to a name",
+		type(PFMenu.playerName("player")) == "string", tostring(PFMenu.playerName("player")))
+	check("menu/the player unit is self", PFMenu.isSelf("player") == true, "not self")
+	check("menu/an undefined unit token has no name",
+		PFMenu.playerName("pfNoSuchUnitToken") == nil,
+		tostring(PFMenu.playerName("pfNoSuchUnitToken")))
+	local missing = open("pfNoSuchUnitToken")
+	check("menu/a unit that is not there gets nothing",
+		#missing.buttons == 0 and missing.dividers == 0, labels(missing))
+
+	-- the item logic runs against a fixed peer, not against whatever the player has
+	-- targeted: in game "target" can be nothing at all, and a check that depends on the
+	-- roster fails for reasons that have nothing to do with the menu
+	local savedPlayerName, savedIsSelf = PFMenu.playerName, PFMenu.isSelf
+	PFMenu.playerName = function(unit)
+		if unit == "pfPeer" then
+			return PEER
+		end
+		if unit == "pfSelf" then
+			return "Self Peer"
+		end
+		return nil
+	end
+	PFMenu.isSelf = function(unit)
+		return unit == "pfSelf"
+	end
+
+	local other = open("pfPeer")
 	check("menu/an other player gets a request item",
 		other.buttons[1] and other.buttons[1].label == "Request PhotoFinger", labels(other))
 	check("menu/the items are separated from blizzard's by a divider",
@@ -252,56 +282,53 @@ function PFMenu.selfTest(check)
 	check("menu/an item carries a click handler",
 		type(other.buttons[1] and other.buttons[1].onClick) == "function", "no handler")
 
-	ns.Store.remember("Target Name", card, "plan")
-	local again = open("target")
+	ns.Store.remember(PEER, card, "plan")
+	local again = open("pfPeer")
 	check("menu/a stored image adds a view item",
 		#again.buttons == 2 and again.buttons[2].label == "View PhotoFinger", labels(again))
 
 	ns.Store.setSetting("advanced", true)
-	local advanced = open("target")
+	local advanced = open("pfPeer")
 	ns.Store.setSetting("advanced", false)
 	check("menu/advanced mode adds a purge item",
 		#advanced.buttons == 3 and advanced.buttons[3].label == "Forget PhotoFinger",
 		labels(advanced))
 
-	ns.Store.forget("Target Name")
-	ns.Store.remember("Target Name", nil, "plan only")
-	local planOnly = open("target")
+	ns.Store.forget(PEER)
+	ns.Store.remember(PEER, nil, "plan only")
+	local planOnly = open("pfPeer")
 	check("menu/a plan only entry has no view item",
 		#planOnly.buttons == 1, labels(planOnly))
-	ns.Store.forget("Target Name")
+	ns.Store.forget(PEER)
 
 	local noUnit = open(nil)
 	check("menu/a menu with no unit gets nothing",
 		#noUnit.buttons == 0 and noUnit.dividers == 0, labels(noUnit))
-	local missing = open("nosuchunit")
-	check("menu/a unit that does not exist gets nothing",
-		#missing.buttons == 0 and missing.dividers == 0, labels(missing))
-	local creature = open("focus")
-	check("menu/a creature gets nothing",
-		#creature.buttons == 0 and creature.dividers == 0, labels(creature))
 
-	local ownCard = open("player")
+	local ownCard = open("pfSelf")
 	check("menu/self is never offered a request from itself",
 		labels(ownCard) ~= "Request PhotoFinger", labels(ownCard))
 
 	savedDB.profile = nil
-	local noProfile = open("player")
+	local noProfile = open("pfSelf")
 	check("menu/self without a card gets nothing",
 		#noProfile.buttons == 0 and noProfile.dividers == 0, labels(noProfile))
-	savedDB.profile = savedProfile
-	local mine = open("player")
+	-- the profile is made here rather than trusted from the user's SavedVariables, so
+	-- the check means the same thing on a fresh character as on a developed one
+	ns.Store.setProfile(card, "selftest")
+	local mine = open("pfSelf")
 	check("menu/self with a card gets a view item",
 		mine.buttons[1] and mine.buttons[1].label == "View my PhotoFinger", labels(mine))
 
 	ns.Store.setSetting("menu", false)
+	local muted = open("pfPeer")
 	check("menu/the setting turns the items off",
-		#open("target").buttons == 0, labels(open("target")))
+		#muted.buttons == 0, labels(muted))
 	ns.Store.setSetting("menu", true)
 
 	local bare = {}
 	check("menu/a description without CreateButton is refused",
-		pcall(PFMenu.populate, nil, { unit = "target" }, bare) and #bare == 0, "raised or filled")
+		pcall(PFMenu.populate, nil, { unit = "pfPeer" }, bare) and #bare == 0, "raised or filled")
 
 	local asked
 	local savedRequest = ns.Comm.request
@@ -309,31 +336,37 @@ function PFMenu.selfTest(check)
 		asked = name
 		return "id"
 	end
-	local ok = PFMenu.request("Target Name")
+	local ok = PFMenu.request(PEER)
 	ns.Comm.request = savedRequest
 	check("menu/the request item asks the player the menu is about",
-		ok ~= nil and asked == "Target Name", tostring(asked))
+		ok ~= nil and asked == PEER, tostring(asked))
 
-	ns.Store.remember("Target Name", card, "plan")
-	local viewed = PFMenu.view("Target Name")
+	ns.Store.remember(PEER, card, "plan")
+	local viewed = PFMenu.view(PEER)
 	check("menu/the view item opens the viewer", viewed == true, tostring(viewed))
 	check("menu/the viewer shows that entry",
-		ns.Viewer.current() == ns.Store.lookup("Target Name"), "wrong entry")
+		ns.Viewer.current() == ns.Store.lookup(PEER), "wrong entry")
 	ns.Viewer.close()
 
-	local forgot = PFMenu.purge("Target Name")
+	local forgot = PFMenu.purge(PEER)
 	check("menu/the purge item forgets the entry",
-		forgot == true and ns.Store.lookup("Target Name") == nil, tostring(forgot))
+		forgot == true and ns.Store.lookup(PEER) == nil, tostring(forgot))
 	check("menu/purging an unknown player is refused",
-		PFMenu.purge("Target Name") == nil, "purged anyway")
+		PFMenu.purge(PEER) == nil, "purged anyway")
 
+	PFMenu.playerName, PFMenu.isSelf = savedPlayerName, savedIsSelf
 	ns.Util.Print, ns.Util.Printf, ns.Util.Errorf = said[1], said[2], said[3]
 
 	wipe(ns.Store.received)
 	for key, value in pairs(savedReceived) do
 		ns.Store.received[key] = value
 	end
-	savedDB.settings.menu, savedDB.settings.advanced = savedMenu, savedAdvanced
+	savedDB.profile, savedDB.settings.menu, savedDB.settings.advanced = savedProfile,
+		savedMenu, savedAdvanced
+	-- the suite writes a profile of its own, so the restore is part of what is tested:
+	-- a saved variable left pointing at the selftest card is user visible damage
+	check("menu/the suite leaves the profile it found",
+		ns.Store.profile() == savedProfile, "the profile was left changed")
 end
 
 ns.RegisterTests("menu", PFMenu.selfTest)

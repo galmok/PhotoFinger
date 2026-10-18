@@ -80,7 +80,7 @@ Read it before continuing.
   runs at populate time: *Request PhotoFinger* always, *View PhotoFinger* only when an
   image is stored, *Forget PhotoFinger* only in advanced mode, and for self only *View my
   PhotoFinger*. A persisted `menu` setting (default on) turns the items off, and the
-  options panel will own it. Offline: 290 passed, 0 failed. **Not yet run in game.**
+  options panel will own   it. Offline: 293 passed, 0 failed. **Not yet run in game.**
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -657,6 +657,13 @@ Each of these cost a run.
   earlier command leaves an entry behind - `store/order is newest first` failed offline
   because `/pf inject round keep` had already put `Injectpeer` in the cache. Assert
   relative order, or wipe the cache and restore it.
+- A check that resolves a **unit token** passes offline because the harness made the unit
+  up, and fails in game because the real player has nothing there: the first menu suite
+  asserted against `"target"` and lost 7 checks in game, because nobody had a target during
+  `/pf selftest`. Only the resolution itself may touch real units - `"player"` always
+  exists and an invented token never does - and the logic behind it runs against stubbed
+  `PFMenu.playerName` and `PFMenu.isSelf`. The same rule applies to any roster, target or
+  focus dependent assertion.
 - Focusing the chat box **closes** an open dropdown, so a probe that reads the state of
   an open menu cannot be typed while the menu is open. Arm it first with
   `C_Timer.After(n, ...)`, then open the menu and touch nothing.
@@ -765,7 +772,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `290 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `293 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
