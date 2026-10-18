@@ -592,7 +592,13 @@ decision, not an implementation detail:
    `RegisterVerticalLayoutCategory`, `RegisterAddOnCategory`, `RegisterProxySetting`,
    `CreateCheckbox` and `CreateSlider`. Not yet checked: `CreateSliderOptions`,
    `CreateDropdown`, `CreateDropdownOptions` and `MinimalSliderWithSteppersMixin`, which is
-   what decides how the responder policy is presented.
+   what decides how the responder policy is presented. **Probed**: `CreateSliderOptions`
+   and `CreateDropdown` are functions and `MinimalSliderWithSteppersMixin` is a table, but
+   `CreateDropdownOptions` is **nil** - the dropdown exists but its options factory does
+   not, so `CreateDropdown` must not be called until its third argument is known. The
+   policy is therefore a slider with a label formatter if the formatter supports custom
+   text, and five radio-style checkboxes otherwise; both routes use only confirmed
+   functions.
 
 ## Phases
 
@@ -694,6 +700,9 @@ Each of these cost a run.
   entry point is gone under that name. Enumerate the table and check the specific
   function you intend to call; `type(x.SomeFunc)` is the whole test and it costs one line
   in chat, whereas a nil call costs the user a Lua error at the worst possible moment.
+  The same applies to a **pair**: `Settings.CreateDropdown` is a function while
+  `Settings.CreateDropdownOptions` is nil, so the control exists but the way to build its
+  argument does not.
 - `frame:RegisterEvent()` **raises** for a name the client does not know. The internal
   event bus must not hand its own events to the frame: `PhotoFingerReceived` produced
   `Attempt to register unknown event "PhotoFingerReceived"` at load time after a client
