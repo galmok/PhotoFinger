@@ -4,11 +4,15 @@ local Options = {}
 ns.Options = Options
 
 -- The vertical layout lets the client arrange the controls, which is less widget code
--- for us to get wrong. The client does have Settings.CreateDropdown, but there is no
--- CreateDropdownOptions to build its argument, so the five way responder policy is
--- presented as mutually exclusive checkboxes instead: the getter says whether this value
--- is the live one, and unchecking the live one is a no-op rather than a way to end up
--- with no policy at all.
+-- for us to get wrong.
+--
+-- KNOWN PROBLEM, seen in game: the five policy checkboxes below cannot behave as radios,
+-- because the settings panel does not refresh the sibling controls, so all five can be
+-- ticked at once and the tick never moves. The client does have Settings.CreateDropdown;
+-- LiteMount shows its shape - the third argument is a function returning
+-- Settings.CreateControlTextContainer():GetData(), and the setting type is
+-- Settings.VarType.Number - so this block becomes one dropdown with the policy strings
+-- mapped to indices in the getter and the setter.
 local POLICY_TEXT = {
 	["group+guild+friends"] = {
 		"Group, guild and friends",

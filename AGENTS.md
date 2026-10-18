@@ -86,16 +86,17 @@ Read it before continuing.
   for self and for other friendly players - nothing on pets, creatures or other targets,
   which is the intended behaviour. Still unchecked there: the conditional *View
   PhotoFinger* / *Forget PhotoFinger* items.
-- **Options panel is done offline: `UI/Options.lua`.** It uses
+- **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `RegisterAddOnCategory`, all confirmed functions in 12.1.5, and registers the category
-  once at `ADDON_LOADED`. The responder policy has five values and the client has
-  `Settings.CreateDropdown` but **no** `CreateDropdownOptions`, so the policy is five
-  mutually exclusive checkboxes: the getter reports the live value and the setter ignores
-  `false`, so a policy can never be unchecked into nothing. Setting names are prefixed with
-  the add-on name because they share one client wide namespace. `Comm.POLICY_DEFAULT` and
-  `Comm.POLICIES` are now the single source for the five values, replacing three copies of
-  the default string. Offline: 310 passed, 0 failed. **Not yet seen in game.**
+  once at `ADDON_LOADED`. The two boolean settings (the right-click menu items and
+  `advanced`) load and work. **The responder policy is wrong as built**: it is five
+  checkboxes meant to behave as radios, and in game the panel does not refresh the
+  siblings, so all five can be ticked at once and the tick never moves. It has to become a
+  dropdown - the pattern is in **Phase 4 surfaces** item 4 and comes from LiteMount.
+  Setting names are prefixed with the add-on name because they share one client wide
+  namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
+  values, replacing three copies of the default string. Offline: 310 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -607,15 +608,36 @@ decision, not an implementation detail:
    and `Settings.CreateSlider`; that addon's TOC is Classic Era, so it was confirmed on
    this client instead. **All six are functions in 12.1.5**: `RegisterCanvasLayoutCategory`,
    `RegisterVerticalLayoutCategory`, `RegisterAddOnCategory`, `RegisterProxySetting`,
-   `CreateCheckbox` and `CreateSlider`. Not yet checked: `CreateSliderOptions`,
-   `CreateDropdown`, `CreateDropdownOptions` and `MinimalSliderWithSteppersMixin`, which is
-   what decides how the responder policy is presented. **Probed**: `CreateSliderOptions`
-   and `CreateDropdown` are functions and `MinimalSliderWithSteppersMixin` is a table, but
-   `CreateDropdownOptions` is **nil** - the dropdown exists but its options factory does
-   not, so `CreateDropdown` must not be called until its third argument is known. The
-   policy is therefore a slider with a label formatter if the formatter supports custom
-   text, and five radio-style checkboxes otherwise; both routes use only confirmed
-   functions.
+   `CreateCheckbox` and `CreateSlider`. `CreateDropdown` is a function and
+   `MinimalSliderWithSteppersMixin` is a table, but `CreateDropdownOptions` is **nil** - the
+   dropdown exists but its options factory does not go by that name.
+
+   LiteMount (installed, runs on this client, and its General panel is a
+   `Settings.RegisterVerticalLayoutSubcategory`) shows the real shape:
+
+       local function GetSettings()
+           local container = Settings.CreateControlTextContainer()
+           container:Add(0, NONE)
+           container:Add(1, CHAT)
+           return container:GetData()
+       end
+       local setting = Settings.RegisterProxySetting(category, name,
+           Settings.VarType.Number, label, default, GetValue, SetValue)
+       Settings.CreateDropdown(category, setting, GetSettings)
+
+   So the third argument of `CreateDropdown` is a **function** returning
+   `Settings.CreateControlTextContainer():GetData()`, and the setting types come from
+   `Settings.VarType.Number` / `Settings.VarType.Boolean`. LiteMount also uses
+   `Settings.RegisterVerticalLayoutSubcategory(topCategory, name)` for sub-pages and
+   `Settings.CreateControlInitializer(template, setting, getSettings)` for canvas layouts.
+   `Settings.CreateSliderOptions` exists but its object only has `SetLabelFormatter` and no
+   custom text formatter, so a slider would show 1..5 rather than policy names.
+
+   **The policy control as built is wrong and has to be replaced by that dropdown.** Five
+   checkboxes meant to behave as radios failed in game: the panel does not refresh the
+   siblings, so the user can tick all five and the tick never moves. Map the five policy
+   strings to indices with `Settings.VarType.Number` and convert in the getter and setter,
+   exactly as LiteMount does for its four way announce choice.
 
 ## Phases
 
@@ -631,9 +653,9 @@ decision, not an implementation detail:
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
    purge. **Done offline, Viewer confirmed in game.**
 4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. The unit
-   right-click menu is **done and confirmed in game** (`UI/Menu.lua`); the options panel
-   (`UI/Options.lua`) is done offline; `GameTooltip` line, `InspectFrame` button and
-   `.plan` display remain.
+   right-click menu is **done and confirmed in game** (`UI/Menu.lua`). The options panel
+   (`UI/Options.lua`) is done and loads in game, but its policy control has to become a
+   dropdown. `GameTooltip` line, `InspectFrame` button and `.plan` display remain.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
@@ -705,6 +727,12 @@ Each of these cost a run.
   a fallback: `Options.available(api)` takes a stand-in table instead of nilling
   `Settings.RegisterAddOnCategory`, which would taint the client's own table and could
   leave the real panel broken.
+- A proxy **checkbox does not become a radio group**. The settings panel does not refresh
+  sibling controls, so five checkboxes written to be mutually exclusive can all be ticked at
+  once and the tick never moves - that is how the responder policy looked in game. A
+  mutually exclusive choice needs `Settings.CreateDropdown(category, setting, getSettings)`
+  with a `Settings.CreateControlTextContainer()`, and the value has to be a number
+  (`Settings.VarType.Number`) with the strings mapped in the getter and the setter.
 - Focusing the chat box **closes** an open dropdown, so a probe that reads the state of
   an open menu cannot be typed while the menu is open. Arm it first with
   `C_Timer.After(n, ...)`, then open the menu and touch nothing.
@@ -826,7 +854,8 @@ The Viewer and the Browser are confirmed in game. The open item before a release
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
-Next up is phase 4: `UI/Options.lua` is written and green offline but has not been seen in
-game, so the first in game run should also open Game Options and look at the **PhotoFinger**
-category. After that: `UI/Inspect.lua` and the `GameTooltip` line. `UI/Menu.lua` is done
-and confirmed in game.
+Next up is phase 4: replace the five policy checkboxes in `UI/Options.lua` with the
+LiteMount dropdown pattern from **Phase 4 surfaces** item 4. The panel is confirmed to load
+in game and the two boolean checkboxes work, but the policy control is wrong there: all five
+boxes can be ticked at once. After that: `UI/Inspect.lua` and the `GameTooltip` line.
+`UI/Menu.lua` is done and confirmed in game.
