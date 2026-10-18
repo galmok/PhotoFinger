@@ -441,6 +441,14 @@ decision, not an implementation detail:
      description the setup callback receives, which is exactly what `ModifyMenu`'s
      callback is handed - there is no `Menu.GetSelectedData()` in this client, the seven
      functions above are the whole namespace.
+   - `C_Timer.After(4, function() Menu.PrintOpenMenuTags() end)` armed and then a player
+     right-clicked printed **nothing**, so the unit menu is not in the manager's open-menu
+     list either. Combined with the dead `OpenMenu` hook that points at
+     `MenuUtil.CreateContextMenu` being a **legacy** wrapper over the old dropdown system
+     rather than a call into the new manager. Not settled yet: the legacy globals
+     (`UnitPopup_ShowMenu`, `ToggleDropDownMenu`, `DropDownMenu_Initialize`,
+     `UIDROPDOWNMENU_OPEN_MENU`) were never checked, and the argument list of the
+     `CreateContextMenu` call has never been printed.
 
    Tags cannot be read by typing a command, because focusing the chat box closes the
    menu. Read them from a timer instead - run this, then right-click a player and touch
