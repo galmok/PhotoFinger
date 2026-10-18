@@ -19,7 +19,7 @@ assert(LibStub and LibStub:GetLibrary("LibCompress", true), "LibCompress did not
 local root = os.getenv("PHOTOFINGER") or ".."
 
 local ns = {}
-for _, file in ipairs({ "Core.lua", "Util.lua", "Codec.lua", "Image.lua", "Store.lua", "Comm.lua", "UI/Viewer.lua", "UI/Browser.lua", "UI/Menu.lua" }) do
+for _, file in ipairs({ "Core.lua", "Util.lua", "Codec.lua", "Image.lua", "Store.lua", "Comm.lua", "UI/Viewer.lua", "UI/Browser.lua", "UI/Menu.lua", "UI/Options.lua" }) do
 	local chunk, loadError = loadfile(root .. "/" .. file)
 	assert(chunk, loadError)("PhotoFinger", ns)
 end

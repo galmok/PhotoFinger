@@ -23,3 +23,4 @@ Comm.lua
 UI\Viewer.lua
 UI\Browser.lua
 UI\Menu.lua
+UI\Options.lua

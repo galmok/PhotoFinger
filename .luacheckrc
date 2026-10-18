@@ -33,6 +33,7 @@ globals = {
 	"UnitIsPlayer",
 	"UnitIsUnit",
 	"Menu",
+	"Settings",
 	"IsRealFriend",
 	"Enum",
 	"bit",

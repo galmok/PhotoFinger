@@ -80,11 +80,22 @@ Read it before continuing.
   runs at populate time: *Request PhotoFinger* always, *View PhotoFinger* only when an
   image is stored, *Forget PhotoFinger* only in advanced mode, and for self only *View my
   PhotoFinger*. A persisted `menu` setting (default on) turns the items off, and the
-  options panel will own   it. Offline: 293 passed, 0 failed. **Confirmed in game**: *View my PhotoFinger* opens the
+  options panel owns it. Offline: 293 passed, 0 failed. **Confirmed in game**: *View my
+  PhotoFinger* opens the
   own card, *Request PhotoFinger* goes out to another player, and the items appear **only**
   for self and for other friendly players - nothing on pets, creatures or other targets,
   which is the intended behaviour. Still unchecked there: the conditional *View
   PhotoFinger* / *Forget PhotoFinger* items.
+- **Options panel is done offline: `UI/Options.lua`.** It uses
+  `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
+  `RegisterAddOnCategory`, all confirmed functions in 12.1.5, and registers the category
+  once at `ADDON_LOADED`. The responder policy has five values and the client has
+  `Settings.CreateDropdown` but **no** `CreateDropdownOptions`, so the policy is five
+  mutually exclusive checkboxes: the getter reports the live value and the setter ignores
+  `false`, so a policy can never be unchecked into nothing. Setting names are prefixed with
+  the add-on name because they share one client wide namespace. `Comm.POLICY_DEFAULT` and
+  `Comm.POLICIES` are now the single source for the five values, replacing three copies of
+  the default string. Offline: 309 passed, 0 failed. **Not yet seen in game.**
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -156,7 +167,7 @@ scope creep and another download gate).
 ## What exists right now
 
 Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
-`UI/Viewer` `UI/Browser` `UI/Menu`. All modules share one namespace table via
+`UI/Viewer` `UI/Browser` `UI/Menu` `UI/Options`. All modules share one namespace table via
 `local _, ns = ...`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
@@ -180,7 +191,8 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
   `key`, so the UI can hold an identity rather than a name.
 - `Comm.lua` - `ns.Comm`: `receive` `request` `simulate` `allowed` `isFriend`
   `abortAll` `flushQueued` `pending` `transport` (replaceable) `stats` `capability`
-  `scenarios` `limits`.
+  `scenarios` `limits`, plus `POLICY_DEFAULT` and `POLICIES` as the single source for the
+  five responder values.
 - `UI/Viewer.lua` - `ns.Viewer`: `runs` `show` `showProfile` `showEntry` `close`
   `isOpen` `current` `step` `setZoom` `zoom` `zoomIn` `zoomOut` `frame` `receivedOrder`
   `indexOf` `poolSize`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
@@ -190,6 +202,9 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
 - `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
   `playerName` `isSelf` `request` `view` `viewSelf` `purge`, plus `tags`. The module is
   not called `Menu` because the file calls the client framework by its global name.
+- `UI/Options.lua` - `ns.Options`: `register` `registered` `category` `controls`
+  `available` `policyName`, plus `POLICY_TEXT` labels and tooltips. Registration is a
+  silent skip when the client has no settings layout, which keeps Classic loadable.
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
@@ -199,7 +214,7 @@ are hidden until `advanced` is on.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
-codec, image, store, comm, viewer, browser, menu.
+codec, image, store, comm, viewer, browser, menu, options.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -614,8 +629,9 @@ decision, not an implementation detail:
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
    purge. **Done offline, Viewer confirmed in game.**
 4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. The unit
-   right-click menu is **done and confirmed in game** (`UI/Menu.lua`); options panel,
-   `GameTooltip` line, `InspectFrame` button and `.plan` display remain.
+   right-click menu is **done and confirmed in game** (`UI/Menu.lua`); the options panel
+   (`UI/Options.lua`) is done offline; `GameTooltip` line, `InspectFrame` button and
+   `.plan` display remain.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
@@ -739,7 +755,7 @@ Each of these cost a run.
 
 Offline, from `Tools/`:
 
-    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua ../UI/Browser.lua ../UI/Menu.lua
+    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua ../UI/Browser.lua ../UI/Menu.lua ../UI/Options.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
@@ -768,7 +784,10 @@ closes them again, so it deliberately leaves nothing on screen - use `/pf view m
 `/pf browse` to look at them. For the menu: right-click another player and expect a
 divider plus *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
 that name and *Forget PhotoFinger* in advanced mode; right-click your own portrait and
-expect only *View my PhotoFinger*. Nothing should appear for a pet or a creature.
+expect only *View my PhotoFinger*. Nothing should appear for a pet or a creature. For the
+options panel: Game Options, AddOns category **PhotoFinger** - expect the two checkboxes
+and the five policy checkboxes with exactly one ticked, and check that ticking another
+policy moves the tick rather than leaving two on.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -789,13 +808,12 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `293 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `309 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
-Next up is phase 4: `UI/Options.lua` (it owns the responder policy, the `advanced` toggle
-and the `menu` toggle, all of which already work as settings), then `UI/Inspect.lua` and the
-`GameTooltip` line. `UI/Menu.lua` is done and confirmed in game. Start the options panel
-with the `Settings.*` probe under **Phase 4 surfaces** item 4: the two category registration
-APIs are not both guaranteed to exist, and picking the wrong one fails at load.
+Next up is phase 4: `UI/Options.lua` is written and green offline but has not been seen in
+game, so the first in game run should also open Game Options and look at the **PhotoFinger**
+category. After that: `UI/Inspect.lua` and the `GameTooltip` line. `UI/Menu.lua` is done
+and confirmed in game.

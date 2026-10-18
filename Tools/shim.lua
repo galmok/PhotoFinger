@@ -73,6 +73,37 @@ Menu = {
 	end,
 }
 
+-- the vertical settings layout. The harness records the categories, the proxy settings
+-- and the controls, so the options checks can read them back instead of poking at
+-- widgets that do not exist here.
+Settings = {
+	categories = {},
+	registered = {},
+	RegisterVerticalLayoutCategory = function(name)
+		local category = { name = name, settings = {}, controls = {} }
+		Settings.categories[#Settings.categories + 1] = category
+		return category
+	end,
+	RegisterProxySetting = function(category, name, settingType, label, default, getter, setter)
+		local setting = {
+			name = name, settingType = settingType, label = label,
+			default = default, getter = getter, setter = setter,
+		}
+		category.settings[#category.settings + 1] = setting
+		return setting
+	end,
+	CreateCheckbox = function(category, setting, tooltip)
+		category.controls[#category.controls + 1] = {
+			kind = "checkbox", setting = setting, tooltip = tooltip,
+		}
+		return {}
+	end,
+	RegisterAddOnCategory = function(category)
+		Settings.registered[#Settings.registered + 1] = category
+		return true
+	end,
+}
+
 -- Lua 5.1 reads patterns as C strings and truncates them at an embedded NUL, while
 -- modern Lua does not. Emulate the old behaviour so pattern bugs fail here too.
 do

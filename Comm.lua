@@ -204,6 +204,11 @@ end
 --------------------------------------------------------------------------------
 -- policy
 
+-- the gate, /pf policy and the options panel all speak the same five values, so the
+-- values and the default live in one place rather than in three string literals
+Comm.POLICY_DEFAULT = "group+guild+friends"
+Comm.POLICIES = { "group+guild+friends", "friends", "group", "guild", "everyone" }
+
 local function lower(name)
 	return name:lower()
 end
@@ -275,7 +280,7 @@ function Comm.allowed(sender)
 	if type(sender) ~= "string" or sender == "" then
 		return false
 	end
-	local policy = ns.Store.setting("policy", "group+guild+friends")
+	local policy = ns.Store.setting("policy", Comm.POLICY_DEFAULT)
 	if policy == "everyone" then
 		return true
 	end
@@ -856,14 +861,17 @@ ns.RegisterCommand("stats", "show the transfer counters", function()
 	end
 end, true)
 
-ns.RegisterCommand("policy", "show or set who may ask: everyone guild group friends group+guild+friends", function(input)
-	local choices = { ["everyone"] = true, ["guild"] = true, ["group"] = true, ["friends"] = true, ["group+guild+friends"] = true }
+ns.RegisterCommand("policy", "show or set who may ask: " .. table.concat(Comm.POLICIES, " "), function(input)
+	local choices = {}
+	for _, value in ipairs(Comm.POLICIES) do
+		choices[value] = true
+	end
 	if input ~= "" and choices[input] then
 		ns.Store.setSetting("policy", input)
 		ns.Util.Printf("responder policy is now %s.", input)
 		return
 	end
-	ns.Util.Printf("responder policy: %s", ns.Store.setting("policy", "group+guild+friends"))
+	ns.Util.Printf("responder policy: %s", ns.Store.setting("policy", Comm.POLICY_DEFAULT))
 	if input ~= "" then
 		ns.Util.Printf("%s would be %s.", input, Comm.allowed(input) and "allowed" or "refused")
 	end
