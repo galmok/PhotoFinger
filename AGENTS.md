@@ -95,7 +95,7 @@ Read it before continuing.
   `false`, so a policy can never be unchecked into nothing. Setting names are prefixed with
   the add-on name because they share one client wide namespace. `Comm.POLICY_DEFAULT` and
   `Comm.POLICIES` are now the single source for the five values, replacing three copies of
-  the default string. Offline: 309 passed, 0 failed. **Not yet seen in game.**
+  the default string. Offline: 310 passed, 0 failed. **Not yet seen in game.**
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -202,9 +202,11 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
 - `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
   `playerName` `isSelf` `request` `view` `viewSelf` `purge`, plus `tags`. The module is
   not called `Menu` because the file calls the client framework by its global name.
-- `UI/Options.lua` - `ns.Options`: `register` `registered` `category` `controls`
-  `available` `policyName`, plus `POLICY_TEXT` labels and tooltips. Registration is a
-  silent skip when the client has no settings layout, which keeps Classic loadable.
+- `UI/Options.lua` - `ns.Options`: `register` `registered` `handedOver` `category`
+  `controls` `available(api)` `policyName`, plus `POLICY_TEXT` labels and tooltips. The
+  controls it registers are recorded in `controls()` because the client's `Setting` object
+  is not documented. Registration is a silent skip when the client has no settings layout,
+  which keeps Classic loadable.
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
@@ -694,6 +696,15 @@ Each of these cost a run.
   exists and an invented token never does - and the logic behind it runs against stubbed
   `PFMenu.playerName` and `PFMenu.isSelf`. The same rule applies to any roster, target or
   focus dependent assertion.
+- A check that reads a **harness-only field off a client global** passes offline and
+  raises in game: the options suite asked for `#Settings.registered`, a recording table the
+  shim hangs off the real `Settings` namespace, and got `attempt to get length of field
+  'registered' (a nil value)`. Objects the client hands back (`RegisterProxySetting` returns
+  a `Setting`) have undocumented fields, so the add-on records what it registered and the
+  checks read that record. The same reasoning covers *mutating* a client table to exercise
+  a fallback: `Options.available(api)` takes a stand-in table instead of nilling
+  `Settings.RegisterAddOnCategory`, which would taint the client's own table and could
+  leave the real panel broken.
 - Focusing the chat box **closes** an open dropdown, so a probe that reads the state of
   an open menu cannot be typed while the menu is open. Arm it first with
   `C_Timer.After(n, ...)`, then open the menu and touch nothing.
@@ -764,9 +775,11 @@ bug, so pattern mistakes fail here too. It also raises from `RegisterEvent` for 
 that is not shaped like a client event (every client event name is upper case), which is
 what catches internal events being handed to the frame. It carries a fixed fake world of
 units - `player` is self, `target` is another player, `focus` is a creature, anything else
-does not exist - and a `Menu.ModifyMenu` that records the tags it was given, so the menu
-suite can drive the callback the client would call. There is no `C_EncodingUtil` offline,
-so the zlib family is only covered in game.
+does not exist - and a `Menu.ModifyMenu` plus a `Settings` layout that validate their
+arguments and **record nothing on the client namespaces**: a harness-only field on a client
+namespace is a trap the checks eventually read, and that is exactly how the options suite
+broke in game. The checks read the add-on's own records instead. There is no
+`C_EncodingUtil` offline, so the zlib family is only covered in game.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
@@ -808,7 +821,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `309 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `310 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.

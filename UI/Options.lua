@@ -37,10 +37,17 @@ local PREFIX = ns.addonName
 
 local category
 local registered = false
+local handedOver = false
 local controls = {}
 
 function Options.registered()
 	return registered
+end
+
+-- only proves we called RegisterAddOnCategory: the client gives nothing back to read, so
+-- the checks cannot ask it what it did with the category
+function Options.handedOver()
+	return handedOver
 end
 
 function Options.category()
@@ -53,10 +60,14 @@ function Options.controls()
 	return controls
 end
 
-function Options.available()
-	return Settings ~= nil and Settings.RegisterVerticalLayoutCategory ~= nil
-		and Settings.RegisterProxySetting ~= nil and Settings.CreateCheckbox ~= nil
-		and Settings.RegisterAddOnCategory ~= nil
+-- api is replaceable so the checks can test the missing-API path without editing the
+-- client's own Settings table, which would taint it and could leave it broken
+function Options.available(api)
+	api = api or Settings
+	return type(api) == "table" and type(api.RegisterVerticalLayoutCategory) == "function"
+		and type(api.RegisterProxySetting) == "function"
+		and type(api.CreateCheckbox) == "function"
+		and type(api.RegisterAddOnCategory) == "function"
 end
 
 function Options.policyName(value)
@@ -67,11 +78,15 @@ local function policyValue()
 	return ns.Store.setting("policy", ns.Comm.POLICY_DEFAULT)
 end
 
+-- the client returns a Setting object whose fields we do not know, so everything the
+-- checks need is recorded here rather than read back from that object
 local function checkbox(name, label, tip, getter, setter)
 	local setting = Settings.RegisterProxySetting(category, name, "boolean", label, getter(),
 		getter, setter)
 	Settings.CreateCheckbox(category, setting, tip)
-	controls[#controls + 1] = { name = name, label = label, tip = tip, setting = setting }
+	controls[#controls + 1] = {
+		name = name, label = label, tip = tip, setting = setting, getter = getter, setter = setter,
+	}
 	return setting
 end
 
@@ -121,6 +136,7 @@ function Options.register()
 
 	Settings.RegisterAddOnCategory(category)
 	registered = true
+	handedOver = true
 	return true
 end
 
@@ -143,8 +159,7 @@ function Options.selfTest(check)
 	check("options/the panel registered once",
 		Options.registered() == true and Options.register() == false, "not registered")
 	check("options/the category was handed to the client",
-		#Settings.registered == 1 and Settings.registered[1] == Options.category(),
-		#Settings.registered)
+		Options.handedOver() == true, "RegisterAddOnCategory never ran")
 
 	local list = Options.controls()
 	local expected = 2 + #ns.Comm.POLICIES
@@ -152,7 +167,7 @@ function Options.selfTest(check)
 
 	local function control(name)
 		for i = 1, #list do
-			if list[i].setting.name == name then
+			if list[i].name == name then
 				return list[i]
 			end
 		end
@@ -163,27 +178,32 @@ function Options.selfTest(check)
 		return control(Options.policyName(value))
 	end
 
-	local unnamed, untitled, untipped = 0, 0, 0
+	-- names, labels and callbacks are read from our own record: the client's Setting
+	-- object is not documented, so its fields must not be assumed
+	local unnamed, untitled, untipped, unbound = 0, 0, 0, 0
 	local seenName, seenLabel = {}, {}
 	for i = 1, #list do
 		local entry = list[i]
-		local setting = entry.setting
-		if seenName[setting.name] or type(setting.name) ~= "string"
-			or setting.name:sub(1, #PREFIX) ~= PREFIX then
+		if seenName[entry.name] or type(entry.name) ~= "string"
+			or entry.name:sub(1, #PREFIX) ~= PREFIX then
 			unnamed = unnamed + 1
 		end
-		seenName[setting.name] = true
-		if seenLabel[setting.label] or type(setting.label) ~= "string" or setting.label == "" then
+		seenName[entry.name] = true
+		if seenLabel[entry.label] or type(entry.label) ~= "string" or entry.label == "" then
 			untitled = untitled + 1
 		end
-		seenLabel[setting.label] = true
+		seenLabel[entry.label] = true
 		if type(entry.tip) ~= "string" or entry.tip == "" then
 			untipped = untipped + 1
+		end
+		if type(entry.getter) ~= "function" or type(entry.setter) ~= "function" then
+			unbound = unbound + 1
 		end
 	end
 	check("options/setting names are unique and namespaced", unnamed == 0, unnamed)
 	check("options/labels are unique and not empty", untitled == 0, untitled)
 	check("options/every control carries a tooltip", untipped == 0, untipped)
+	check("options/every control carries a getter and a setter", unbound == 0, unbound)
 
 	local missing = 0
 	for _, value in ipairs(ns.Comm.POLICIES) do
@@ -195,23 +215,23 @@ function Options.selfTest(check)
 
 	local menu = control(PREFIX .. "MenuItems")
 	ns.Store.setSetting("menu", false)
-	check("options/the menu checkbox reads the setting", menu.setting.getter() == false, "checked")
-	menu.setting.setter(true)
+	check("options/the menu checkbox reads the setting", menu.getter() == false, "checked")
+	menu.setter(true)
 	check("options/the menu checkbox writes the setting",
 		ns.Store.setting("menu", false) == true, "still off")
 
 	local advanced = control(PREFIX .. "Advanced")
 	ns.Store.setSetting("advanced", false)
 	check("options/the advanced checkbox reads development mode",
-		advanced.setting.getter() == false, "checked")
-	advanced.setting.setter(true)
+		advanced.getter() == false, "checked")
+	advanced.setter(true)
 	check("options/the advanced checkbox turns development mode on",
 		ns.advanced() == true, "still off")
 
 	local function checked()
 		local count = 0
 		for _, value in ipairs(ns.Comm.POLICIES) do
-			if policyControl(value).setting.getter() then
+			if policyControl(value).getter() then
 				count = count + 1
 			end
 		end
@@ -220,21 +240,20 @@ function Options.selfTest(check)
 
 	ns.Store.setSetting("policy", ns.Comm.POLICY_DEFAULT)
 	check("options/exactly one policy is checked", checked() == 1, checked())
-	policyControl("everyone").setting.setter(true)
+	policyControl("everyone").setter(true)
 	check("options/choosing a policy moves it",
 		ns.Store.setting("policy", "unset") == "everyone",
 		tostring(ns.Store.setting("policy", "unset")))
 	check("options/only the new policy is checked", checked() == 1, checked())
-	policyControl("everyone").setting.setter(false)
+	policyControl("everyone").setter(false)
 	check("options/unchecking a policy keeps one selected",
 		ns.Store.setting("policy", "unset") == "everyone",
 		tostring(ns.Store.setting("policy", "unset")))
 
-	local saved = Settings.RegisterAddOnCategory
-	Settings.RegisterAddOnCategory = nil
+	-- the missing-API path is tested against a stand in table: nilling a function in the
+	-- client's own Settings table would taint it and could leave the real panel broken
 	check("options/a client without the settings layout is detected",
-		Options.available() == false, "still available")
-	Settings.RegisterAddOnCategory = saved
+		Options.available({}) == false and Options.available() == true, "wrong answer")
 
 	ns.Store.setSetting("menu", savedMenu)
 	ns.Store.setSetting("advanced", savedAdvanced)

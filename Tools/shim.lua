@@ -62,44 +62,38 @@ function UnitName(unitId)
 end
 
 -- the 12.1.5 menu framework. ModifyMenu keys off a tag that the menu's own code sets,
--- and the callback is handed (owner, description, contextData). Recording the tags here
--- lets the checks drive the callback the client would call, rather than our own entry
--- point directly.
+-- and the callback is handed (owner, description, contextData). It validates its
+-- arguments and records nothing: the checks drive PFMenu.onPopulate directly, and a
+-- harness-only field on a client namespace is a trap.
 Menu = {
 	ModifyMenu = function(tag, callback)
-		Menu.tags = Menu.tags or {}
-		Menu.tags[tag] = callback
+		assert(type(tag) == "string" and type(callback) == "function",
+			"ModifyMenu without a tag and a callback")
 		return true
 	end,
 }
 
--- the vertical settings layout. The harness records the categories, the proxy settings
--- and the controls, so the options checks can read them back instead of poking at
--- widgets that do not exist here.
+-- the vertical settings layout. It deliberately records nothing on Settings itself: a
+-- harness-only field on a client namespace is a trap, and the checks read the add-on's
+-- own record of what it registered instead.
 Settings = {
-	categories = {},
-	registered = {},
 	RegisterVerticalLayoutCategory = function(name)
-		local category = { name = name, settings = {}, controls = {} }
-		Settings.categories[#Settings.categories + 1] = category
-		return category
+		return { name = name, settings = {}, controls = {} }
 	end,
 	RegisterProxySetting = function(category, name, settingType, label, default, getter, setter)
-		local setting = {
+		assert(type(category) == "table", "RegisterProxySetting without a category")
+		return {
 			name = name, settingType = settingType, label = label,
 			default = default, getter = getter, setter = setter,
 		}
-		category.settings[#category.settings + 1] = setting
-		return setting
 	end,
 	CreateCheckbox = function(category, setting, tooltip)
-		category.controls[#category.controls + 1] = {
-			kind = "checkbox", setting = setting, tooltip = tooltip,
-		}
+		assert(type(category) == "table" and type(setting) == "table",
+			"CreateCheckbox without a category and a setting")
 		return {}
 	end,
 	RegisterAddOnCategory = function(category)
-		Settings.registered[#Settings.registered + 1] = category
+		assert(type(category) == "table", "RegisterAddOnCategory without a category")
 		return true
 	end,
 }
