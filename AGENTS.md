@@ -80,7 +80,10 @@ Read it before continuing.
   runs at populate time: *Request PhotoFinger* always, *View PhotoFinger* only when an
   image is stored, *Forget PhotoFinger* only in advanced mode, and for self only *View my
   PhotoFinger*. A persisted `menu` setting (default on) turns the items off, and the
-  options panel will own   it. Offline: 293 passed, 0 failed. **Not yet run in game.**
+  options panel will own   it. Offline: 293 passed, 0 failed. **Confirmed in game**: *View my PhotoFinger* opens the
+  own card and *Request PhotoFinger* goes out to another player. Still unchecked there: the
+  conditional *View PhotoFinger* / *Forget PhotoFinger* items and the silence on pets and
+  creatures.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -580,11 +583,16 @@ decision, not an implementation detail:
 4. **Options panel** via `Settings.RegisterAddOnCategory` plus one of the two category
    registrations: `Settings.RegisterCanvasLayoutCategory` (own frame, more control) or
    `Settings.RegisterVerticalLayoutCategory` (Blizzard lays it out). Register the category
-   only once. It owns the responder policy and the `advanced` toggle. SetRoleButtons shows
-   the vertical route working with `Settings.RegisterProxySetting(category, name, type,
-   label, default, getter, setter)`, `Settings.CreateCheckbox(category, setting, tooltip)`,
-   `Settings.CreateSliderOptions` and `Settings.CreateSlider`; check which of the two
-   registrations this client has before choosing.
+   only once. It owns the responder policy, the `advanced` toggle and the `menu` toggle.
+   SetRoleButtons shows the vertical route working with `Settings.RegisterProxySetting(category, name, type, label, default, getter, setter)`,
+   `Settings.CreateCheckbox(category, setting, tooltip)`, `Settings.CreateSliderOptions`
+   and `Settings.CreateSlider`; that addon's TOC is Classic Era, so confirm the client has
+   these before choosing a route:
+
+       /run print(type(Settings.RegisterCanvasLayoutCategory),
+            type(Settings.RegisterVerticalLayoutCategory),
+            type(Settings.RegisterAddOnCategory), type(Settings.RegisterProxySetting),
+            type(Settings.CreateCheckbox), type(Settings.CreateSlider))
 
 ## Phases
 
@@ -600,8 +608,8 @@ decision, not an implementation detail:
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
    purge. **Done offline, Viewer confirmed in game.**
 4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. The unit
-   right-click menu is **done offline** (`UI/Menu.lua`, not yet run in game); options
-   panel, `GameTooltip` line, `InspectFrame` button and `.plan` display remain.
+   right-click menu is **done and confirmed in game** (`UI/Menu.lua`); options panel,
+   `GameTooltip` line, `InspectFrame` button and `.plan` display remain.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
@@ -777,8 +785,8 @@ The Viewer and the Browser are confirmed in game. The open item before a release
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
-Next up is phase 4: `UI/Options.lua` first (it owns the responder policy, the `advanced`
-toggle and the `menu` toggle, all of which already work as settings), then `UI/Inspect.lua`
-and the `GameTooltip` line. `UI/Menu.lua` is written and green offline but has never been
-run in game, so the first in game run of `/pf selftest` and a real right-click on another
-player are the open verification items.
+Next up is phase 4: `UI/Options.lua` (it owns the responder policy, the `advanced` toggle
+and the `menu` toggle, all of which already work as settings), then `UI/Inspect.lua` and the
+`GameTooltip` line. `UI/Menu.lua` is done and confirmed in game. Start the options panel
+with the `Settings.*` probe under **Phase 4 surfaces** item 4: the two category registration
+APIs are not both guaranteed to exist, and picking the wrong one fails at load.
