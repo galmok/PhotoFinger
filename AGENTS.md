@@ -436,19 +436,31 @@ decision, not an implementation detail:
      per call and the hook was attached to a throwaway.
    - `hooksecurefunc(MenuUtil, "CreateContextMenu", ...)` **did** fire. So
      `MenuUtil.CreateContextMenu(owner, setupfn)` is the choke point every right-click
-     menu goes through. The owner is an anonymous frame: `GetName()` is nil and it has no
-     `GetUnit`, so the unit cannot be read off the owner. It has to come from the
-     description the setup callback receives, which is exactly what `ModifyMenu`'s
-     callback is handed - there is no `Menu.GetSelectedData()` in this client, the seven
-     functions above are the whole namespace.
+     menu goes through. The owner argument is nil, so the unit cannot come from it. It has
+     to come from the description the setup callback receives, which is exactly what
+     `ModifyMenu`'s callback is handed - there is no `Menu.GetSelectedData()` in this
+     client, the seven functions above are the whole namespace.
    - `C_Timer.After(4, function() Menu.PrintOpenMenuTags() end)` armed and then a player
      right-clicked printed **nothing**, so the unit menu is not in the manager's open-menu
      list either. Combined with the dead `OpenMenu` hook that points at
      `MenuUtil.CreateContextMenu` being a **legacy** wrapper over the old dropdown system
-     rather than a call into the new manager. Not settled yet: the legacy globals
-     (`UnitPopup_ShowMenu`, `ToggleDropDownMenu`, `DropDownMenu_Initialize`,
-     `UIDROPDOWNMENU_OPEN_MENU`) were never checked, and the argument list of the
-     `CreateContextMenu` call has never been printed.
+     rather than a call into the new manager.
+   - Legacy globals: `ToggleDropDownMenu` is a **function**, but `UnitPopup_ShowMenu`,
+     `DropDownMenu_Initialize` and `UIDROPDOWNMENU_OPEN_MENU` are all nil. So the old
+     dropdown system is not the unit menu's implementation either.
+   - The call is `MenuUtil.CreateContextMenu(nil, function)`: `ARGS 1:nil 2:function`.
+     The owner really is nil (which is why the earlier probe printed `nil nil` - `o` was
+     nil, not an unnamed frame), and the second argument is a setup callback, which is the
+     new framework's shape. So the unit is captured in Blizzard's closure and the add-on
+     has to read it off the description the callback receives.
+
+   Read the description and its tag by wrapping the call once (a probe only - it taints a
+   Blizzard global, `/reload` to undo), then right-click a player:
+
+       /run do local f=MenuUtil.CreateContextMenu MenuUtil.CreateContextMenu=
+            function(o,cb,...) return f(o,function(l,d,...)
+            print("D",type(d),l,d and d.GetTag and d:GetTag())
+            return cb(l,d,...) end,...) end end
 
    Tags cannot be read by typing a command, because focusing the chat box closes the
    menu. Read them from a timer instead - run this, then right-click a player and touch
@@ -550,6 +562,11 @@ Each of these cost a run.
 - `Menu.ModifyMenu(tag, cb)` only fires for a menu whose own code called `SetTag(tag)`,
   and it does **nothing at all** when the tag is absent - no error, no item. A menu you
   cannot tag is a menu you cannot extend, so check for the tag before writing the item.
+- A probe that prints `x and x:GetName()` prints `nil` for **two different reasons**: the
+  argument is nil, or the method returned nil. Print the argument list with types
+  (`for i=1,select("#",...) do ... type(select(i,...)) end`) before interpreting anything;
+  the `nil nil` from the `CreateContextMenu` hook was the first case and it sent us
+  hunting for an unnamed frame that did not exist.
 - A global being a **table** says nothing about its methods. `type(Menu)` is `table` in
   12.1.5 while `type(Menu.AddItems)` is `nil`: the Dragonflight menu-item registration
   entry point is gone under that name. Enumerate the table and check the specific
