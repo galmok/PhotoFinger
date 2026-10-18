@@ -70,6 +70,17 @@ Read it before continuing.
   join, and a plain template frame does not close on Escape either. Both windows
   therefore keep their own `BackdropTemplate` + `ns.dialogBackdrop` chrome with the title
   centred in the header band, and the close button is the only way to dismiss them.
+- **Phase 4 has started: `UI/Menu.lua` is done offline.** The unit right-click menu is
+  the primary send surface. `Menu.ModifyMenu(tag, cb)` works in 12.1.5 and the callback is
+  `(owner, rootDescription, contextData)` with **`contextData.unit` a unit token** -
+  `"player"` for `MENU_UNIT_SELF`, `"target"` for `MENU_UNIT_PLAYER`. The description is
+  the item builder: `CreateButton(label, onClick)` is a plain clickable item (TomTom and
+  LiteMount both use that two argument form), `CreateDivider` separates the add-on's items
+  from Blizzard's, `GetTag` reads the tag back. Items are conditional because the callback
+  runs at populate time: *Request PhotoFinger* always, *View PhotoFinger* only when an
+  image is stored, *Forget PhotoFinger* only in advanced mode, and for self only *View my
+  PhotoFinger*. A persisted `menu` setting (default on) turns the items off, and the
+  options panel will own it. Offline: 290 passed, 0 failed. **Not yet run in game.**
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -141,7 +152,8 @@ scope creep and another download gate).
 ## What exists right now
 
 Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
-`UI/Viewer` `UI/Browser`. All modules share one namespace table via `local _, ns = ...`.
+`UI/Viewer` `UI/Browser` `UI/Menu`. All modules share one namespace table via
+`local _, ns = ...`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
   pcall isolation, `isInternal`, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from
@@ -171,6 +183,9 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
 - `UI/Browser.lua` - `ns.Browser`: `open` `close` `isOpen` `refresh` `entries`
   `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `purgeSelected`
   `scrollHeight` `frame`, plus `ROW_H`/`VISIBLE_ROWS`/`MAX_ROWS`.
+- `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
+  `playerName` `isSelf` `request` `view` `viewSelf` `purge`, plus `tags`. The module is
+  not called `Menu` because the file calls the client framework by its global name.
 
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
@@ -180,7 +195,7 @@ are hidden until `advanced` is on.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
-codec, image, store, comm, viewer, browser.
+codec, image, store, comm, viewer, browser, menu.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -522,6 +537,12 @@ decision, not an implementation detail:
    **no items go on the enemy-player or pet menus** - you cannot request a card from a
    hostile player and a pet is not a player.
 
+   `UnitName(unit)` returns the name without the realm, and `Store` keys and `Comm.request`
+   both use that short name, which is also what `C_FriendList` wants. Cross-realm requests
+   are therefore unproven territory: if they fail, look there first, and do not fix it by
+   mixing `UnitName`'s second return value into the keys without checking what the addon
+   channel and the friend list expect.
+
    The `ModifyMenu` callback runs **every time the menu opens**, which is what makes
    conditional items possible: check `Store.lookup(name)` inside the callback and only
    create `View PhotoFinger` when there is something to view. Still to be settled before
@@ -578,9 +599,9 @@ decision, not an implementation detail:
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /
    purge. **Done offline, Viewer confirmed in game.**
-4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. Options
-   panel, unit right-click menu, `GameTooltip` line, `InspectFrame` button, `.plan`
-   display.
+4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. The unit
+   right-click menu is **done offline** (`UI/Menu.lua`, not yet run in game); options
+   panel, `GameTooltip` line, `InspectFrame` button and `.plan` display remain.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
@@ -694,15 +715,18 @@ Each of these cost a run.
 
 Offline, from `Tools/`:
 
-    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua ../UI/Browser.lua
+    luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua ../UI/Viewer.lua ../UI/Browser.lua ../UI/Menu.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
 `Tools/shim.lua` fakes the WoW API and emulates the Lua 5.1 pattern-truncation-at-NUL
 bug, so pattern mistakes fail here too. It also raises from `RegisterEvent` for a name
 that is not shaped like a client event (every client event name is upper case), which is
-what catches internal events being handed to the frame. There is no `C_EncodingUtil`
-offline, so the zlib family is only covered in game.
+what catches internal events being handed to the frame. It carries a fixed fake world of
+units - `player` is self, `target` is another player, `focus` is a creature, anything else
+does not exist - and a `Menu.ModifyMenu` that records the tags it was given, so the menu
+suite can drive the callback the client would call. There is no `C_EncodingUtil` offline,
+so the zlib family is only covered in game.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
@@ -717,7 +741,10 @@ the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. F
 Browser: `/pf browse`, then select a row, `View`, `Re-request` and `Purge`, and check the
 scrollbar once more than `VISIBLE_ROWS` entries exist. The selftest opens both windows and
 closes them again, so it deliberately leaves nothing on screen - use `/pf view me` and
-`/pf browse` to look at them.
+`/pf browse` to look at them. For the menu: right-click another player and expect a
+divider plus *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
+that name and *Forget PhotoFinger* in advanced mode; right-click your own portrait and
+expect only *View my PhotoFinger*. Nothing should appear for a pet or a creature.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -738,12 +765,13 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `268 passed, 0 failed`. If it does not, fix that before anything else.
-The Viewer is confirmed in game; the Browser has been opened there but its layout has
-not been reviewed yet. The open item before a release is a real two-account
-`/pf request` run - the owner has no second account, so this needs a fresh one or a
-willing friend.
+It should print `290 passed, 0 failed`. If it does not, fix that before anything else.
+The Viewer and the Browser are confirmed in game. The open item before a release is a real
+two-account `/pf request` run - the owner has no second account, so this needs a fresh one
+or a willing friend.
 
-Next up is phase 4: `UI/Options.lua` first (it owns the responder policy and the
-`advanced` toggle, both of which already work as slash commands), then the unit-menu
-probe and `UI/Inspect.lua`.
+Next up is phase 4: `UI/Options.lua` first (it owns the responder policy, the `advanced`
+toggle and the `menu` toggle, all of which already work as settings), then `UI/Inspect.lua`
+and the `GameTooltip` line. `UI/Menu.lua` is written and green offline but has never been
+run in game, so the first in game run of `/pf selftest` and a real right-click on another
+player are the open verification items.

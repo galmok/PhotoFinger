@@ -39,7 +39,39 @@ function IsInGuild() return false end
 function GetNumGroupMembers() return 0 end
 function GetNumGuildMembers() return 0 end
 function GetGuildRosterInfo(index) return nil end
-function UnitName(unitId) return nil end
+
+-- a fixed fake world for the surfaces that need units: "player" is self, "target" is
+-- another player, "focus" is a creature, and any other name does not exist
+local fakeUnits = {
+	player = { name = "Self Name", player = true, self = true },
+	target = { name = "Target Name", player = true },
+	focus = { name = "A Creature", player = false },
+}
+function UnitExists(unitId) return fakeUnits[unitId] ~= nil end
+function UnitIsPlayer(unitId)
+	local unit = fakeUnits[unitId]
+	return unit ~= nil and unit.player == true
+end
+function UnitIsUnit(a, b)
+	local unit = fakeUnits[a]
+	return unit ~= nil and (a == b or (unit.self == true and b == "player"))
+end
+function UnitName(unitId)
+	local unit = fakeUnits[unitId]
+	return unit and unit.name
+end
+
+-- the 12.1.5 menu framework. ModifyMenu keys off a tag that the menu's own code sets,
+-- and the callback is handed (owner, description, contextData). Recording the tags here
+-- lets the checks drive the callback the client would call, rather than our own entry
+-- point directly.
+Menu = {
+	ModifyMenu = function(tag, callback)
+		Menu.tags = Menu.tags or {}
+		Menu.tags[tag] = callback
+		return true
+	end,
+}
 
 -- Lua 5.1 reads patterns as C strings and truncates them at an embedded NUL, while
 -- modern Lua does not. Emulate the old behaviour so pattern bugs fail here too.
