@@ -462,6 +462,45 @@ decision, not an implementation detail:
             print("D",type(d),l,d and d.GetTag and d:GetTag())
             return cb(l,d,...) end,...) end end
 
+   **SetRoleButtons** (downloaded to `C:\Users\bme\Downloads\SetRoleButtons`, not
+   installed) is the missing piece: it adds role buttons to unit menus, so the unit menus
+   **do** set tags, and it shows how to read the unit:
+
+       Menu.ModifyMenu("MENU_UNIT_SELF", function(owner, rootDescription, contextData)
+           local unit = contextData.unit
+           rootDescription:Insert(MenuUtil.CreateRadio(label, getter, setter), 6)
+       end)
+
+   Tags it names: `MENU_UNIT_SELF`, `MENU_UNIT_PARTY`, `MENU_UNIT_RAID_PLAYER`. The
+   callback is `(owner, rootDescription, contextData)` and **`contextData.unit` is the
+   unit**, which is exactly what a send/request item needs. Its own annotation calls the
+   second argument a `RootMenuDescriptionProxy`. Elements can be created standalone with
+   `MenuUtil.CreateTitle` / `CreateDivider` / `CreateRadio` and placed at an index with
+   `rootDescription:Insert(element, index)` instead of being appended with
+   `rootDescription:CreateX(...)` - that is how it controls position. (`MenuUtil:CreateDivider()`
+   in that file is a colon call, i.e. it passes `MenuUtil` as the first argument; use dot
+   calls.)
+
+   That addon's TOC says `## Interface: 20505` (Classic Era), so it is a strong hint and
+   not proof that these tags survive in 12.1.5. **Verified in game**: after
+
+       /run Menu.ModifyMenu("MENU_UNIT_SELF",function(o,d,c)
+            d:CreateTitle("PFTEST "..tostring(c and c.unit)) end)
+
+   right-clicking your own portrait shows `PFTEST player`. So `ModifyMenu` works, the
+   description is the item builder, and `contextData.unit` is the unit (`"player"` for
+   self). The unit menu is therefore a real surface, and the chat-link fallback stays in
+   reserve only for menu types that turn out to have no tag.
+
+   Still unknown: the tags for the menu types that matter most - nameplate, guild roster,
+   friends list, chat link, target frame. Discover them by wrapping the description
+   factory once (probe only, `/reload` to undo) and opening each menu in turn:
+
+       /run do local f=Menu.CreateRootMenuDescription Menu.CreateRootMenuDescription=
+            function(...) local d=f(...) local s=d.SetTag
+            d.SetTag=function(_,t,...) print("PF-TAG",t) return s(_,t,...) end
+            return d end end
+
    Tags cannot be read by typing a command, because focusing the chat box closes the
    menu. Read them from a timer instead - run this, then right-click a player and touch
    nothing:
@@ -481,9 +520,14 @@ decision, not an implementation detail:
 3. **`InspectFrame` button - for looking at and editing your own card.** Hook
    `InspectFrame_Show` and `INSPECT_READY`, cache per unit, fetch only on demand, keep a
    last-fetched stamp. A button, not a tab: a 4th tab is phase 5 and guarded.
-4. **Options panel** via `Settings.RegisterCanvasLayoutCategory` +
-   `Settings.RegisterAddOnCategory`, with the category registered only once. It owns the
-   responder policy and the `advanced` toggle.
+4. **Options panel** via `Settings.RegisterAddOnCategory` plus one of the two category
+   registrations: `Settings.RegisterCanvasLayoutCategory` (own frame, more control) or
+   `Settings.RegisterVerticalLayoutCategory` (Blizzard lays it out). Register the category
+   only once. It owns the responder policy and the `advanced` toggle. SetRoleButtons shows
+   the vertical route working with `Settings.RegisterProxySetting(category, name, type,
+   label, default, getter, setter)`, `Settings.CreateCheckbox(category, setting, tooltip)`,
+   `Settings.CreateSliderOptions` and `Settings.CreateSlider`; check which of the two
+   registrations this client has before choosing.
 
 ## Phases
 
@@ -562,6 +606,9 @@ Each of these cost a run.
 - `Menu.ModifyMenu(tag, cb)` only fires for a menu whose own code called `SetTag(tag)`,
   and it does **nothing at all** when the tag is absent - no error, no item. A menu you
   cannot tag is a menu you cannot extend, so check for the tag before writing the item.
+- `Menu.PrintOpenMenuTags()` printed nothing for the unit menu even though
+  `Menu.ModifyMenu("MENU_UNIT_SELF", ...)` reaches it, so "not in the open-menu list" does
+  **not** mean "has no tag". Do not conclude the fallback from that probe alone.
 - A probe that prints `x and x:GetName()` prints `nil` for **two different reasons**: the
   argument is nil, or the method returned nil. Print the argument list with types
   (`for i=1,select("#",...) do ... type(select(i,...)) end`) before interpreting anything;
