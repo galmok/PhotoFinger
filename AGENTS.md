@@ -501,31 +501,41 @@ decision, not an implementation detail:
             d.SetTag=function(_,t,...) print("PF-TAG",t) return s(_,t,...) end
             return d end end
 
-   **Tags found that way in 12.1.5** (typed by hand, so `MENU_CONTECTS_MENU` is probably
-   `MENU_CONTACTS_MENU`):
+   **Tags found that way in 12.1.5** (typed by hand; `MENU_CONTECTS_MENU` is **not** a
+   typo for `MENU_CONTACTS_MENU` - the user checked, so that is what the client prints):
 
        MENU_UNIT_SELF   MENU_UNIT_PLAYER   MENU_UNIT_ENEMY_PLAYER   MENU_UNIT_TARGET
-       MENU_UNIT_PET    MENU_FRIENDS_STATUS   MENU_CONTACTS_MENU
+       MENU_UNIT_PET    MENU_FRIENDS_STATUS   MENU_CONTECTS_MENU
 
    `MENU_UNIT_PLAYER` is the one that matters most: it is the menu for **another** player,
    which is what a request needs. The prefix is not uniform - `MENU_FRIENDS_STATUS` and
-   `MENU_CONTACTS_MENU` have no `_UNIT_` - so never assume a tag name, read it. The last
-   two also fire without an explicit right-click, so a tag is not proof of a context menu.
+   `MENU_CONTECTS_MENU` have no `_UNIT_` - so never assume a tag name and never "correct"
+   one: read it and use it verbatim. The last two also fire without an explicit
+   right-click, so a tag is not proof of a context menu.
    Not yet observed: guild roster, party and raid (SetRoleButtons names `MENU_UNIT_PARTY`
    and `MENU_UNIT_RAID_PLAYER`); registering a tag that does not exist is harmless,
    because `ModifyMenu` against an unknown tag does nothing at all.
+
+   The framework is used for far more than right-click menus: opening profession windows,
+   reputation tabs, currencies and even crossing the safe-zone boundary all print tags, and
+   there is a `MENU_UNIT_OTHERPET` as well. Only the unit tags are interesting here, and
+   **no items go on the enemy-player or pet menus** - you cannot request a card from a
+   hostile player and a pet is not a player.
 
    The `ModifyMenu` callback runs **every time the menu opens**, which is what makes
    conditional items possible: check `Store.lookup(name)` inside the callback and only
    create `View PhotoFinger` when there is something to view. Still to be settled before
    writing the items: what `contextData.unit` is per tag - a unit token such as `target`
    or `nameplate1`, or something else - because the item needs a player name and
-   `UnitName(u)` must not be called with nil. Probe, then open each menu:
+   `UnitName(u)` must not be called with nil. A probe that built a menu item for
+   `MENU_UNIT_PLAYER` raised `attempt to call a nil value`, so the argument shape for
+   that tag is not confirmed to be the `(owner, rootDescription, contextData)` that
+   `MENU_UNIT_SELF` handed over. Read it with a probe that only prints, never calls a
+   method on an argument, then open the menu:
 
-       /run for _,t in {"MENU_UNIT_PLAYER","MENU_UNIT_TARGET","MENU_UNIT_ENEMY_PLAYER",
-            "MENU_UNIT_PET"} do Menu.ModifyMenu(t,function(o,d,c)
-            local u=c and c.unit d:CreateTitle("PF "..tostring(u).." "..
-            tostring(u and UnitName(u))) end) end
+       /run Menu.ModifyMenu("MENU_UNIT_PLAYER",function(a,b,c)
+            print("PF",type(a),type(b),type(c),c and c.unit,
+            b and b.GetTag and b:GetTag()) end)
 
    Tags cannot be read by typing a command, because focusing the chat box closes the
    menu. Read them from a timer instead - run this, then right-click a player and touch
@@ -632,6 +642,9 @@ Each of these cost a run.
 - `Menu.ModifyMenu(tag, cb)` only fires for a menu whose own code called `SetTag(tag)`,
   and it does **nothing at all** when the tag is absent - no error, no item. A menu you
   cannot tag is a menu you cannot extend, so check for the tag before writing the item.
+- Blizzard's own tag strings can be **misspelled** (`MENU_CONTECTS_MENU`). Read them from
+  the client and use them verbatim; "correcting" a tag silently disables the item, because
+  `ModifyMenu` against an unknown tag does nothing at all.
 - `Menu.PrintOpenMenuTags()` printed nothing for the unit menu even though
   `Menu.ModifyMenu("MENU_UNIT_SELF", ...)` reaches it, so "not in the open-menu list" does
   **not** mean "has no tag". Do not conclude the fallback from that probe alone.
