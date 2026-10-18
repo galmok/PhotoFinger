@@ -501,6 +501,32 @@ decision, not an implementation detail:
             d.SetTag=function(_,t,...) print("PF-TAG",t) return s(_,t,...) end
             return d end end
 
+   **Tags found that way in 12.1.5** (typed by hand, so `MENU_CONTECTS_MENU` is probably
+   `MENU_CONTACTS_MENU`):
+
+       MENU_UNIT_SELF   MENU_UNIT_PLAYER   MENU_UNIT_ENEMY_PLAYER   MENU_UNIT_TARGET
+       MENU_UNIT_PET    MENU_FRIENDS_STATUS   MENU_CONTACTS_MENU
+
+   `MENU_UNIT_PLAYER` is the one that matters most: it is the menu for **another** player,
+   which is what a request needs. The prefix is not uniform - `MENU_FRIENDS_STATUS` and
+   `MENU_CONTACTS_MENU` have no `_UNIT_` - so never assume a tag name, read it. The last
+   two also fire without an explicit right-click, so a tag is not proof of a context menu.
+   Not yet observed: guild roster, party and raid (SetRoleButtons names `MENU_UNIT_PARTY`
+   and `MENU_UNIT_RAID_PLAYER`); registering a tag that does not exist is harmless,
+   because `ModifyMenu` against an unknown tag does nothing at all.
+
+   The `ModifyMenu` callback runs **every time the menu opens**, which is what makes
+   conditional items possible: check `Store.lookup(name)` inside the callback and only
+   create `View PhotoFinger` when there is something to view. Still to be settled before
+   writing the items: what `contextData.unit` is per tag - a unit token such as `target`
+   or `nameplate1`, or something else - because the item needs a player name and
+   `UnitName(u)` must not be called with nil. Probe, then open each menu:
+
+       /run for _,t in {"MENU_UNIT_PLAYER","MENU_UNIT_TARGET","MENU_UNIT_ENEMY_PLAYER",
+            "MENU_UNIT_PET"} do Menu.ModifyMenu(t,function(o,d,c)
+            local u=c and c.unit d:CreateTitle("PF "..tostring(u).." "..
+            tostring(u and UnitName(u))) end) end
+
    Tags cannot be read by typing a command, because focusing the chat box closes the
    menu. Read them from a timer instead - run this, then right-click a player and touch
    nothing:
