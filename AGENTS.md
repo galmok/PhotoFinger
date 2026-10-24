@@ -80,12 +80,17 @@ Read it before continuing.
   runs at populate time: *Request PhotoFinger* always, *View PhotoFinger* only when an
   image is stored, *Forget PhotoFinger* only in advanced mode, and for self only *View my
   PhotoFinger*. A persisted `menu` setting (default on) turns the items off, and the
-  options panel owns it. Offline: 293 passed, 0 failed. **Confirmed in game**: *View my
-  PhotoFinger* opens the
-  own card, *Request PhotoFinger* goes out to another player, and the items appear **only**
-  for self and for other friendly players - nothing on pets, creatures or other targets,
-  which is the intended behaviour. Still unchecked there: the conditional *View
-  PhotoFinger* / *Forget PhotoFinger* items.
+  options panel owns it. **Confirmed in game**: *View my
+  PhotoFinger* opens the own card, *Request PhotoFinger* goes out to another player, and the
+  items appear **only** for self and for other friendly players - nothing on pets, creatures
+  or other targets, which is the intended behaviour. Still unchecked there: the conditional
+  *View PhotoFinger* / *Forget PhotoFinger* items.
+- **Menu items now close the menu.** *View my PhotoFinger* passed `PFMenu.viewSelf` straight
+  to `CreateButton`, that function returns `true`, and the menu stayed open behind the
+  Viewer - the client reads the onClick return value as its instruction for the menu. Every
+  item is now wrapped at the single place items are created: the handler's values are
+  discarded and `MenuResponse.Close` is returned when the client has it. Offline: 316 passed,
+  0 failed.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -97,7 +102,7 @@ Read it before continuing.
   surfaces** item 4. The dropdown is offline only so far.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 315 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 316 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -751,6 +756,15 @@ Each of these cost a run.
 - `Menu.PrintOpenMenuTags()` printed nothing for the unit menu even though
   `Menu.ModifyMenu("MENU_UNIT_SELF", ...)` reaches it, so "not in the open-menu list" does
   **not** mean "has no tag". Do not conclude the fallback from that probe alone.
+- A menu item's **onClick return value is the client's instruction for the menu**:
+  `MenuResponse.Close`, `MenuResponse.CloseAll` and `MenuResponse.Refresh` are what the
+  installed addons hand back (AllTheThings returns `Close` from its buttons, LiteMount
+  returns `Refresh` to keep a menu open). Returning a value of your own leaves the menu
+  open - *View my PhotoFinger* passed `PFMenu.viewSelf` straight to `CreateButton`, that
+  function returns `true`, and the menu stayed up behind the Viewer. `UI/Menu.lua` now
+  wraps every handler at the one place items are created: the handler's own values are
+  discarded and `MenuResponse.Close` is returned when the client has it. The check calls
+  every created item's handler and accepts nothing or `Close`, never a value of ours.
 - A probe that prints `x and x:GetName()` prints `nil` for **two different reasons**: the
   argument is nil, or the method returned nil. Print the argument list with types
   (`for i=1,select("#",...) do ... type(select(i,...)) end`) before interpreting anything;
@@ -856,14 +870,13 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `315 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `316 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
-Next up is phase 4: look at the options panel in game and confirm the policy dropdown -
-`UI/Options.lua` now builds it with the LiteMount pattern from **Phase 4 surfaces** item 4
+Next up is phase 4: the options panel and its policy dropdown are **confirmed in game**
 (`Settings.VarType.Number` holding an index into `Comm.POLICIES`, labels from
-`Settings.CreateControlTextContainer()`), but it has only been seen offline. Then
-`UI/Inspect.lua` and the `GameTooltip` line.
-`UI/Menu.lua` is done and confirmed in game.
+`Settings.CreateControlTextContainer()`). Re-check that a PhotoFinger menu item now closes
+the menu, then `UI/Inspect.lua` and the `GameTooltip` line.
+`UI/Menu.lua` is done and confirmed in game apart from that close fix.

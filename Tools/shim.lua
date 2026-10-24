@@ -73,6 +73,15 @@ Menu = {
 	end,
 }
 
+-- what a menu item's onClick hands back to the client. AllTheThings returns Close and
+-- LiteMount returns Refresh on this client, so the names are confirmed; the values are
+-- opaque here and only ever compared by identity.
+MenuResponse = {
+	Close = "pfShimClose",
+	CloseAll = "pfShimCloseAll",
+	Refresh = "pfShimRefresh",
+}
+
 -- the vertical settings layout. It deliberately records nothing on Settings itself: a
 -- harness-only field on a client namespace is a trap, and the checks read the add-on's
 -- own record of what it registered instead. VarType, CreateControlTextContainer and

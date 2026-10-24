@@ -86,6 +86,12 @@ function PFMenu.purge(name)
 	return true
 end
 
+-- the client's own answer to "what should happen to the menu now", when it has one
+local function closeResponse()
+	local response = rawget(_G, "MenuResponse")
+	return response and response.Close
+end
+
 -- the item list is built before anything is added, so a divider never dangles at the
 -- end of a menu that got no items
 local function itemsFor(unit, name)
@@ -146,7 +152,17 @@ function PFMenu.populate(tag, contextData, description)
 
 	description:CreateDivider()
 	for i = 1, #items do
-		description:CreateButton(items[i].label, items[i].onClick)
+		local run = items[i].onClick
+		-- the client decides what happens to the menu from the return value of an onClick:
+		-- AllTheThings returns MenuResponse.Close from its own buttons and LiteMount returns
+		-- MenuResponse.Refresh to keep one open. Handing back a value of our own is what left
+		-- the menu open in game, because the first build returned true from View my
+		-- PhotoFinger, so every handler is wrapped: its own values are discarded and the
+		-- client's Close is handed back when the client has one.
+		description:CreateButton(items[i].label, function()
+			run()
+			return closeResponse()
+		end)
 	end
 	return #items
 end
@@ -353,6 +369,66 @@ function PFMenu.selfTest(check)
 		forgot == true and ns.Store.lookup(PEER) == nil, tostring(forgot))
 	check("menu/purging an unknown player is refused",
 		PFMenu.purge(PEER) == nil, "purged anyway")
+
+	-- the client reads the return value of an onClick as its instruction for the menu, so a
+	-- handler that hands back a value of its own leaves the menu open: the first build
+	-- returned true from View my PhotoFinger and the menu stayed up behind the Viewer
+	local savedView, savedViewSelf, savedPurge = PFMenu.view, PFMenu.viewSelf, PFMenu.purge
+	local savedCommRequest = ns.Comm.request
+	PFMenu.view = function()
+		return true
+	end
+	PFMenu.viewSelf = function()
+		return true
+	end
+	PFMenu.purge = function()
+		return true
+	end
+	ns.Comm.request = function()
+		return "id"
+	end
+
+	ns.Store.remember(PEER, card, "plan")
+	ns.Store.setSetting("advanced", true)
+	local peerMenu = open("pfPeer")
+	ns.Store.setSetting("advanced", false)
+	local selfMenu = open("pfSelf")
+
+	-- nothing or the client's own Close: both are answers the client understands, a value of
+	-- ours is not
+	local function handsBackNothing(...)
+		local count = select("#", ...)
+		if count == 0 then
+			return true
+		end
+		local response = rawget(_G, "MenuResponse")
+		return count == 1 and response ~= nil and select(1, ...) == response.Close
+	end
+
+	local function clickedWithoutAnswering(d)
+		local clicked, answered = 0, 0
+		for i = 1, #d.buttons do
+			local onClick = d.buttons[i].onClick
+			if type(onClick) == "function" then
+				clicked = clicked + 1
+				if not handsBackNothing(onClick()) then
+					answered = answered + 1
+				end
+			end
+		end
+		return clicked, answered
+	end
+
+	local peerClicked, peerAnswered = clickedWithoutAnswering(peerMenu)
+	local selfClicked, selfAnswered = clickedWithoutAnswering(selfMenu)
+	check("menu/no item hands its own value back to the client",
+		peerClicked + selfClicked == 4 and peerAnswered + selfAnswered == 0,
+		(peerClicked + selfClicked) .. " clicked, "
+		.. (peerAnswered + selfAnswered) .. " answered back")
+
+	ns.Comm.request = savedCommRequest
+	PFMenu.view, PFMenu.viewSelf, PFMenu.purge = savedView, savedViewSelf, savedPurge
+	ns.Store.forget(PEER)
 
 	PFMenu.playerName, PFMenu.isSelf = savedPlayerName, savedIsSelf
 	ns.Util.Print, ns.Util.Printf, ns.Util.Errorf = said[1], said[2], said[3]
