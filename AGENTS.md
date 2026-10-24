@@ -111,9 +111,12 @@ Read it before continuing.
   **Development mode also emits the line when nothing is stored**
   (`PhotoFinger: nothing stored  [target]`), which is how a live hook is told apart from a
   dead one without a second account: remember that the peer has to run PhotoFinger before any
-  real content can exist. `/pf tooltip` (advanced) prints the route, the refusal and the state
-  of the collector API. Offline: route `processor`, 342 passed, 0 failed. **Not seen in game
-  yet.**
+  real content can exist. `/pf tooltip` (advanced) prints the route, the last failure and the
+  state of the collector API. **Confirmed in game**: hovering a player gives
+  `PhotoFinger: nothing stored  [mouseover]` in development mode, and `/pf tooltip` reports
+  `route processor`, `AddTooltipPostCall is function`, `Enum.TooltipDataType.Unit` is **2**
+  (read at runtime, never hardcoded), `GetScript(OnShow): a handler exists` while
+  `GetScript(OnTooltipSetUnit)` raises. Offline: 344 passed, 0 failed.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -126,7 +129,7 @@ Read it before continuing.
   line, came with `UI/Tooltip.lua` and is offline only so far.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 342 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 344 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -237,11 +240,11 @@ namespace table via `local _, ns = ...`.
   the tooltip uses them too.
 - `UI/Tooltip.lua` - `ns.Tooltip`: `register` `registered` `available(api)` `lineFor(name)`
   `selfLine` `onUnit(tooltip, unit)`, plus `install(tooltip, api)`, `hooked()` (which route the
-  client allowed: `processor`, `hooked` or `script`) and `failure()`. The collector route is
-  `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)`, which retail has;
-  the script route is `OnTooltipSetUnit`, which Classic Era and TBC have and 12.1.5 does not.
-  Gated by the persisted `tooltip` setting (default on), and development mode adds the line
-  even when nothing is stored.
+  client allowed: `processor`, `hooked` or `script`), `failure()` and `clearFailure()`. The
+  collector route is `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)`,
+  which retail has; the script route is `OnTooltipSetUnit`, which Classic Era and TBC have and
+  12.1.5 does not. Gated by the persisted `tooltip` setting (default on), and development mode
+  adds the line even when nothing is stored.
 - `UI/Options.lua` - `ns.Options`: `register` `registered` `handedOver` `category`
   `controls` `available(api)`, plus `POLICY_TEXT` labels and tooltips. The controls it
   registers are recorded in `controls()` because the client's `Setting` object is not
@@ -632,9 +635,8 @@ decision, not an implementation detail:
    the Inspect button moves up the ranking. Do not invent a menu API: an add-on that
    calls a nil function fails at the moment the user right-clicks, which is the worst
    possible time to find out.
-2. **`GameTooltip` line - passive, read only. Written as `UI/Tooltip.lua`; the client has no
-   hook for it yet.** It adds one line naming what is stored for that player:
-   `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player,
+2. **`GameTooltip` line - passive, read only. Written and hooked through the tooltip data collector: `UI/Tooltip.lua`.**
+   It adds one line naming what is stored for the unit under the cursor - `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player,
    `my PhotoFinger: 32x32 pal8  <updated>` for self. **Nothing stored means no line at all**,
    not a `no PhotoFinger` line: a line on every tooltip in the game is noise, and the plan's
    `no PhotoFinger` wording is deliberately dropped. The unit resolver is `ns.Menu.playerName`
@@ -891,6 +893,13 @@ Each of these cost a run.
   `C_TooltipDataCollector`, `C_DataCollector` and `GameTooltipDataCollector*` as nil is not
   evidence that no collector API exists, it is evidence that those names are wrong. Probe the
   name you intend to call, and read the correct one from a source that runs on the client.
+- A **selftest that triggers a failure must clean up the record it writes**. The tooltip suite's
+  deliberately hostile `GetUnit` fake wrote `the collector callback failed: GetUnit exploded`
+  into the module's failure field, and `/pf tooltip` then printed it as if the live hook were
+  broken - the suite runs before the user reads the diagnostic. The suite now asserts the
+  record and calls `ns.Tooltip.clearFailure()` afterwards, and a successful `install` clears it
+  too. The same rule as the received-cache checks: a check may dirty add-on state only if it
+  puts it back.
 - `SetScript` does **not** put the handler in a field. `frame.OnMouseWheel` is nil in
   game; only `frame:GetScript("OnMouseWheel")` reads a script back. A test that called
   `window.OnMouseWheel(window, 1)` passed offline and raised in game.
@@ -985,7 +994,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `342 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `344 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -993,9 +1002,9 @@ or a willing friend.
 Next up is phase 4: the options panel, its policy dropdown and the menu item that closes the
 menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
 conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is written and
-its script calls are contained; **12.1.5 has no `OnTooltipSetUnit` script on `GameTooltip`**,
-so it hooks `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)` instead
-and that still has to be seen in game.
+its script calls are contained; **12.1.5 has no `OnTooltipSetUnit` script on
+`GameTooltip`**, so it hooks `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit,
+fn)` instead and that is **confirmed in game**.
 `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
 3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
 `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run

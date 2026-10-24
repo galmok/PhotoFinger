@@ -46,9 +46,15 @@ function Tooltip.hooked()
 	return hooked
 end
 
--- why the client refused, for /pf tooltip and the checks
+-- why the client refused, or why the callback last failed, for /pf tooltip and the checks
 function Tooltip.failure()
 	return failure
+end
+
+-- the record belongs to the module, not to a check: the checks trigger a failure on purpose
+-- and must put the record back, or /pf tooltip reports a test failure as a live one
+function Tooltip.clearFailure()
+	failure = false
 end
 
 -- api is replaceable so the checks can test a client without a hook surface without
@@ -270,6 +276,7 @@ function Tooltip.register()
 		return false, route
 	end
 	hooked = route
+	failure = false
 	registered = true
 	return true
 end
@@ -295,7 +302,7 @@ ns.RegisterCommand("tooltip", "report the tooltip hook, or turn the line on and 
 			tostring(Tooltip.available()), tostring(Tooltip.registered()),
 			tostring(Tooltip.hooked()), tostring(ns.Store.setting("tooltip", true)))
 		if Tooltip.failure() then
-			ns.Util.Printf("refused: %s", Tooltip.failure())
+			ns.Util.Printf("last failure: %s", Tooltip.failure())
 		end
 
 		local processor = _G.TooltipDataProcessor
@@ -472,6 +479,13 @@ function Tooltip.selfTest(check)
 	local survived = pcall(posted[UNIT_KIND], hostile, { unit = "target" })
 	check("tooltip/a raising GetUnit does not break the client tooltip",
 		hostileOk == true and survived == true, "raised into the client")
+	check("tooltip/a raising GetUnit leaves a record for /pf tooltip",
+		type(Tooltip.failure()) == "string"
+		and Tooltip.failure():find("GetUnit exploded", 1, true) ~= nil,
+		tostring(Tooltip.failure()))
+	Tooltip.clearFailure()
+	check("tooltip/the suite leaves no failure record behind",
+		Tooltip.failure() == false, tostring(Tooltip.failure()))
 
 	local neither = scriptFrame(false)
 	neither.GetScript = function()
