@@ -34,6 +34,7 @@ globals = {
 	"UnitIsUnit",
 	"Menu",
 	"Settings",
+	"GameTooltip",
 	"IsRealFriend",
 	"Enum",
 	"bit",

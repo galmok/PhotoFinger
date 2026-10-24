@@ -180,8 +180,8 @@ end
 -- silently doing nothing. Add a method when the add-on genuinely starts using it.
 local widgetMethods = {
 	RegisterEvent = true, UnregisterEvent = true, RegisterAllEvents = true,
-	SetScript = true, GetScript = true, Show = true, Hide = true, IsShown = true,
-	CreateTexture = true, CreateFontString = true,
+	SetScript = true, GetScript = true, HookScript = true, Show = true, Hide = true, IsShown = true,
+	CreateTexture = true, CreateFontString = true, AddLine = true,
 	SetPoint = true, ClearAllPoints = true, SetAllPoints = true,
 	SetSize = true, SetWidth = true, SetHeight = true, GetWidth = true, GetHeight = true,
 	SetColorTexture = true, SetTexture = true, SetDrawLayer = true,
@@ -224,6 +224,19 @@ local function newWidget(kind)
 			elseif key == "GetScript" then
 				return function(_, script)
 					return self.scripts and self.scripts[script]
+				end
+			elseif key == "HookScript" then
+				-- hooks are kept apart from the script itself, because the client keeps
+				-- them apart too: GetScript must still hand back the original handler
+				return function(_, script, handler)
+					self.hooks = self.hooks or {}
+					self.hooks[script] = self.hooks[script] or {}
+					self.hooks[script][#self.hooks[script] + 1] = handler
+				end
+			elseif key == "AddLine" then
+				return function(_, text)
+					self.lines = self.lines or {}
+					self.lines[#self.lines + 1] = text
 				end
 			elseif key == "RegisterEvent" then
 				-- the client raises for an event it does not know, and every client
@@ -281,6 +294,10 @@ end
 function CreateFrame(frameType, name, parent, template)
 	return newWidget("Frame")
 end
+
+-- the shared tooltip. AllTheThings hooks OnTooltipSetUnit on this frame on this client, so
+-- the frame and the script are read off the client rather than invented here.
+GameTooltip = newWidget("Frame")
 
 function GetTime() return os.clock() end
 function GetBuildInfo() return "12.1.0", 120100, "Release", "2026-10-04", 43000 end

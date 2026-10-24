@@ -91,6 +91,13 @@ Read it before continuing.
   item is now wrapped at the single place items are created: the handler's values are
   discarded and `MenuResponse.Close` is returned when the client has it. **Confirmed in
   game**: the card opens and the menu goes away. Offline: 316 passed, 0 failed.
+- **Tooltip line is done offline: `UI/Tooltip.lua`.** `GameTooltip:HookScript
+  ("OnTooltipSetUnit", ...)` adds one line naming what is stored for the unit under the
+  cursor - `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player, `my PhotoFinger:
+  32x32 pal8  <updated>` for self - and **nothing stored means no line at all**, because a
+  line on every tooltip would be noise. The unit resolver is the menu's, so pets and
+  creatures get nothing, and the persisted `tooltip` setting (default on) is read at tooltip
+  time. Not seen in game yet.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -99,10 +106,11 @@ Read it before continuing.
   a `Settings.VarType.Number` proxy setting holding an index into `Comm.POLICIES`, with the
   labels from `Settings.CreateControlTextContainer()`, because the first build's five
   checkboxes could all be ticked at once in game - see the trap below and **Phase 4
-  surfaces** item 4. The dropdown is offline only so far.
+  surfaces** item 4. The dropdown is **confirmed in game**. A third checkbox, the tooltip
+  line, came with `UI/Tooltip.lua` and is offline only so far.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 316 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 331 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -174,8 +182,8 @@ scope creep and another download gate).
 ## What exists right now
 
 Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
-`UI/Viewer` `UI/Browser` `UI/Menu` `UI/Options`. All modules share one namespace table via
-`local _, ns = ...`.
+`UI/Viewer` `UI/Browser` `UI/Menu` `UI/Tooltip` `UI/Options`. All modules share one
+namespace table via `local _, ns = ...`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
   pcall isolation, `isInternal`, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from
@@ -209,6 +217,12 @@ Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
 - `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
   `playerName` `isSelf` `request` `view` `viewSelf` `purge`, plus `tags`. The module is
   not called `Menu` because the file calls the client framework by its global name.
+  `playerName` and `isSelf` are the add-on's general unit resolvers, not menu specific:
+  the tooltip uses them too.
+- `UI/Tooltip.lua` - `ns.Tooltip`: `register` `registered` `available(api)` `lineFor(name)`
+  `selfLine` `onUnit(tooltip, unit)`. Hooks `GameTooltip:HookScript("OnTooltipSetUnit", ...)`,
+  which is how AllTheThings hooks the same script on this client. Gated by the persisted
+  `tooltip` setting (default on).
 - `UI/Options.lua` - `ns.Options`: `register` `registered` `handedOver` `category`
   `controls` `available(api)`, plus `POLICY_TEXT` labels and tooltips. The controls it
   registers are recorded in `controls()` because the client's `Setting` object is not
@@ -224,7 +238,7 @@ are hidden until `advanced` is on.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
-codec, image, store, comm, viewer, browser, menu, options.
+codec, image, store, comm, viewer, browser, menu, tooltip, options.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -599,13 +613,36 @@ decision, not an implementation detail:
    the Inspect button moves up the ranking. Do not invent a menu API: an add-on that
    calls a nil function fails at the moment the user right-clicks, which is the worst
    possible time to find out.
-2. **`GameTooltip` line - passive, read only.** `GameTooltip:HookScript("OnTooltipSetUnit",
-   ...)` and add one line naming what is stored for that player (`64x64 pal8, received
-   2026-10-17`, or `no PhotoFinger`). It is awareness and discovery only: a tooltip
-   cannot carry a button, so it must never be presented as the way to send.
-3. **`InspectFrame` button - for looking at and editing your own card.** Hook
-   `InspectFrame_Show` and `INSPECT_READY`, cache per unit, fetch only on demand, keep a
-   last-fetched stamp. A button, not a tab: a 4th tab is phase 5 and guarded.
+2. **`GameTooltip` line - passive, read only. Done offline: `UI/Tooltip.lua`.**
+   `GameTooltip:HookScript("OnTooltipSetUnit", ...)` - the same hook AllTheThings uses on this
+   client - adds one line naming what is stored for that player:
+   `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player,
+   `my PhotoFinger: 32x32 pal8  <updated>` for self. **Nothing stored means no line at all**,
+   not a `no PhotoFinger` line: a line on every tooltip in the game is noise, and the plan's
+   `no PhotoFinger` wording is deliberately dropped. The unit resolver is `ns.Menu.playerName`
+   / `ns.Menu.isSelf`, so pets, creatures and unresolvable units get nothing. The persisted
+   `tooltip` setting (default on) is a checkbox in the options panel and is read at tooltip
+   time, so it needs no re-hook. It is awareness and discovery only: a tooltip cannot carry a
+   button, so it must never be presented as the way to send.
+3. **`InspectFrame` button - for looking at and editing your own card.** A button, not a tab:
+   a 4th tab is phase 5 and guarded. **Not started, and it needs a probe first**: the plan's
+   `InspectFrame_Show` and `INSPECT_READY` come from the original design session, and **no
+   installed addon on this client touches the inspect surface at all** (grep for
+   `InspectFrame`, `InspectUnit`, `INSPECT_READY` across the AddOns folder is empty apart
+   from PhotoFinger), so none of those names is evidence. Read them off the client before
+   writing the module:
+
+       /run print(type(InspectFrame), type(InspectUnit), type(InspectFrameUnit),
+            type(InspectFrame_Show), type(GetInspect))
+
+   and, because `RegisterEvent` raises for a name the client does not know:
+
+       /run local f=CreateFrame("Frame") for _,e in next,{"INSPECT_READY",
+            "INSPECT_UNIT_CHANGED"} do print(e, pcall(function() f:RegisterEvent(e) end)) end
+
+   Then open the inspect window on someone and print `InspectFrame` and `InspectUnit` to see
+   what the button can anchor to. Cache per unit, fetch only on demand, keep a last-fetched
+   stamp.
 4. **Options panel** via `Settings.RegisterAddOnCategory` plus one of the two category
    registrations: `Settings.RegisterCanvasLayoutCategory` (own frame, more control) or
    `Settings.RegisterVerticalLayoutCategory` (Blizzard lays it out). Register the category
@@ -845,11 +882,14 @@ closes them again, so it deliberately leaves nothing on screen - use `/pf view m
 `/pf browse` to look at them. For the menu: right-click another player and expect a
 divider plus *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
 that name and *Forget PhotoFinger* in advanced mode; right-click your own portrait and
-expect only *View my PhotoFinger*. Nothing should appear for a pet or a creature. For the
-options panel: Game Options, AddOns category **PhotoFinger** - expect the two checkboxes
-and **one** policy dropdown listing the five policies with exactly one selected; changing
-the selection moves it, survives a `/reload`, and `/pf policy` reports the same value the
-dropdown shows.
+expect only *View my PhotoFinger*, and the menu must **close** when an item is clicked.
+Nothing should appear for a pet or a creature. For the tooltip: hover a player who has sent
+a PhotoFinger and expect one line naming the size, format and receive time; hovering anyone
+else adds nothing, and hovering your own portrait names your own card. For the options
+panel: Game Options, AddOns category **PhotoFinger** - expect the three checkboxes
+(menu items, development mode, tooltip line) and **one** policy dropdown listing the five
+policies with exactly one selected; changing the selection moves it, survives a `/reload`,
+and `/pf policy` reports the same value the dropdown shows.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -870,13 +910,14 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `316 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `331 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
-Next up is phase 4: the options panel and its policy dropdown are **confirmed in game**
-(`Settings.VarType.Number` holding an index into `Comm.POLICIES`, labels from
-`Settings.CreateControlTextContainer()`), and so is the menu item that closes the menu.
-`UI/Menu.lua` is done and confirmed in game apart from the conditional *View PhotoFinger* /
-*Forget PhotoFinger* items. Next: `UI/Inspect.lua` and the `GameTooltip` line.
+Next up is phase 4: the options panel, its policy dropdown and the menu item that closes the
+menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
+conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is done
+offline and has to be looked at in game. `UI/Inspect.lua` has **not** been started: the
+inspect API names in the plan are unevidenced on this client, so run the probes under
+**Phase 4 surfaces** item 3 first.

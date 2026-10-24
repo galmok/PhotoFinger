@@ -169,6 +169,15 @@ function Options.register()
 			ns.Store.setSetting("advanced", value and true or false)
 		end)
 
+	checkbox(PREFIX .. "Tooltip", "Show a PhotoFinger line in player tooltips",
+		"Names the PhotoFinger stored for a player in their tooltip. The line is read only: it never sends anything.",
+		function()
+			return ns.Store.setting("tooltip", true) == true
+		end,
+		function(value)
+			ns.Store.setSetting("tooltip", value and true or false)
+		end)
+
 	dropdown(PREFIX .. "Policy", "Who may send a PhotoFinger",
 		"PhotoFinger only ever answers a request, so this chooses whose requests are answered.",
 		policyChoices,
@@ -202,6 +211,7 @@ function Options.selfTest(check)
 	local settings = ns.Store.init().settings
 	local savedMenu, savedAdvanced, savedPolicy = settings.menu, settings.advanced,
 		settings.policy
+	local savedTooltip = settings.tooltip
 
 	check("options/the panel registered once",
 		Options.registered() == true and Options.register() == false, "not registered")
@@ -209,8 +219,8 @@ function Options.selfTest(check)
 		Options.handedOver() == true, "RegisterAddOnCategory never ran")
 
 	local list = Options.controls()
-	-- two checkboxes and one policy dropdown: the policy is one control, not one per value
-	check("options/every setting has a control", #list == 3, #list)
+	-- three checkboxes and one policy dropdown: the policy is one control, not one per value
+	check("options/every setting has a control", #list == 4, #list)
 
 	local function control(name)
 		for i = 1, #list do
@@ -262,6 +272,14 @@ function Options.selfTest(check)
 	advanced.setter(true)
 	check("options/the advanced checkbox turns development mode on",
 		ns.advanced() == true, "still off")
+
+	local tooltip = control(PREFIX .. "Tooltip")
+	ns.Store.setSetting("tooltip", false)
+	check("options/the tooltip checkbox reads the setting",
+		tooltip.getter() == false, "checked")
+	tooltip.setter(true)
+	check("options/the tooltip checkbox writes the setting",
+		ns.Store.setting("tooltip", false) == true, "still off")
 
 	-- one control for the policy, not one per value: five proxy checkboxes cannot be a
 	-- radio group, because the settings panel never refreshes the siblings
@@ -323,6 +341,7 @@ function Options.selfTest(check)
 	ns.Store.setSetting("menu", savedMenu)
 	ns.Store.setSetting("advanced", savedAdvanced)
 	ns.Store.setSetting("policy", savedPolicy)
+	ns.Store.setSetting("tooltip", savedTooltip)
 end
 
 ns.RegisterTests("options", Options.selfTest)
