@@ -302,9 +302,51 @@ function CreateFrame(frameType, name, parent, template)
 	return newWidget("Frame")
 end
 
--- the shared tooltip. AllTheThings hooks OnTooltipSetUnit on this frame on this client, so
--- the frame and the script are read off the client rather than invented here.
+-- the shared tooltip, modelled on what 12.1.5 reports: SetUnit and GetUnit are methods,
+-- SetItem and GetUnitID are not, and the frame does not know the legacy OnTooltipSetUnit
+-- script name at all - every script call reports that as a bad argument rather than as a
+-- missing handler.
 GameTooltip = newWidget("Frame")
+GameTooltip.SetUnit = function() end
+GameTooltip.GetUnit = function() return nil end
+do
+	local knownScripts = { OnShow = true, OnHide = true, OnUpdate = true }
+	local function reject(script)
+		if not knownScripts[script] then
+			error("bad argument #2 to '?' (Usage: local script = self:GetScript(scriptTypeName"
+				.. " [, bindingType]))", 0)
+		end
+	end
+	GameTooltip.GetScript = function(self, script)
+		reject(script)
+		return self.scripts and self.scripts[script]
+	end
+	GameTooltip.SetScript = function(self, script, handler)
+		reject(script)
+		self.scripts = self.scripts or {}
+		self.scripts[script] = handler
+	end
+	GameTooltip.HookScript = function(self, script, handler)
+		reject(script)
+		if not (self.scripts and self.scripts[script]) then
+			error("Usage: local success = self:HookScript(scriptTypeName, "
+				.. "script [, bindingType])", 0)
+		end
+		self.hooks = self.hooks or {}
+		self.hooks[script] = self.hooks[script] or {}
+		self.hooks[script][#self.hooks[script] + 1] = handler
+	end
+end
+
+function hooksecurefunc(table, key, hook)
+	local original = table[key]
+	assert(type(original) == "function",
+		"hooksecurefunc on a missing or non-function " .. tostring(key))
+	table[key] = function(...)
+		original(...)
+		hook(...)
+	end
+end
 
 function GetTime() return os.clock() end
 function GetBuildInfo() return "12.1.0", 120100, "Release", "2026-10-04", 43000 end

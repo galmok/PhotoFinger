@@ -35,6 +35,7 @@ globals = {
 	"Menu",
 	"Settings",
 	"GameTooltip",
+	"hooksecurefunc",
 	"IsRealFriend",
 	"Enum",
 	"bit",

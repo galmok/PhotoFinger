@@ -7,19 +7,30 @@ ns.Tooltip = Tooltip
 -- cursor. A tooltip cannot carry a button, so it must never be presented as a way to send
 -- or request - that surface is the unit menu (UI/Menu.lua).
 --
--- OnTooltipSetUnit is the script older addons use, and this client does not have it: both
--- script calls reject the **name** rather than our function, which is how it reads when a
--- frame does not know that script type at all.
---     GetScript    bad argument #2 (Usage: local script = self:GetScript(scriptTypeName
---                  [, bindingType]))
---     HookScript   bad argument #2 (Usage: local success = self:HookScript(scriptTypeName,
---                  script [, bindingType]))
--- So AllTheThings' hook is stale here, the line stays off, and the modern route has to be
--- read off the client. Every script call is contained because a raise inside the
--- ADDON_LOADED chain looks to the user like a broken load, and the reason is printed only
--- in development mode - /pf tooltip prints the full diagnosis.
+-- Which hook the client allows is not the same answer on every interface in the TOC:
+--
+--  1. OnTooltipSetUnit is the script older interfaces have. 12.1.5 does not know that name
+--     on GameTooltip at all, and rejects it in every script call - the error blames the
+--     argument rather than the name:
+--        GetScript    bad argument #2 (Usage: local script = self:GetScript(scriptTypeName
+--                     [, bindingType]))
+--        HookScript   bad argument #2 (Usage: local success = self:HookScript(scriptTypeName,
+--                     script [, bindingType]))
+--     AllTheThings hooks that script in its installed source, so it is evidence for the
+--     name's history and not for this client, and it contains the call, which is why that
+--     addon never surfaced it.
+--  2. GameTooltip:SetUnit and GameTooltip:GetUnit are methods on 12.1.5 (probed: both are
+--     functions; SetItem and GetUnitID are nil), so the unit setter is wrapped with
+--     hooksecurefunc and the unit arrives as its argument. No tooltip data collector
+--     namespace is reachable from Lua (C_TooltipDataCollector, C_DataCollector and the
+--     GameTooltipDataCollector* names all print nil), so this is the only surface left.
+--
+-- Every call is contained because a raise inside the ADDON_LOADED chain looks to the user
+-- like a broken load, and the reason is printed only in development mode - /pf tooltip
+-- prints the full diagnosis.
 
 local SCRIPT_NAME = "OnTooltipSetUnit"
+local METHOD_NAME = "SetUnit"
 local LINE_R, LINE_G, LINE_B = 0.6, 0.8, 1
 
 local registered = false
@@ -30,8 +41,9 @@ function Tooltip.registered()
 	return registered
 end
 
--- "hooked" when the frame already had a handler and we hung ours off it, "script" when we
--- installed the only handler, false when the client refused both
+-- "hooked" when the frame had a handler for the script and we hung ours off it, "script"
+-- when we installed the only handler for the script, "method" when we wrapped the unit
+-- setter, false when the client allowed none of them
 function Tooltip.hooked()
 	return hooked
 end
@@ -41,19 +53,16 @@ function Tooltip.failure()
 	return failure
 end
 
--- api is replaceable so the checks can test a client without the hook without touching the
--- real GameTooltip
+-- api is replaceable so the checks can test a client without a hook surface without
+-- touching the real GameTooltip. Which routes exist is the client's choice and is decided
+-- by install, not here: only the line itself is required.
 function Tooltip.available(api)
 	local tooltip = api or _G.GameTooltip
-	if type(tooltip) ~= "table" then
-		return false
-	end
-	return type(tooltip.AddLine) == "function" and type(tooltip.HookScript) == "function"
-		and type(tooltip.GetScript) == "function" and type(tooltip.SetScript) == "function"
+	return type(tooltip) == "table" and type(tooltip.AddLine) == "function"
 end
 
--- GetScript itself is contained: the client may refuse an unknown script name there too,
--- and knowing that is part of the diagnosis
+-- GetScript itself is contained: 12.1.5 rejects the name OnTooltipSetUnit for this frame,
+-- and that raise is a normal answer here rather than a crash
 local function readScript(tooltip, script)
 	local ok, handler = pcall(function()
 		return tooltip:GetScript(script)
@@ -64,23 +73,20 @@ local function readScript(tooltip, script)
 	return handler ~= nil, nil
 end
 
--- returns (true, route) or (false, why). Contained because a raise here lands in the
--- ADDON_LOADED chain, which is the worst place to find out.
-function Tooltip.install(tooltip)
-	if not Tooltip.available(tooltip) then
-		return false, "this client has no GameTooltip hook surface"
-	end
-
-	local handler = function(self, unit)
-		Tooltip.onUnit(self, unit)
+local function scriptRoute(tooltip, handler)
+	if type(tooltip.GetScript) ~= "function" then
+		return false, "no GetScript to ask about " .. SCRIPT_NAME
 	end
 
 	local preMade, readWhy = readScript(tooltip, SCRIPT_NAME)
 	if preMade == nil then
-		return false, string.format("GetScript refused %s: %s", SCRIPT_NAME, readWhy)
+		return false, "GetScript refused " .. SCRIPT_NAME .. ": " .. readWhy
 	end
 
 	if preMade then
+		if type(tooltip.HookScript) ~= "function" then
+			return false, "no HookScript for " .. SCRIPT_NAME
+		end
 		local ok, err = pcall(function()
 			tooltip:HookScript(SCRIPT_NAME, handler)
 		end)
@@ -88,20 +94,69 @@ function Tooltip.install(tooltip)
 			return true, "hooked"
 		end
 		-- a Blizzard handler owns the script, so SetScript would replace it and taint it;
-		-- that is not a trade to make silently, so the line stays off and the reason is
-		-- recorded for /pf tooltip
-		return false, string.format("HookScript refused %s: %s", SCRIPT_NAME, tostring(err))
+		-- that is not a trade to make silently
+		return false, "HookScript refused " .. SCRIPT_NAME .. ": " .. tostring(err)
 	end
 
+	if type(tooltip.SetScript) ~= "function" then
+		return false, "no SetScript for " .. SCRIPT_NAME
+	end
 	local ok, err = pcall(function()
-		-- nothing to hook, so install the only handler; the client runs whichever handler
-		-- a script has, whoever set it
+		-- nothing to hook, so install the only handler; the client runs whichever handler a
+		-- script has, whoever set it
 		tooltip:SetScript(SCRIPT_NAME, handler)
 	end)
 	if not ok then
-		return false, string.format("SetScript refused %s: %s", SCRIPT_NAME, tostring(err))
+		return false, "SetScript refused " .. SCRIPT_NAME .. ": " .. tostring(err)
 	end
 	return true, "script"
+end
+
+-- the route 12.1.5 leaves: GameTooltip:SetUnit exists and GetUnit exists, but the frame
+-- does not know the OnTooltipSetUnit script at all, so the unit setter is wrapped instead
+local function methodRoute(tooltip, handler)
+	if type(tooltip[METHOD_NAME]) ~= "function" then
+		return false, "no GameTooltip:" .. METHOD_NAME .. " to wrap"
+	end
+	if type(_G.hooksecurefunc) ~= "function" then
+		return false, "the client has no hooksecurefunc"
+	end
+	local ok, err = pcall(hooksecurefunc, tooltip, METHOD_NAME, function(self, unit)
+		handler(self, unit)
+	end)
+	if not ok then
+		return false, "hooksecurefunc refused " .. METHOD_NAME .. ": " .. tostring(err)
+	end
+	return true, "method"
+end
+
+-- returns (true, route) or (false, why). Contained because a raise here lands in the
+-- ADDON_LOADED chain, which is the worst place to find out.
+function Tooltip.install(tooltip)
+	if not Tooltip.available(tooltip) then
+		return false, "this client has no tooltip to write to"
+	end
+
+	local handler = function(self, unit)
+		Tooltip.onUnit(self, unit)
+	end
+
+	local reasons = {}
+	-- the script first: it is the surface Classic Era and TBC have, and it is the one the
+	-- add-on was written against
+	local ok, route = scriptRoute(tooltip, handler)
+	if ok then
+		return true, route
+	end
+	reasons[#reasons + 1] = route
+
+	ok, route = methodRoute(tooltip, handler)
+	if ok then
+		return true, route
+	end
+	reasons[#reasons + 1] = route
+
+	return false, table.concat(reasons, "; ")
 end
 
 local function describeEntry(entry)
@@ -209,7 +264,15 @@ ns.RegisterCommand("tooltip", "report the tooltip hook, or turn the line on and 
 		end
 
 		local tooltip = _G.GameTooltip
-		if type(tooltip) ~= "table" or type(tooltip.GetScript) ~= "function" then
+		if type(tooltip) ~= "table" then
+			ns.Util.Printf("the client has no GameTooltip at all.")
+			return
+		end
+
+		ns.Util.Printf("SetUnit is %s, GetUnit is %s, hooksecurefunc is %s.",
+			type(tooltip.SetUnit), type(tooltip.GetUnit), type(_G.hooksecurefunc))
+
+		if type(tooltip.GetScript) ~= "function" then
 			ns.Util.Printf("the client has no GameTooltip:GetScript to ask.")
 			return
 		end
@@ -239,12 +302,12 @@ function Tooltip.selfTest(check)
 	check("tooltip/the hook is installed once",
 		Tooltip.registered() == true and Tooltip.register() == false, "not registered")
 	check("tooltip/the install route the client allowed is recorded",
-		Tooltip.hooked() == "hooked" or Tooltip.hooked() == "script",
-		tostring(Tooltip.hooked()))
+		Tooltip.hooked() == "hooked" or Tooltip.hooked() == "script"
+		or Tooltip.hooked() == "method", tostring(Tooltip.hooked()))
 
-	-- both routes against stand in frames, because the client decides which one is
-	-- available and the add-on has to get the decision right without a crash either way
-	local function hookFrame(withHandler)
+	-- the routes are decided by stand in frames, because the client picks which ones exist
+	-- and the add-on has to get that decision right without a crash either way
+	local function hookFrame(withHandler, withSetter)
 		local fake = {
 			lines = {},
 			scripts = {},
@@ -269,25 +332,41 @@ function Tooltip.selfTest(check)
 		if withHandler then
 			fake.scripts.OnTooltipSetUnit = function() end
 		end
+		if withSetter then
+			fake.SetUnit = function() end
+		end
 		return fake
 	end
 
-	local owned = hookFrame(true)
+	local REJECTED = "Usage: local script = self:GetScript(scriptTypeName [, bindingType])"
+
+	local owned = hookFrame(true, true)
 	local hookOk, hookRoute = Tooltip.install(owned)
-	check("tooltip/a frame that already has a handler is hooked, not replaced",
+	check("tooltip/a frame that already has the script is hooked, not replaced",
 		hookOk == true and hookRoute == "hooked"
 		and owned.hooks.OnTooltipSetUnit ~= nil and owned.scripts.OnTooltipSetUnit ~= nil,
 		tostring(hookRoute))
 
-	local bare = hookFrame(false)
+	local bare = hookFrame(false, true)
 	local scriptOk, scriptRoute = Tooltip.install(bare)
-	check("tooltip/a frame without one gets the only handler",
+	check("tooltip/a frame with the script and no handler gets ours",
 		scriptOk == true and scriptRoute == "script" and bare.scripts.OnTooltipSetUnit ~= nil,
 		tostring(scriptRoute))
 
+	-- 12.1.5 rejects the script name outright, so the setter is what gets wrapped
+	local scriptless = hookFrame(false, true)
+	scriptless.GetScript = function()
+		error(REJECTED, 0)
+	end
+	local setter = scriptless.SetUnit
+	local methodOk, methodRoute = Tooltip.install(scriptless)
+	check("tooltip/a client without the script falls back to the unit setter",
+		methodOk == true and methodRoute == "method" and scriptless.SetUnit ~= setter,
+		tostring(methodRoute))
+
 	-- a Blizzard handler owns the script: not being allowed to hook it must not lead to
 	-- replacing it, because that taints the client's own tooltip script
-	local guarded = hookFrame(true)
+	local guarded = hookFrame(true, false)
 	local original = guarded.scripts.OnTooltipSetUnit
 	guarded.HookScript = function()
 		error("Usage: local success = self:HookScript(scriptTypeName, "
@@ -298,25 +377,14 @@ function Tooltip.selfTest(check)
 		kept == false and guarded.scripts.OnTooltipSetUnit == original
 		and guarded.hooks.OnTooltipSetUnit == nil, tostring(keptWhy))
 
-	local bareRefused = hookFrame(false)
-	bareRefused.SetScript = function()
-		error("Usage: local success = self:HookScript(scriptTypeName, "
-			.. "script [, bindingType])", 0)
+	local neither = hookFrame(false, false)
+	neither.GetScript = function()
+		error(REJECTED, 0)
 	end
-	local refused, why = Tooltip.install(bareRefused)
-	check("tooltip/a client that refuses the only route is contained",
-		refused == false and type(why) == "string"
-		and bareRefused.scripts.OnTooltipSetUnit == nil, "installed anyway")
-
-	-- GetScript can be the call the client objects to, and that must be contained too
-	local blind = hookFrame(false)
-	blind.GetScript = function()
-		error("Attempt to register unknown script", 0)
-	end
-	local blindOk, blindWhy = Tooltip.install(blind)
-	check("tooltip/a frame that will not answer GetScript is contained",
-		blindOk == false and type(blindWhy) == "string"
-		and blindWhy:find("GetScript", 1, true) ~= nil, tostring(blindWhy))
+	local refused, why = Tooltip.install(neither)
+	check("tooltip/a client that allows neither route is contained",
+		refused == false and type(why) == "string" and why:find("SetUnit", 1, true) ~= nil,
+		tostring(why))
 
 	local command = ns.Commands.tooltip
 	check("tooltip/the hook has a development command",
