@@ -115,8 +115,11 @@ Read it before continuing.
   state of the collector API. **Confirmed in game**: hovering a player gives
   `PhotoFinger: nothing stored  [mouseover]` in development mode, and `/pf tooltip` reports
   `route processor`, `AddTooltipPostCall is function`, `Enum.TooltipDataType.Unit` is **2**
-  (read at runtime, never hardcoded), `GetScript(OnShow): a handler exists` while
-  `GetScript(OnTooltipSetUnit)` raises. Offline: 344 passed, 0 failed.
+   (read at runtime, never hardcoded), `GetScript(OnShow): a handler exists` while
+   `GetScript(OnTooltipSetUnit)` raises. What has **not** been seen is the stored-card line
+   itself: the peer has to run PhotoFinger for a card to exist, and the inject peer's name
+   cannot be hovered, so that check belongs with the two-account run. Offline: 344 passed,
+   0 failed.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
