@@ -102,7 +102,14 @@ Read it before continuing.
   bindingType])`, which the client also reports through our bus as `the ADDON_LOADED handler
   failed`. `Tooltip.install(tooltip)` now asks `GetScript` whether a handler exists, hooks it
   if it does, installs its own if not, and contains the call - `hooked()` records which route
-  the client allowed. Not seen in game yet.
+  the client allowed, `failure()` keeps the reason. If the client has a handler and refuses
+  the hook, the line stays off: replacing a Blizzard script with `SetScript` would taint it,
+  which is not a silent trade to make. `/pf tooltip` (advanced) prints the whole diagnosis -
+  route, refusal reason and `GetScript` for `OnTooltipSetUnit`, `OnTooltipSetItem` and
+  `OnShow` - because the client decides this and it has to be readable without a code change.
+  **The route is still unknown in game**: the second build printed the same refusal, so either
+  the frame has a handler the client will not let us hook, or the reload did not pick the new
+  file up.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -115,7 +122,7 @@ Read it before continuing.
   line, came with `UI/Tooltip.lua` and is offline only so far.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 335 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 338 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -239,8 +246,8 @@ namespace table via `local _, ns = ...`.
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
-`advanced`. Of these, `inject`, `stats` and `testcard` are marked development only and
-are hidden until `advanced` is on.
+`tooltip [on|off]` `advanced`. Of these, `inject`, `stats`, `testcard` and `tooltip` are
+marked development only and are hidden until `advanced` is on.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
@@ -931,7 +938,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `335 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `338 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -939,8 +946,9 @@ or a willing friend.
 Next up is phase 4: the options panel, its policy dropdown and the menu item that closes the
 menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
 conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is done offline
-after its load-time `HookScript` raise was fixed, and has to be looked at in game.
-`UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
-3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
-`ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run
-the remaining probe for `InspectFrame.unit` before writing the module.
+after its load-time `HookScript` raise was contained, but **the hook route is still unknown in
+game** - run `/pf advanced` and `/pf tooltip` and read the diagnosis before changing the
+module. `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4
+surfaces** item 3 have already shown that the plan's names are wrong there (`InspectFrame`
+does not exist at `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not
+an event), so run the remaining probe for `InspectFrame.unit` before writing the module.

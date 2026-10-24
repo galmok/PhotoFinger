@@ -21,6 +21,7 @@ local LINE_R, LINE_G, LINE_B = 0.6, 0.8, 1
 
 local registered = false
 local hooked = false
+local failure = false
 
 function Tooltip.registered()
 	return registered
@@ -30,6 +31,11 @@ end
 -- installed the only handler, false when the client refused both
 function Tooltip.hooked()
 	return hooked
+end
+
+-- why the client refused, for /pf tooltip and the checks
+function Tooltip.failure()
+	return failure
 end
 
 -- api is replaceable so the checks can test a client without the hook without touching the
@@ -43,31 +49,56 @@ function Tooltip.available(api)
 		and type(tooltip.GetScript) == "function" and type(tooltip.SetScript) == "function"
 end
 
+-- GetScript itself is contained: the client may refuse an unknown script name there too,
+-- and knowing that is part of the diagnosis
+local function readScript(tooltip, script)
+	local ok, handler = pcall(function()
+		return tooltip:GetScript(script)
+	end)
+	if not ok then
+		return nil, tostring(handler)
+	end
+	return handler ~= nil, nil
+end
+
 -- returns (true, route) or (false, why). Contained because a raise here lands in the
 -- ADDON_LOADED chain, which is the worst place to find out.
 function Tooltip.install(tooltip)
 	if not Tooltip.available(tooltip) then
-		return false, "no tooltip hook on this client"
+		return false, "this client has no GameTooltip hook surface"
 	end
 
-	local preMade = tooltip:GetScript(SCRIPT_NAME) ~= nil
-	local ok, err = pcall(function()
-		if preMade then
-			tooltip:HookScript(SCRIPT_NAME, function(self, unit)
-				Tooltip.onUnit(self, unit)
-			end)
-		else
-			-- nothing to hook, so install the only handler; the client runs whichever
-			-- handler a script has, whoever set it
-			tooltip:SetScript(SCRIPT_NAME, function(self, unit)
-				Tooltip.onUnit(self, unit)
-			end)
+	local handler = function(self, unit)
+		Tooltip.onUnit(self, unit)
+	end
+
+	local preMade, readWhy = readScript(tooltip, SCRIPT_NAME)
+	if preMade == nil then
+		return false, string.format("GetScript refused %s: %s", SCRIPT_NAME, readWhy)
+	end
+
+	if preMade then
+		local ok, err = pcall(function()
+			tooltip:HookScript(SCRIPT_NAME, handler)
+		end)
+		if ok then
+			return true, "hooked"
 		end
+		-- a Blizzard handler owns the script, so SetScript would replace it and taint it;
+		-- that is not a trade to make silently, so the line stays off and the reason is
+		-- recorded for /pf tooltip
+		return false, string.format("HookScript refused %s: %s", SCRIPT_NAME, tostring(err))
+	end
+
+	local ok, err = pcall(function()
+		-- nothing to hook, so install the only handler; the client runs whichever handler
+		-- a script has, whoever set it
+		tooltip:SetScript(SCRIPT_NAME, handler)
 	end)
 	if not ok then
-		return false, tostring(err)
+		return false, string.format("SetScript refused %s: %s", SCRIPT_NAME, tostring(err))
 	end
-	return true, preMade and "hooked" or "script"
+	return true, "script"
 end
 
 local function describeEntry(entry)
@@ -137,7 +168,8 @@ function Tooltip.register()
 	end
 	local ok, route = Tooltip.install(GameTooltip)
 	if not ok then
-		ns.Util.Errorf("the tooltip line is unavailable: %s", route)
+		failure = route
+		ns.Util.Errorf("the tooltip line is off: %s", route)
 		return false, route
 	end
 	hooked = route
@@ -150,6 +182,36 @@ ns.addon.Subscribe("ADDON_LOADED", function(_, name)
 		Tooltip.register()
 	end
 end)
+
+-- development surface: the client decides which hook route it allows, so the answer has to
+-- be readable without a code change
+ns.RegisterCommand("tooltip", "report the tooltip hook, or turn the line on and off",
+	function(input)
+		if input == "on" or input == "off" then
+			ns.Store.setSetting("tooltip", input == "on")
+			ns.Util.Printf("the tooltip line is %s.",
+				ns.Store.setting("tooltip", true) and "on" or "off")
+			return
+		end
+
+		ns.Util.Printf("available %s, registered %s, route %s, line %s.",
+			tostring(Tooltip.available()), tostring(Tooltip.registered()),
+			tostring(Tooltip.hooked()), tostring(ns.Store.setting("tooltip", true)))
+		if Tooltip.failure() then
+			ns.Util.Printf("refused: %s", Tooltip.failure())
+		end
+
+		local tooltip = _G.GameTooltip
+		if type(tooltip) ~= "table" or type(tooltip.GetScript) ~= "function" then
+			ns.Util.Printf("the client has no GameTooltip:GetScript to ask.")
+			return
+		end
+		for _, script in ipairs({ SCRIPT_NAME, "OnTooltipSetItem", "OnShow" }) do
+			local preMade, why = readScript(tooltip, script)
+			ns.Util.Printf("GetScript(%s): %s", script,
+				why and ("raised " .. why) or (preMade and "a handler exists" or "none"))
+		end
+	end, true)
 
 --------------------------------------------------------------------------------
 -- checks
@@ -216,14 +278,42 @@ function Tooltip.selfTest(check)
 		scriptOk == true and scriptRoute == "script" and bare.scripts.OnTooltipSetUnit ~= nil,
 		tostring(scriptRoute))
 
-	local refusing = hookFrame(false)
-	refusing.SetScript = function()
+	-- a Blizzard handler owns the script: not being allowed to hook it must not lead to
+	-- replacing it, because that taints the client's own tooltip script
+	local guarded = hookFrame(true)
+	local original = guarded.scripts.OnTooltipSetUnit
+	guarded.HookScript = function()
 		error("Usage: local success = self:HookScript(scriptTypeName, "
 			.. "script [, bindingType])", 0)
 	end
-	local refused, why = Tooltip.install(refusing)
-	check("tooltip/a client that refuses the hook is contained",
-		refused == false and type(why) == "string", "installed anyway")
+	local kept, keptWhy = Tooltip.install(guarded)
+	check("tooltip/a handler we are not allowed to hook is left alone",
+		kept == false and guarded.scripts.OnTooltipSetUnit == original
+		and guarded.hooks.OnTooltipSetUnit == nil, tostring(keptWhy))
+
+	local bareRefused = hookFrame(false)
+	bareRefused.SetScript = function()
+		error("Usage: local success = self:HookScript(scriptTypeName, "
+			.. "script [, bindingType])", 0)
+	end
+	local refused, why = Tooltip.install(bareRefused)
+	check("tooltip/a client that refuses the only route is contained",
+		refused == false and type(why) == "string"
+		and bareRefused.scripts.OnTooltipSetUnit == nil, "installed anyway")
+
+	-- GetScript can be the call the client objects to, and that must be contained too
+	local blind = hookFrame(false)
+	blind.GetScript = function()
+		error("Attempt to register unknown script", 0)
+	end
+	local blindOk, blindWhy = Tooltip.install(blind)
+	check("tooltip/a frame that will not answer GetScript is contained",
+		blindOk == false and type(blindWhy) == "string"
+		and blindWhy:find("GetScript", 1, true) ~= nil, tostring(blindWhy))
+
+	local command = ns.Commands.tooltip
+	check("tooltip/the hook has a development command",
+		command ~= nil and command.advanced == true, "missing")
 
 	-- the handler itself is driven directly below, so the check means the same thing
 	-- whichever route the client allowed
