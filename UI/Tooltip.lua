@@ -7,14 +7,17 @@ ns.Tooltip = Tooltip
 -- cursor. A tooltip cannot carry a button, so it must never be presented as a way to send
 -- or request - that surface is the unit menu (UI/Menu.lua).
 --
--- OnTooltipSetUnit is the script AllTheThings hooks on this frame, so the frame and the
--- script are read off the client rather than invented here. Hooking it is not one call:
--- the first build raised at ADDON_LOADED with
---     bad argument #2 to '?' (Usage: local success = self:HookScript(scriptTypeName,
---     script [, bindingType]))
--- which is what the client says when it will not hook that script, so the handler is
--- installed only after GetScript says whether a handler is already there, the call is
--- contained, and a failure is reported once instead of breaking the load.
+-- OnTooltipSetUnit is the script older addons use, and this client does not have it: both
+-- script calls reject the **name** rather than our function, which is how it reads when a
+-- frame does not know that script type at all.
+--     GetScript    bad argument #2 (Usage: local script = self:GetScript(scriptTypeName
+--                  [, bindingType]))
+--     HookScript   bad argument #2 (Usage: local success = self:HookScript(scriptTypeName,
+--                  script [, bindingType]))
+-- So AllTheThings' hook is stale here, the line stays off, and the modern route has to be
+-- read off the client. Every script call is contained because a raise inside the
+-- ADDON_LOADED chain looks to the user like a broken load, and the reason is printed only
+-- in development mode - /pf tooltip prints the full diagnosis.
 
 local SCRIPT_NAME = "OnTooltipSetUnit"
 local LINE_R, LINE_G, LINE_B = 0.6, 0.8, 1
@@ -169,7 +172,11 @@ function Tooltip.register()
 	local ok, route = Tooltip.install(GameTooltip)
 	if not ok then
 		failure = route
-		ns.Util.Errorf("the tooltip line is off: %s", route)
+		-- the line simply stays off for everyone else: this is the client deciding, not
+		-- something the user did, and /pf tooltip prints the whole diagnosis on demand
+		if ns.advanced() then
+			ns.Util.Errorf("the tooltip line is off: %s", route)
+		end
 		return false, route
 	end
 	hooked = route

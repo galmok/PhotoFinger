@@ -91,25 +91,20 @@ Read it before continuing.
   item is now wrapped at the single place items are created: the handler's values are
   discarded and `MenuResponse.Close` is returned when the client has it. **Confirmed in
   game**: the card opens and the menu goes away. Offline: 316 passed, 0 failed.
-- **Tooltip line is done offline: `UI/Tooltip.lua`.** `GameTooltip` + the
-  `OnTooltipSetUnit` script add one line naming what is stored for the unit under the
-  cursor - `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player, `my PhotoFinger:
-  32x32 pal8  <updated>` for self - and **nothing stored means no line at all**, because a
-  line on every tooltip would be noise. The unit resolver is the menu's, so pets and
-  creatures get nothing, and the persisted `tooltip` setting (default on) is read at tooltip
-  time. **The first build raised at load**: `GameTooltip:HookScript("OnTooltipSetUnit", ...)`
-  gave `bad argument #2 ... Usage: local success = self:HookScript(scriptTypeName, script [,
-  bindingType])`, which the client also reports through our bus as `the ADDON_LOADED handler
-  failed`. `Tooltip.install(tooltip)` now asks `GetScript` whether a handler exists, hooks it
-  if it does, installs its own if not, and contains the call - `hooked()` records which route
-  the client allowed, `failure()` keeps the reason. If the client has a handler and refuses
-  the hook, the line stays off: replacing a Blizzard script with `SetScript` would taint it,
-  which is not a silent trade to make. `/pf tooltip` (advanced) prints the whole diagnosis -
-  route, refusal reason and `GetScript` for `OnTooltipSetUnit`, `OnTooltipSetItem` and
-  `OnShow` - because the client decides this and it has to be readable without a code change.
-  **The route is still unknown in game**: the second build printed the same refusal, so either
-  the frame has a handler the client will not let us hook, or the reload did not pick the new
-  file up.
+- **Tooltip line is written, and the client refuses its script: `UI/Tooltip.lua`.** It adds
+  one line naming what is stored for the unit under the cursor - `PhotoFinger: 64x64 pal8
+  2026-10-17 14:22` for another player, `my PhotoFinger: 32x32 pal8  <updated>` for self -
+  and **nothing stored means no line at all**, because a line on every tooltip would be
+  noise. The unit resolver is the menu's, so pets and creatures get nothing, and the
+  persisted `tooltip` setting (default on) is read at tooltip time. **12.1.5 has no
+  `OnTooltipSetUnit` script on `GameTooltip`**: `GetScript("OnTooltipSetUnit")` raises
+  `bad argument #2 to '?' (Usage: local script = self:GetScript(scriptTypeName [,
+  bindingType]))` and `HookScript` says the same in its own form, i.e. the **script name** is
+  rejected, not the function - AllTheThings' hook of that script is stale on this client.
+  Every script call is contained, the line stays off with no load error, and the reason is
+  printed only in development mode; `/pf tooltip` (advanced) prints the route, the refusal and
+  `GetScript` for `OnTooltipSetUnit`, `OnTooltipSetItem` and `OnShow`. The modern replacement
+  hook is **not found yet**.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -626,9 +621,8 @@ decision, not an implementation detail:
    the Inspect button moves up the ranking. Do not invent a menu API: an add-on that
    calls a nil function fails at the moment the user right-clicks, which is the worst
    possible time to find out.
-2. **`GameTooltip` line - passive, read only. Done offline: `UI/Tooltip.lua`.**
-   `GameTooltip:HookScript("OnTooltipSetUnit", ...)` - the same hook AllTheThings uses on this
-   client - adds one line naming what is stored for that player:
+2. **`GameTooltip` line - passive, read only. Written as `UI/Tooltip.lua`; the client has no
+   hook for it yet.** It adds one line naming what is stored for that player:
    `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player,
    `my PhotoFinger: 32x32 pal8  <updated>` for self. **Nothing stored means no line at all**,
    not a `no PhotoFinger` line: a line on every tooltip in the game is noise, and the plan's
@@ -637,6 +631,29 @@ decision, not an implementation detail:
    `tooltip` setting (default on) is a checkbox in the options panel and is read at tooltip
    time, so it needs no re-hook. It is awareness and discovery only: a tooltip cannot carry a
    button, so it must never be presented as the way to send.
+
+   **`OnTooltipSetUnit` does not exist on `GameTooltip` in 12.1.5.** Both script calls reject
+   the *name*: `GetScript("OnTooltipSetUnit")` raises `bad argument #2 to '?' (Usage: local
+   script = self:GetScript(scriptTypeName [, bindingType]))` and `HookScript` answers with its
+   own usage line the same way. AllTheThings hooks `OnTooltipSetUnit` in its installed source,
+   which proves the name used to exist, not that this client has it - and it also contains the
+   call, which is why it never surfaced the problem. So the line is currently off, quietly:
+   the reason is printed only in development mode and `/pf tooltip` prints the diagnosis.
+
+   What to read off the client before finishing the module - which script names the frame
+   knows, and whether the unit can be reached through a method hook instead (probes are safe:
+   indexing a frame for a name it does not have gives nil, and `GetScript` is wrapped):
+
+       /run for _,s in next,{"OnShow","OnHide","OnUpdate","OnTooltipSetUnit",
+            "OnTooltipSetItem","OnTooltipSetSpell","OnTooltipDataChanged"} do
+            print(s, pcall(function() return GameTooltip:GetScript(s) end)) end
+
+       /run for _,m in next,{"SetUnit","GetUnit","GetUnitID","SetItem","SetBagItem",
+            "ClearLines","GetTooltipCompareTo"} do print(m, type(GameTooltip[m])) end
+
+   A method that exists can be wrapped with `hooksecurefunc(GameTooltip, "SetUnit", fn)`,
+   which is the route older addons used before the script existed on the frame; confirm the
+   method is there first, because `hooksecurefunc` on a nil field raises.
 3. **`InspectFrame` button - for looking at and editing your own card.** A button, not a tab:
    a 4th tab is phase 5 and guarded. **Not started.** The plan's original API names were
    **probed in 12.1.5 and most of them are wrong**:
@@ -839,15 +856,20 @@ Each of these cost a run.
   `Attempt to register unknown event "PhotoFingerReceived"` at load time after a client
   update. Internal events are namespaced with `ns.prefix` and `addon.Subscribe` skips
   the registration for them; `addon.isInternal(event)` is the single test for that.
-- `frame:HookScript(scriptName, fn)` can **raise**: on 12.1.5 the call
-  `GameTooltip:HookScript("OnTooltipSetUnit", fn)` gave
-  `bad argument #2 to '?' (Usage: local success = self:HookScript(scriptTypeName, script [,
-  bindingType]))`. Ask `GetScript(scriptName)` first: hook when a handler exists, install
-  your own when none does, and contain the call - a raise inside an `ADDON_LOADED` handler is
-  reported by the bus as `the ADDON_LOADED handler failed` and looks to the user like a broken
-  load. AllTheThings contains the same call, so the installed source proves the script name,
-  not that the hook always works. `Tools/shim.lua` refuses `HookScript` for a script with no
-  handler, so the fallback cannot regress unnoticed.
+- A **script name** the frame does not know is rejected by every script call, and the error
+  blames the argument rather than the name. On 12.1.5 `GameTooltip`:
+  `GetScript("OnTooltipSetUnit")` raises `bad argument #2 to '?' (Usage: local script =
+  self:GetScript(scriptTypeName [, bindingType]))` and `HookScript("OnTooltipSetUnit", fn)`
+  raises `bad argument #2 to '?' (Usage: local success = self:HookScript(scriptTypeName,
+  script [, bindingType]))` - the same message pattern, so `HookScript` failing says nothing
+  about whether a handler exists: **the script type is gone**. AllTheThings hooks
+  `OnTooltipSetUnit` in its installed source, which is evidence for the name's history, not
+  for this client - and it contains the call, so it never showed the problem either. Ask
+  `GetScript` first (contained), hook when a handler exists, install your own when none does,
+  and contain every call: a raise inside an `ADDON_LOADED` handler is reported by the bus as
+  `the ADDON_LOADED handler failed` and looks to the user like a broken load.
+  `Tools/shim.lua` refuses `HookScript` for a script with no handler, so the fallback cannot
+  regress unnoticed.
 - `SetScript` does **not** put the handler in a field. `frame.OnMouseWheel` is nil in
   game; only `frame:GetScript("OnMouseWheel")` reads a script back. A test that called
   `window.OnMouseWheel(window, 1)` passed offline and raised in game.
@@ -945,10 +967,11 @@ or a willing friend.
 
 Next up is phase 4: the options panel, its policy dropdown and the menu item that closes the
 menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
-conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is done offline
-after its load-time `HookScript` raise was contained, but **the hook route is still unknown in
-game** - run `/pf advanced` and `/pf tooltip` and read the diagnosis before changing the
-module. `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4
-surfaces** item 3 have already shown that the plan's names are wrong there (`InspectFrame`
-does not exist at `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not
-an event), so run the remaining probe for `InspectFrame.unit` before writing the module.
+conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is written and
+its script calls are contained, but **12.1.5 has no `OnTooltipSetUnit` script on
+`GameTooltip`**, so the line is off: run the two probes under **Phase 4 surfaces** item 2 to
+find the modern route before finishing that module. `UI/Inspect.lua` has **not** been
+started: the inspect probes under **Phase 4 surfaces** item 3 have already shown that the
+plan's names are wrong there (`InspectFrame` does not exist at `ADDON_LOADED`, `InspectUnit`
+is a function, `INSPECT_UNIT_CHANGED` is not an event), so run the remaining probe for
+`InspectFrame.unit` before writing the module.
