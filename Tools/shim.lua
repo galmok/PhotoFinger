@@ -82,6 +82,26 @@ MenuResponse = {
 	Refresh = "pfShimRefresh",
 }
 
+-- The tooltip data collector: AddTooltipPostCall is how retail hands a finished unit
+-- tooltip back to addons, and it is the only route 12.1.5 allows. The callback list lives in
+-- a local rather than on the namespace, because a harness-only field on a client namespace is
+-- a trap, and the checks drive their own stand in processor instead of this one. The
+-- TooltipDataType values are shim tokens; only the names the add-on asks for are modelled.
+Enum = {
+	TooltipDataType = { Item = 1, Spell = 2, Unit = 3 },
+}
+
+local tooltipPostCalls = {}
+TooltipDataProcessor = {
+	AddTooltipPostCall = function(callbackType, callback)
+		assert(type(callbackType) == "number", "AddTooltipPostCall without a data type")
+		assert(type(callback) == "function", "AddTooltipPostCall without a callback")
+		tooltipPostCalls[callbackType] = tooltipPostCalls[callbackType] or {}
+		table.insert(tooltipPostCalls[callbackType], callback)
+		return true
+	end,
+}
+
 -- the vertical settings layout. It deliberately records nothing on Settings itself: a
 -- harness-only field on a client namespace is a trap, and the checks read the add-on's
 -- own record of what it registered instead. VarType, CreateControlTextContainer and

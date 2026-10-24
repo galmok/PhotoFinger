@@ -91,25 +91,29 @@ Read it before continuing.
   item is now wrapped at the single place items are created: the handler's values are
   discarded and `MenuResponse.Close` is returned when the client has it. **Confirmed in
   game**: the card opens and the menu goes away. Offline: 316 passed, 0 failed.
-- **Tooltip line is written and hooked the way 12.1.5 allows: `UI/Tooltip.lua`.** It adds one
-  line naming what is stored for the unit under the cursor - `PhotoFinger: 64x64 pal8
-  2026-10-17 14:22` for another player, `my PhotoFinger: 32x32 pal8  <updated>` for self -
-  and **nothing stored means no line at all**, because a line on every tooltip would be
-  noise. The unit resolver is the menu's, so pets and creatures get nothing, and the
-  persisted `tooltip` setting (default on) is read at tooltip time. **12.1.5 has no
-  `OnTooltipSetUnit` script on `GameTooltip`**: `GetScript("OnTooltipSetUnit")` raises
-  `bad argument #2 to '?' (Usage: local script = self:GetScript(scriptTypeName [,
-  bindingType]))` and `HookScript` rejects the same name in its own form - the script type is
-  gone, and AllTheThings' hook of it is stale here. What the frame does have, probed:
-  `SetUnit` and `GetUnit` are functions (`SetItem` and `GetUnitID` are nil), and no tooltip
-  data collector namespace is reachable from Lua. So `Tooltip.install` tries the script
-  route first (Classic Era and TBC in the TOC have it) and falls back to
-  `hooksecurefunc(GameTooltip, "SetUnit", fn)`; `hooked()` reports the route and the offline
-  run takes `method`, where the wrapper adds the line. If the client owns the script and
-  refuses the hook, the line stays off rather than replacing a Blizzard script. Every call is
-  contained, the reason prints only in development mode, and `/pf tooltip` (advanced) prints
-  the route, the refusal and `GetScript` for `OnTooltipSetUnit`, `OnTooltipSetItem` and
-  `OnShow`. **Not seen in game yet.**
+- **Tooltip line is written and hooked through the tooltip data collector: `UI/Tooltip.lua`.**
+  It adds one line naming what is stored for the unit under the cursor - `PhotoFinger: 64x64
+  pal8  2026-10-17 14:22` for another player, `my PhotoFinger: 32x32 pal8  <updated>` for self
+  - and **nothing stored means no line at all**, because a line on every tooltip would be
+  noise. The unit resolver is the menu's, so pets and creatures get nothing, and the persisted
+  `tooltip` setting (default on) is read at tooltip time. **12.1.5 has no `OnTooltipSetUnit`
+  script on `GameTooltip`**: `GetScript("OnTooltipSetUnit")` raises `bad argument #2 to '?'
+  (Usage: local script = self:GetScript(scriptTypeName [, bindingType]))` and `HookScript`
+  rejects the same name in its own form - the script type is gone, and AllTheThings' hook of
+  it is stale here. Wrapping the method is not a route either: `SetUnit` exists and
+  `hooksecurefunc(GameTooltip, "SetUnit", fn)` installs without error but **never fires for a
+  unit tooltip**, because the collector drives the tooltip. The route is therefore
+  `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)`, whose callback is
+  `(tooltip, data)` and which asks `tooltip:GetUnit()` for `name, unit`; the callback is
+  contained because a raise there breaks Blizzard's tooltip. `install(tooltip, api)` tries the
+  collector first and the script second (Classic Era and TBC in the TOC have it), `hooked()`
+  reports the route - `processor`, `hooked` or `script` - and `failure()` the reason.
+  **Development mode also emits the line when nothing is stored**
+  (`PhotoFinger: nothing stored  [target]`), which is how a live hook is told apart from a
+  dead one without a second account: remember that the peer has to run PhotoFinger before any
+  real content can exist. `/pf tooltip` (advanced) prints the route, the refusal and the state
+  of the collector API. Offline: route `processor`, 342 passed, 0 failed. **Not seen in game
+  yet.**
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -122,7 +126,7 @@ Read it before continuing.
   line, came with `UI/Tooltip.lua` and is offline only so far.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 338 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 342 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -232,11 +236,12 @@ namespace table via `local _, ns = ...`.
   `playerName` and `isSelf` are the add-on's general unit resolvers, not menu specific:
   the tooltip uses them too.
 - `UI/Tooltip.lua` - `ns.Tooltip`: `register` `registered` `available(api)` `lineFor(name)`
-  `selfLine` `onUnit(tooltip, unit)`, plus `install(tooltip)`, `hooked()` (which route the
-  client allowed: `hooked`, `script` or `method`) and `failure()`. The script route is
-  `OnTooltipSetUnit`, which Classic Era and TBC have and 12.1.5 does not; the fallback wraps
-  `GameTooltip:SetUnit` with `hooksecurefunc`. Gated by the persisted `tooltip` setting
-  (default on).
+  `selfLine` `onUnit(tooltip, unit)`, plus `install(tooltip, api)`, `hooked()` (which route the
+  client allowed: `processor`, `hooked` or `script`) and `failure()`. The collector route is
+  `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)`, which retail has;
+  the script route is `OnTooltipSetUnit`, which Classic Era and TBC have and 12.1.5 does not.
+  Gated by the persisted `tooltip` setting (default on), and development mode adds the line
+  even when nothing is stored.
 - `UI/Options.lua` - `ns.Options`: `register` `registered` `handedOver` `category`
   `controls` `available(api)`, plus `POLICY_TEXT` labels and tooltips. The controls it
   registers are recorded in `controls()` because the client's `Setting` object is not
@@ -647,14 +652,20 @@ decision, not an implementation detail:
    known names and each already has a Blizzard handler.
 
    What the frame does expose, probed: `SetUnit`, `GetUnit`, `SetBagItem`, `ClearLines` and
-   `SetOwner` are functions; `SetItem`, `GetUnitID` and `GetTooltipCompareTo` are nil. No
-   tooltip data collector namespace is reachable from Lua - `C_TooltipDataCollector`,
-   `C_DataCollector`, `GameTooltipDataCollectorMixin`, `GameTooltipDataCollectionMixin` and
-   `TooltipDataCollectorMixin` all print nil. So the route is
-   `hooksecurefunc(GameTooltip, "SetUnit", fn)`, which is the way older addons observed a
-   unit tooltip before the script existed on the frame; `Tooltip.install` tries the script
-   first because Classic Era and TBC in the TOC have it, and `hooked()` reports which route
-   the client allowed.
+   `SetOwner` are functions; `SetItem`, `GetUnitID` and `GetTooltipCompareTo` are nil. Wrapping
+   the method is **not** a route: `SetUnit` exists and `hooksecurefunc(GameTooltip, "SetUnit",
+   fn)` installs without error, but it never fires for a unit tooltip, because the collector
+   drives the tooltip rather than calling that method through the Lua table. The earlier
+   conclusion that "no data collector namespace is reachable" was a probe of the wrong names -
+   `C_TooltipDataCollector`, `C_DataCollector` and the `GameTooltipDataCollector*` guesses are
+   indeed nil, while the real API is
+
+       TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)  -- (tooltip, data)
+
+   with `tooltip:GetUnit()` answering `name, unit`. That is the route `install` takes on this
+   client; the script route stays second because Classic Era and TBC in the TOC have it, and
+   `hooked()` reports which one the client allowed. A post call processor cannot be
+   unregistered, so it is registered once at `ADDON_LOADED` and the callback is contained.
 3. **`InspectFrame` button - for looking at and editing your own card.** A button, not a tab:
    a 4th tab is phase 5 and guarded. **Not started.** The plan's original API names were
    **probed in 12.1.5 and most of them are wrong**:
@@ -871,6 +882,15 @@ Each of these cost a run.
   `the ADDON_LOADED handler failed` and looks to the user like a broken load.
   `Tools/shim.lua` refuses `HookScript` for a script with no handler, so the fallback cannot
   regress unnoticed.
+- A **method existing is not a hook point**. `GameTooltip.SetUnit` is a function and
+  `hooksecurefunc(GameTooltip, "SetUnit", fn)` installs without error, but it never fires for
+  a unit tooltip, because Blizzard's tooltip data collector drives the tooltip instead of
+  calling that method through the Lua table. The observation point retail offers is
+  `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)`, whose callback is
+  `(tooltip, data)`. The related trap is a **wrong-name probe**: printing
+  `C_TooltipDataCollector`, `C_DataCollector` and `GameTooltipDataCollector*` as nil is not
+  evidence that no collector API exists, it is evidence that those names are wrong. Probe the
+  name you intend to call, and read the correct one from a source that runs on the client.
 - `SetScript` does **not** put the handler in a field. `frame.OnMouseWheel` is nil in
   game; only `frame:GetScript("OnMouseWheel")` reads a script back. A test that called
   `window.OnMouseWheel(window, 1)` passed offline and raised in game.
@@ -936,8 +956,11 @@ that name and *Forget PhotoFinger* in advanced mode; right-click your own portra
 expect only *View my PhotoFinger*, and the menu must **close** when an item is clicked.
 Nothing should appear for a pet or a creature. For the tooltip: hover a player who has sent
 a PhotoFinger and expect one line naming the size, format and receive time; hovering anyone
-else adds nothing, and hovering your own portrait names your own card. If the line is absent,
-`/pf advanced` then `/pf tooltip` prints the route the client allowed and the reason. For the options
+else adds nothing, and hovering your own portrait names your own card. **A stored card needs
+a peer who runs PhotoFinger**, so with no second account use development mode to test the
+hook at all: `/pf advanced` and then any player tooltip shows
+`PhotoFinger: nothing stored  [unit]`. If even that is absent, `/pf tooltip` prints the route
+the client allowed, the refusal and whether `TooltipDataProcessor` is there. For the options options
 panel: Game Options, AddOns category **PhotoFinger** - expect the three checkboxes
 (menu items, development mode, tooltip line) and **one** policy dropdown listing the five
 policies with exactly one selected; changing the selection moves it, survives a `/reload`,
@@ -962,7 +985,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `338 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `342 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -971,7 +994,8 @@ Next up is phase 4: the options panel, its policy dropdown and the menu item tha
 menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
 conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is written and
 its script calls are contained; **12.1.5 has no `OnTooltipSetUnit` script on `GameTooltip`**,
-so it hooks `GameTooltip:SetUnit` instead and that still has to be seen in game.
+so it hooks `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)` instead
+and that still has to be seen in game.
 `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
 3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
 `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run

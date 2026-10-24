@@ -9,28 +9,26 @@ ns.Tooltip = Tooltip
 --
 -- Which hook the client allows is not the same answer on every interface in the TOC:
 --
---  1. OnTooltipSetUnit is the script older interfaces have. 12.1.5 does not know that name
---     on GameTooltip at all, and rejects it in every script call - the error blames the
---     argument rather than the name:
+--  1. Retail hands the finished unit tooltip back through the tooltip data collector:
+--     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn). This is the
+--     route 12.1.5 needs: GameTooltip:SetUnit exists as a method but wrapping it with
+--     hooksecurefunc never fires for a unit tooltip, because the collector drives the
+--     tooltip rather than calling that method through the Lua table.
+--  2. OnTooltipSetUnit is the script the older interfaces have - Classic Era and TBC in the
+--     TOC. 12.1.5 does not know the name at all and rejects it in every script call, which
+--     reads as a bad argument rather than as an unknown name:
 --        GetScript    bad argument #2 (Usage: local script = self:GetScript(scriptTypeName
 --                     [, bindingType]))
 --        HookScript   bad argument #2 (Usage: local success = self:HookScript(scriptTypeName,
 --                     script [, bindingType]))
---     AllTheThings hooks that script in its installed source, so it is evidence for the
+--     AllTheThings still hooks that script in its installed source, so it is evidence for the
 --     name's history and not for this client, and it contains the call, which is why that
 --     addon never surfaced it.
---  2. GameTooltip:SetUnit and GameTooltip:GetUnit are methods on 12.1.5 (probed: both are
---     functions; SetItem and GetUnitID are nil), so the unit setter is wrapped with
---     hooksecurefunc and the unit arrives as its argument. No tooltip data collector
---     namespace is reachable from Lua (C_TooltipDataCollector, C_DataCollector and the
---     GameTooltipDataCollector* names all print nil), so this is the only surface left.
 --
--- Every call is contained because a raise inside the ADDON_LOADED chain looks to the user
--- like a broken load, and the reason is printed only in development mode - /pf tooltip
--- prints the full diagnosis.
+-- Everything the callback does is contained: it runs inside Blizzard's tooltip code, so a
+-- raise there would break the tooltip for the user at the worst possible moment.
 
 local SCRIPT_NAME = "OnTooltipSetUnit"
-local METHOD_NAME = "SetUnit"
 local LINE_R, LINE_G, LINE_B = 0.6, 0.8, 1
 
 local registered = false
@@ -41,9 +39,9 @@ function Tooltip.registered()
 	return registered
 end
 
--- "hooked" when the frame had a handler for the script and we hung ours off it, "script"
--- when we installed the only handler for the script, "method" when we wrapped the unit
--- setter, false when the client allowed none of them
+-- "processor" when the tooltip data collector posts the unit tooltip to us, "hooked" when
+-- the frame had a handler for OnTooltipSetUnit and we hung ours off it, "script" when we
+-- installed the only handler for that script, false when the client allowed none of them
 function Tooltip.hooked()
 	return hooked
 end
@@ -112,45 +110,67 @@ local function scriptRoute(tooltip, handler)
 	return true, "script"
 end
 
--- the route 12.1.5 leaves: GameTooltip:SetUnit exists and GetUnit exists, but the frame
--- does not know the OnTooltipSetUnit script at all, so the unit setter is wrapped instead
-local function methodRoute(tooltip, handler)
-	if type(tooltip[METHOD_NAME]) ~= "function" then
-		return false, "no GameTooltip:" .. METHOD_NAME .. " to wrap"
+-- the route retail needs: the tooltip data collector hands back the finished unit tooltip.
+-- api is passed in so the checks can hand over a stand in processor instead of registering
+-- on the client, where nothing could undo it again
+local function processorRoute(tooltip, api, callback)
+	local processor = api.TooltipDataProcessor
+	local kinds = api.Enum and api.Enum.TooltipDataType
+	if type(processor) ~= "table" or type(processor.AddTooltipPostCall) ~= "function" then
+		return false, "no TooltipDataProcessor.AddTooltipPostCall"
 	end
-	if type(_G.hooksecurefunc) ~= "function" then
-		return false, "the client has no hooksecurefunc"
+	if type(kinds) ~= "table" or kinds.Unit == nil then
+		return false, "no Enum.TooltipDataType.Unit"
 	end
-	local ok, err = pcall(hooksecurefunc, tooltip, METHOD_NAME, function(self, unit)
-		handler(self, unit)
+
+	local ok, err = pcall(function()
+		processor.AddTooltipPostCall(kinds.Unit, function(which, data)
+			if which ~= tooltip then
+				return
+			end
+			-- this runs inside Blizzard's tooltip code: a raise here would break the
+			-- tooltip for the user, so the whole body is contained
+			local innerOk, innerErr = pcall(function()
+				local name, unit
+				if type(which.GetUnit) == "function" then
+					name, unit = which:GetUnit()
+				end
+				callback(which, unit, name)
+			end)
+			if not innerOk then
+				failure = "the collector callback failed: " .. tostring(innerErr)
+			end
+		end)
 	end)
 	if not ok then
-		return false, "hooksecurefunc refused " .. METHOD_NAME .. ": " .. tostring(err)
+		return false, "AddTooltipPostCall refused: " .. tostring(err)
 	end
-	return true, "method"
+	return true, "processor"
 end
 
--- returns (true, route) or (false, why). Contained because a raise here lands in the
--- ADDON_LOADED chain, which is the worst place to find out.
-function Tooltip.install(tooltip)
+-- returns (true, route) or (false, why). The api is replaceable so the checks can try each
+-- route without registering anything the client would keep.
+function Tooltip.install(tooltip, api)
+	api = api or _G
 	if not Tooltip.available(tooltip) then
 		return false, "this client has no tooltip to write to"
 	end
 
-	local handler = function(self, unit)
-		Tooltip.onUnit(self, unit)
-	end
-
 	local reasons = {}
-	-- the script first: it is the surface Classic Era and TBC have, and it is the one the
-	-- add-on was written against
-	local ok, route = scriptRoute(tooltip, handler)
+
+	-- the collector first: it is the surface this client drives unit tooltips through
+	local ok, route = processorRoute(tooltip, api, function(which, unit, name)
+		Tooltip.onUnit(which, unit, name)
+	end)
 	if ok then
 		return true, route
 	end
 	reasons[#reasons + 1] = route
 
-	ok, route = methodRoute(tooltip, handler)
+	-- then the script, which is what Classic Era and TBC in the TOC have
+	ok, route = scriptRoute(tooltip, function(which, unit)
+		Tooltip.onUnit(which, unit, nil)
+	end)
 	if ok then
 		return true, route
 	end
@@ -188,8 +208,10 @@ function Tooltip.selfLine()
 		ns.Util.formatStamp(profile and profile.updated))
 end
 
--- the unit resolver is the menu's: nil for a pet, a creature, or a unit that is not there
-function Tooltip.onUnit(tooltip, unit)
+-- the unit resolver is the menu's: nil for a pet, a creature, or a unit that is not there.
+-- knownName is what the tooltip already knows - the collector route has it, the script route
+-- does not
+function Tooltip.onUnit(tooltip, unit, knownName)
 	if not ns.Store.setting("tooltip", true) then
 		return nil
 	end
@@ -197,16 +219,29 @@ function Tooltip.onUnit(tooltip, unit)
 		return nil
 	end
 
-	local name = ns.Menu.playerName(unit)
+	local name = knownName
+	if type(name) ~= "string" or name == "" then
+		name = ns.Menu.playerName(unit)
+	end
 	if not name then
 		return nil
 	end
 
+	local isSelf = (unit ~= nil and ns.Menu.isSelf(unit) == true)
+		or (type(UnitName) == "function" and name == UnitName("player"))
+
 	local text
-	if ns.Menu.isSelf(unit) then
+	if isSelf then
 		text = Tooltip.selfLine()
 	else
 		text = Tooltip.lineFor(name)
+	end
+
+	-- development mode shows the line even when nothing is stored, so a working hook can be
+	-- told apart from a dead one without needing a second account that runs the add-on
+	if not text and ns.advanced() then
+		text = string.format("PhotoFinger: nothing stored%s",
+			type(unit) == "string" and ("  [" .. unit .. "]") or "")
 	end
 	if not text then
 		return nil
@@ -263,14 +298,20 @@ ns.RegisterCommand("tooltip", "report the tooltip hook, or turn the line on and 
 			ns.Util.Printf("refused: %s", Tooltip.failure())
 		end
 
+		local processor = _G.TooltipDataProcessor
+		local kinds = _G.Enum and _G.Enum.TooltipDataType
+		ns.Util.Printf("AddTooltipPostCall is %s, Enum.TooltipDataType.Unit is %s.",
+			type(processor) == "table" and type(processor.AddTooltipPostCall) or "no processor",
+			type(kinds) == "table" and tostring(kinds.Unit) or "no Enum")
+
 		local tooltip = _G.GameTooltip
 		if type(tooltip) ~= "table" then
 			ns.Util.Printf("the client has no GameTooltip at all.")
 			return
 		end
 
-		ns.Util.Printf("SetUnit is %s, GetUnit is %s, hooksecurefunc is %s.",
-			type(tooltip.SetUnit), type(tooltip.GetUnit), type(_G.hooksecurefunc))
+		ns.Util.Printf("GameTooltip:GetUnit is %s, SetUnit is %s.",
+			type(tooltip.GetUnit), type(tooltip.SetUnit))
 
 		if type(tooltip.GetScript) ~= "function" then
 			ns.Util.Printf("the client has no GameTooltip:GetScript to ask.")
@@ -293,8 +334,10 @@ function Tooltip.selfTest(check)
 	end
 	local savedDB = ns.Store.init()
 	local savedProfile, savedTooltip = savedDB.profile, savedDB.settings.tooltip
+	local savedAdvanced = savedDB.settings.advanced
 	wipe(ns.Store.received)
 	ns.Store.setSetting("tooltip", true)
+	ns.Store.setSetting("advanced", false)
 
 	local card = ns.Image.testCard(8, 8)
 	local PEER = "Tooltip Peer"
@@ -302,12 +345,17 @@ function Tooltip.selfTest(check)
 	check("tooltip/the hook is installed once",
 		Tooltip.registered() == true and Tooltip.register() == false, "not registered")
 	check("tooltip/the install route the client allowed is recorded",
-		Tooltip.hooked() == "hooked" or Tooltip.hooked() == "script"
-		or Tooltip.hooked() == "method", tostring(Tooltip.hooked()))
+		Tooltip.hooked() == "processor" or Tooltip.hooked() == "hooked"
+		or Tooltip.hooked() == "script", tostring(Tooltip.hooked()))
 
-	-- the routes are decided by stand in frames, because the client picks which ones exist
-	-- and the add-on has to get that decision right without a crash either way
-	local function hookFrame(withHandler, withSetter)
+	-- the routes are decided by stand in frames and api tables: the client picks which ones
+	-- exist, and a post call processor cannot be unregistered again, so the checks must not
+	-- hand one to the real client
+	local NO_ROUTE = {}
+	local REJECTED = "Usage: local script = self:GetScript(scriptTypeName [, bindingType])"
+	local UNIT_KIND = 7
+
+	local function scriptFrame(withHandler)
 		local fake = {
 			lines = {},
 			scripts = {},
@@ -315,6 +363,7 @@ function Tooltip.selfTest(check)
 			AddLine = function(self, text)
 				self.lines[#self.lines + 1] = text
 			end,
+			Show = function() end,
 			GetScript = function(self, script)
 				return self.scripts[script]
 			end,
@@ -332,68 +381,112 @@ function Tooltip.selfTest(check)
 		if withHandler then
 			fake.scripts.OnTooltipSetUnit = function() end
 		end
-		if withSetter then
-			fake.SetUnit = function() end
-		end
 		return fake
 	end
 
-	local REJECTED = "Usage: local script = self:GetScript(scriptTypeName [, bindingType])"
+	local function lineFrame(name, unit)
+		return {
+			lines = {},
+			AddLine = function(self, text)
+				self.lines[#self.lines + 1] = text
+			end,
+			Show = function() end,
+			GetUnit = function()
+				return name, unit
+			end,
+		}
+	end
 
-	local owned = hookFrame(true, true)
-	local hookOk, hookRoute = Tooltip.install(owned)
+	local posted
+	local function collectorApi()
+		posted = {}
+		return {
+			Enum = { TooltipDataType = { Unit = UNIT_KIND } },
+			TooltipDataProcessor = {
+				AddTooltipPostCall = function(kind, callback)
+					posted[kind] = callback
+				end,
+			},
+		}
+	end
+
+	local owned = scriptFrame(true)
+	local hookOk, hookRoute = Tooltip.install(owned, NO_ROUTE)
 	check("tooltip/a frame that already has the script is hooked, not replaced",
 		hookOk == true and hookRoute == "hooked"
 		and owned.hooks.OnTooltipSetUnit ~= nil and owned.scripts.OnTooltipSetUnit ~= nil,
 		tostring(hookRoute))
 
-	local bare = hookFrame(false, true)
-	local scriptOk, scriptRoute = Tooltip.install(bare)
+	local bare = scriptFrame(false)
+	local scriptOk, scriptRoute = Tooltip.install(bare, NO_ROUTE)
 	check("tooltip/a frame with the script and no handler gets ours",
 		scriptOk == true and scriptRoute == "script" and bare.scripts.OnTooltipSetUnit ~= nil,
 		tostring(scriptRoute))
 
-	-- 12.1.5 rejects the script name outright, so the setter is what gets wrapped
-	local scriptless = hookFrame(false, true)
-	scriptless.GetScript = function()
-		error(REJECTED, 0)
-	end
-	local setter = scriptless.SetUnit
-	local methodOk, methodRoute = Tooltip.install(scriptless)
-	check("tooltip/a client without the script falls back to the unit setter",
-		methodOk == true and methodRoute == "method" and scriptless.SetUnit ~= setter,
-		tostring(methodRoute))
-
 	-- a Blizzard handler owns the script: not being allowed to hook it must not lead to
 	-- replacing it, because that taints the client's own tooltip script
-	local guarded = hookFrame(true, false)
+	local guarded = scriptFrame(true)
 	local original = guarded.scripts.OnTooltipSetUnit
 	guarded.HookScript = function()
 		error("Usage: local success = self:HookScript(scriptTypeName, "
 			.. "script [, bindingType])", 0)
 	end
-	local kept, keptWhy = Tooltip.install(guarded)
+	local kept, keptWhy = Tooltip.install(guarded, NO_ROUTE)
 	check("tooltip/a handler we are not allowed to hook is left alone",
 		kept == false and guarded.scripts.OnTooltipSetUnit == original
 		and guarded.hooks.OnTooltipSetUnit == nil, tostring(keptWhy))
 
-	local neither = hookFrame(false, false)
+	-- 12.1.5 rejects the script name and posts the finished tooltip through the collector
+	local scriptless = scriptFrame(false)
+	scriptless.GetScript = function()
+		error(REJECTED, 0)
+	end
+	local api = collectorApi()
+	local postOk, postRoute = Tooltip.install(scriptless, api)
+	check("tooltip/the collector route takes over where the script is refused",
+		postOk == true and postRoute == "processor" and posted[UNIT_KIND] ~= nil,
+		tostring(postRoute))
+
+	ns.Store.remember(PEER, card, "plan")
+	scriptless.GetUnit = function()
+		return PEER, "pfPeer"
+	end
+	local before = #scriptless.lines
+	posted[UNIT_KIND](scriptless, { unit = "pfPeer" })
+	check("tooltip/the collector callback adds one line for our tooltip",
+		#scriptless.lines == before + 1
+		and scriptless.lines[#scriptless.lines]:find(ns.Image.describe(card), 1, true) ~= nil,
+		tostring(#scriptless.lines))
+	posted[UNIT_KIND](lineFrame(PEER, "pfPeer"), { unit = "pfPeer" })
+	check("tooltip/a tooltip that is not ours is left alone",
+		#scriptless.lines == before + 1, tostring(#scriptless.lines))
+	ns.Store.forget(PEER)
+
+	-- the callback runs inside Blizzard's tooltip code, so nothing may escape it
+	local hostile = lineFrame(nil, nil)
+	hostile.GetUnit = function()
+		error("GetUnit exploded", 0)
+	end
+	local hostileApi = collectorApi()
+	local hostileOk = Tooltip.install(hostile, hostileApi)
+	local survived = pcall(posted[UNIT_KIND], hostile, { unit = "target" })
+	check("tooltip/a raising GetUnit does not break the client tooltip",
+		hostileOk == true and survived == true, "raised into the client")
+
+	local neither = scriptFrame(false)
 	neither.GetScript = function()
 		error(REJECTED, 0)
 	end
-	local refused, why = Tooltip.install(neither)
+	local refused, why = Tooltip.install(neither, NO_ROUTE)
 	check("tooltip/a client that allows neither route is contained",
-		refused == false and type(why) == "string" and why:find("SetUnit", 1, true) ~= nil,
-		tostring(why))
+		refused == false and type(why) == "string"
+		and why:find("AddTooltipPostCall", 1, true) ~= nil
+		and why:find("GetScript", 1, true) ~= nil, tostring(why))
 
 	local command = ns.Commands.tooltip
 	check("tooltip/the hook has a development command",
 		command ~= nil and command.advanced == true, "missing")
 
-	-- the handler itself is driven directly below, so the check means the same thing
-	-- whichever route the client allowed
-
-	ns.Store.forget(PEER)
 	check("tooltip/nothing stored means no line",
 		Tooltip.lineFor(PEER) == nil, "a line")
 
@@ -411,9 +504,10 @@ function Tooltip.selfTest(check)
 		tostring(planLine))
 	ns.Store.forget(PEER)
 
-	-- the hook is driven through a stand in tooltip and stubbed units: the real GameTooltip
-	-- must not be drawn on during a selftest, and a check that resolved a real unit token
-	-- would depend on what the player happens to have targeted (see the menu suite)
+	-- the handler itself is driven through stand in tooltips and stubbed units: the real
+	-- GameTooltip must not be drawn on during a selftest, and a check that resolved a real
+	-- unit token would depend on what the player happens to have targeted (see the menu
+	-- suite)
 	local savedPlayerName, savedIsSelf = ns.Menu.playerName, ns.Menu.isSelf
 	ns.Menu.playerName = function(unit)
 		if unit == "pfPeer" then
@@ -429,13 +523,7 @@ function Tooltip.selfTest(check)
 	end
 
 	local function fakeTooltip()
-		return {
-			lines = {},
-			AddLine = function(self, text)
-				self.lines[#self.lines + 1] = text
-			end,
-			Show = function() end,
-		}
+		return lineFrame(nil, nil)
 	end
 
 	local nobody = fakeTooltip()
@@ -443,10 +531,17 @@ function Tooltip.selfTest(check)
 		Tooltip.onUnit(nobody, "pfNoSuchUnit") == nil and #nobody.lines == 0,
 		tostring(nobody.lines[1]))
 
-	local empty = fakeTooltip()
-	check("tooltip/an unknown player gets no line",
-		Tooltip.onUnit(empty, "pfPeer") == nil and #empty.lines == 0,
-		tostring(empty.lines[1]))
+	local quiet = fakeTooltip()
+	check("tooltip/nothing stored leaves the tooltip clean",
+		Tooltip.onUnit(quiet, "pfPeer") == nil and #quiet.lines == 0,
+		tostring(quiet.lines[1]))
+
+	ns.Store.setSetting("advanced", true)
+	local loud = fakeTooltip()
+	local devLine = Tooltip.onUnit(loud, "pfPeer")
+	check("tooltip/development mode shows the line with nothing stored",
+		devLine ~= nil and devLine:find("nothing stored", 1, true) ~= nil, tostring(devLine))
+	ns.Store.setSetting("advanced", false)
 
 	ns.Store.remember(PEER, card, "plan")
 	local shown = fakeTooltip()
@@ -460,13 +555,13 @@ function Tooltip.selfTest(check)
 
 	ns.Store.setSetting("tooltip", false)
 	local muted = fakeTooltip()
-	check("tooltip the setting turns the line off",
+	check("tooltip/the setting turns the line off",
 		Tooltip.onUnit(muted, "pfPeer") == nil and #muted.lines == 0,
 		tostring(muted.lines[1]))
 	ns.Store.setSetting("tooltip", true)
 
 	savedDB.profile = nil
-	check("tooltip self without a card gets no line",
+	check("tooltip/self without a card gets no line",
 		Tooltip.onUnit(fakeTooltip(), "pfSelf") == nil, "a line")
 	ns.Store.setProfile(card, "selftest")
 	local mine = fakeTooltip()
@@ -478,7 +573,7 @@ function Tooltip.selfTest(check)
 
 	ns.Menu.playerName, ns.Menu.isSelf = savedPlayerName, savedIsSelf
 
-	check("tooltip/a client without the tooltip hook is detected",
+	check("tooltip/a client without a tooltip to write to is detected",
 		Tooltip.available({}) == false and Tooltip.available() == true, "wrong answer")
 
 	ns.Store.forget(PEER)
@@ -487,6 +582,7 @@ function Tooltip.selfTest(check)
 		ns.Store.received[key] = value
 	end
 	savedDB.profile, savedDB.settings.tooltip = savedProfile, savedTooltip
+	savedDB.settings.advanced = savedAdvanced
 	check("tooltip/the suite leaves the profile it found",
 		ns.Store.profile() == savedProfile, "the profile was left changed")
 end

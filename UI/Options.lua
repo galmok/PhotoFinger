@@ -170,7 +170,9 @@ function Options.register()
 		end)
 
 	checkbox(PREFIX .. "Tooltip", "Show a PhotoFinger line in player tooltips",
-		"Names the PhotoFinger stored for a player in their tooltip. The line is read only: it never sends anything.",
+		"Names the PhotoFinger stored for a player in their tooltip. The line is read only: it "
+		.. "never sends anything. Development mode shows the line even when nothing is stored, "
+		.. "which is how a working tooltip hook is told apart from a dead one.",
 		function()
 			return ns.Store.setting("tooltip", true) == true
 		end,
