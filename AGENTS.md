@@ -91,13 +91,18 @@ Read it before continuing.
   item is now wrapped at the single place items are created: the handler's values are
   discarded and `MenuResponse.Close` is returned when the client has it. **Confirmed in
   game**: the card opens and the menu goes away. Offline: 316 passed, 0 failed.
-- **Tooltip line is done offline: `UI/Tooltip.lua`.** `GameTooltip:HookScript
-  ("OnTooltipSetUnit", ...)` adds one line naming what is stored for the unit under the
+- **Tooltip line is done offline: `UI/Tooltip.lua`.** `GameTooltip` + the
+  `OnTooltipSetUnit` script add one line naming what is stored for the unit under the
   cursor - `PhotoFinger: 64x64 pal8  2026-10-17 14:22` for another player, `my PhotoFinger:
   32x32 pal8  <updated>` for self - and **nothing stored means no line at all**, because a
   line on every tooltip would be noise. The unit resolver is the menu's, so pets and
   creatures get nothing, and the persisted `tooltip` setting (default on) is read at tooltip
-  time. Not seen in game yet.
+  time. **The first build raised at load**: `GameTooltip:HookScript("OnTooltipSetUnit", ...)`
+  gave `bad argument #2 ... Usage: local success = self:HookScript(scriptTypeName, script [,
+  bindingType])`, which the client also reports through our bus as `the ADDON_LOADED handler
+  failed`. `Tooltip.install(tooltip)` now asks `GetScript` whether a handler exists, hooks it
+  if it does, installs its own if not, and contains the call - `hooked()` records which route
+  the client allowed. Not seen in game yet.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -110,7 +115,7 @@ Read it before continuing.
   line, came with `UI/Tooltip.lua` and is offline only so far.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 331 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 335 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -220,9 +225,10 @@ namespace table via `local _, ns = ...`.
   `playerName` and `isSelf` are the add-on's general unit resolvers, not menu specific:
   the tooltip uses them too.
 - `UI/Tooltip.lua` - `ns.Tooltip`: `register` `registered` `available(api)` `lineFor(name)`
-  `selfLine` `onUnit(tooltip, unit)`. Hooks `GameTooltip:HookScript("OnTooltipSetUnit", ...)`,
-  which is how AllTheThings hooks the same script on this client. Gated by the persisted
-  `tooltip` setting (default on).
+  `selfLine` `onUnit(tooltip, unit)`, plus `install(tooltip)` and `hooked()` for the two hook
+  routes the client may allow. It hooks the `OnTooltipSetUnit` script of `GameTooltip`, which
+  is how AllTheThings uses the same script on this client. Gated by the persisted `tooltip`
+  setting (default on).
 - `UI/Options.lua` - `ns.Options`: `register` `registered` `handedOver` `category`
   `controls` `available(api)`, plus `POLICY_TEXT` labels and tooltips. The controls it
   registers are recorded in `controls()` because the client's `Setting` object is not
@@ -625,24 +631,30 @@ decision, not an implementation detail:
    time, so it needs no re-hook. It is awareness and discovery only: a tooltip cannot carry a
    button, so it must never be presented as the way to send.
 3. **`InspectFrame` button - for looking at and editing your own card.** A button, not a tab:
-   a 4th tab is phase 5 and guarded. **Not started, and it needs a probe first**: the plan's
-   `InspectFrame_Show` and `INSPECT_READY` come from the original design session, and **no
-   installed addon on this client touches the inspect surface at all** (grep for
-   `InspectFrame`, `InspectUnit`, `INSPECT_READY` across the AddOns folder is empty apart
-   from PhotoFinger), so none of those names is evidence. Read them off the client before
-   writing the module:
+   a 4th tab is phase 5 and guarded. **Not started.** The plan's original API names were
+   **probed in 12.1.5 and most of them are wrong**:
 
        /run print(type(InspectFrame), type(InspectUnit), type(InspectFrameUnit),
             type(InspectFrame_Show), type(GetInspect))
+       ->  nil  function  nil  nil  nil
 
-   and, because `RegisterEvent` raises for a name the client does not know:
+   - `InspectFrame` is **nil at `ADDON_LOADED`** and exists once the window has been opened
+     (name `InspectFrame`, 338 x 424), so the module cannot hook the frame at load time: it
+     has to create and place its button when the frame first appears.
+   - **`InspectUnit` is a function** (`/run print(InspectUnit)` gives `function:
+     000001F7...`), i.e. the "inspect this unit" entry point, **not** a unit token. The old
+     plan's assumption that the inspected unit is readable from that global is false.
+   - `InspectFrameUnit`, `InspectFrame_Show` and `GetInspect` do not exist.
+   - `INSPECT_READY` registers fine; **`INSPECT_UNIT_CHANGED` is not an event** -
+     `RegisterEvent` raised `Attempt to register event "INSPECT_UNIT_CHANGED"`.
 
-       /run local f=CreateFrame("Frame") for _,e in next,{"INSPECT_READY",
-            "INSPECT_UNIT_CHANGED"} do print(e, pcall(function() f:RegisterEvent(e) end)) end
+   Still to read off the client before writing the module - where the inspected unit lives,
+   and what the button can anchor to:
 
-   Then open the inspect window on someone and print `InspectFrame` and `InspectUnit` to see
-   what the button can anchor to. Cache per unit, fetch only on demand, keep a last-fetched
-   stamp.
+       /run print(InspectFrame and InspectFrame.unit, type(InspectFrame and InspectFrame.unit))
+
+   after opening inspect on someone, plus the same for `InspectFrame:GetName()` and the
+   anchors of the tab strip. Cache per unit, fetch only on demand, keep a last-fetched stamp.
 4. **Options panel** via `Settings.RegisterAddOnCategory` plus one of the two category
    registrations: `Settings.RegisterCanvasLayoutCategory` (own frame, more control) or
    `Settings.RegisterVerticalLayoutCategory` (Blizzard lays it out). Register the category
@@ -820,6 +832,15 @@ Each of these cost a run.
   `Attempt to register unknown event "PhotoFingerReceived"` at load time after a client
   update. Internal events are namespaced with `ns.prefix` and `addon.Subscribe` skips
   the registration for them; `addon.isInternal(event)` is the single test for that.
+- `frame:HookScript(scriptName, fn)` can **raise**: on 12.1.5 the call
+  `GameTooltip:HookScript("OnTooltipSetUnit", fn)` gave
+  `bad argument #2 to '?' (Usage: local success = self:HookScript(scriptTypeName, script [,
+  bindingType]))`. Ask `GetScript(scriptName)` first: hook when a handler exists, install
+  your own when none does, and contain the call - a raise inside an `ADDON_LOADED` handler is
+  reported by the bus as `the ADDON_LOADED handler failed` and looks to the user like a broken
+  load. AllTheThings contains the same call, so the installed source proves the script name,
+  not that the hook always works. `Tools/shim.lua` refuses `HookScript` for a script with no
+  handler, so the fallback cannot regress unnoticed.
 - `SetScript` does **not** put the handler in a field. `frame.OnMouseWheel` is nil in
   game; only `frame:GetScript("OnMouseWheel")` reads a script back. A test that called
   `window.OnMouseWheel(window, 1)` passed offline and raised in game.
@@ -910,14 +931,16 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `331 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `335 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
 Next up is phase 4: the options panel, its policy dropdown and the menu item that closes the
 menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
-conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is done
-offline and has to be looked at in game. `UI/Inspect.lua` has **not** been started: the
-inspect API names in the plan are unevidenced on this client, so run the probes under
-**Phase 4 surfaces** item 3 first.
+conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is done offline
+after its load-time `HookScript` raise was fixed, and has to be looked at in game.
+`UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
+3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
+`ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run
+the remaining probe for `InspectFrame.unit` before writing the module.

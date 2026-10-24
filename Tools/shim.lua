@@ -226,9 +226,16 @@ local function newWidget(kind)
 					return self.scripts and self.scripts[script]
 				end
 			elseif key == "HookScript" then
-				-- hooks are kept apart from the script itself, because the client keeps
-				-- them apart too: GetScript must still hand back the original handler
+				-- 12.1.5 refuses to hook a script that has no handler of its own: the real
+				-- GameTooltip raised exactly this for OnTooltipSetUnit at load time, so the
+				-- refusal is emulated rather than swallowed
 				return function(_, script, handler)
+					if not (self.scripts and self.scripts[script]) then
+						error("Usage: local success = self:HookScript(scriptTypeName, "
+							.. "script [, bindingType])", 0)
+					end
+					-- hooks are kept apart from the script itself, because the client keeps
+					-- them apart too: GetScript must still hand back the original handler
 					self.hooks = self.hooks or {}
 					self.hooks[script] = self.hooks[script] or {}
 					self.hooks[script][#self.hooks[script] + 1] = handler

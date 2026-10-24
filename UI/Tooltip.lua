@@ -7,24 +7,67 @@ ns.Tooltip = Tooltip
 -- cursor. A tooltip cannot carry a button, so it must never be presented as a way to send
 -- or request - that surface is the unit menu (UI/Menu.lua).
 --
--- GameTooltip:HookScript("OnTooltipSetUnit", ...) is how AllTheThings hooks the same script
--- on this client, so the hook and the script name are read off the client rather than
--- invented here.
+-- OnTooltipSetUnit is the script AllTheThings hooks on this frame, so the frame and the
+-- script are read off the client rather than invented here. Hooking it is not one call:
+-- the first build raised at ADDON_LOADED with
+--     bad argument #2 to '?' (Usage: local success = self:HookScript(scriptTypeName,
+--     script [, bindingType]))
+-- which is what the client says when it will not hook that script, so the handler is
+-- installed only after GetScript says whether a handler is already there, the call is
+-- contained, and a failure is reported once instead of breaking the load.
 
+local SCRIPT_NAME = "OnTooltipSetUnit"
 local LINE_R, LINE_G, LINE_B = 0.6, 0.8, 1
 
 local registered = false
+local hooked = false
 
 function Tooltip.registered()
 	return registered
+end
+
+-- "hooked" when the frame already had a handler and we hung ours off it, "script" when we
+-- installed the only handler, false when the client refused both
+function Tooltip.hooked()
+	return hooked
 end
 
 -- api is replaceable so the checks can test a client without the hook without touching the
 -- real GameTooltip
 function Tooltip.available(api)
 	local tooltip = api or _G.GameTooltip
-	return type(tooltip) == "table" and type(tooltip.HookScript) == "function"
-		and type(tooltip.AddLine) == "function"
+	if type(tooltip) ~= "table" then
+		return false
+	end
+	return type(tooltip.AddLine) == "function" and type(tooltip.HookScript) == "function"
+		and type(tooltip.GetScript) == "function" and type(tooltip.SetScript) == "function"
+end
+
+-- returns (true, route) or (false, why). Contained because a raise here lands in the
+-- ADDON_LOADED chain, which is the worst place to find out.
+function Tooltip.install(tooltip)
+	if not Tooltip.available(tooltip) then
+		return false, "no tooltip hook on this client"
+	end
+
+	local preMade = tooltip:GetScript(SCRIPT_NAME) ~= nil
+	local ok, err = pcall(function()
+		if preMade then
+			tooltip:HookScript(SCRIPT_NAME, function(self, unit)
+				Tooltip.onUnit(self, unit)
+			end)
+		else
+			-- nothing to hook, so install the only handler; the client runs whichever
+			-- handler a script has, whoever set it
+			tooltip:SetScript(SCRIPT_NAME, function(self, unit)
+				Tooltip.onUnit(self, unit)
+			end)
+		end
+	end)
+	if not ok then
+		return false, tostring(err)
+	end
+	return true, preMade and "hooked" or "script"
 end
 
 local function describeEntry(entry)
@@ -92,9 +135,12 @@ function Tooltip.register()
 	if not Tooltip.available() then
 		return false, "this client has no tooltip hook"
 	end
-	GameTooltip:HookScript("OnTooltipSetUnit", function(self, unit)
-		Tooltip.onUnit(self, unit)
-	end)
+	local ok, route = Tooltip.install(GameTooltip)
+	if not ok then
+		ns.Util.Errorf("the tooltip line is unavailable: %s", route)
+		return false, route
+	end
+	hooked = route
 	registered = true
 	return true
 end
@@ -123,6 +169,64 @@ function Tooltip.selfTest(check)
 
 	check("tooltip/the hook is installed once",
 		Tooltip.registered() == true and Tooltip.register() == false, "not registered")
+	check("tooltip/the install route the client allowed is recorded",
+		Tooltip.hooked() == "hooked" or Tooltip.hooked() == "script",
+		tostring(Tooltip.hooked()))
+
+	-- both routes against stand in frames, because the client decides which one is
+	-- available and the add-on has to get the decision right without a crash either way
+	local function hookFrame(withHandler)
+		local fake = {
+			lines = {},
+			scripts = {},
+			hooks = {},
+			AddLine = function(self, text)
+				self.lines[#self.lines + 1] = text
+			end,
+			GetScript = function(self, script)
+				return self.scripts[script]
+			end,
+			SetScript = function(self, script, handler)
+				self.scripts[script] = handler
+			end,
+			HookScript = function(self, script, handler)
+				if not self.scripts[script] then
+					error("Usage: local success = self:HookScript(scriptTypeName, "
+						.. "script [, bindingType])", 0)
+				end
+				self.hooks[script] = handler
+			end,
+		}
+		if withHandler then
+			fake.scripts.OnTooltipSetUnit = function() end
+		end
+		return fake
+	end
+
+	local owned = hookFrame(true)
+	local hookOk, hookRoute = Tooltip.install(owned)
+	check("tooltip/a frame that already has a handler is hooked, not replaced",
+		hookOk == true and hookRoute == "hooked"
+		and owned.hooks.OnTooltipSetUnit ~= nil and owned.scripts.OnTooltipSetUnit ~= nil,
+		tostring(hookRoute))
+
+	local bare = hookFrame(false)
+	local scriptOk, scriptRoute = Tooltip.install(bare)
+	check("tooltip/a frame without one gets the only handler",
+		scriptOk == true and scriptRoute == "script" and bare.scripts.OnTooltipSetUnit ~= nil,
+		tostring(scriptRoute))
+
+	local refusing = hookFrame(false)
+	refusing.SetScript = function()
+		error("Usage: local success = self:HookScript(scriptTypeName, "
+			.. "script [, bindingType])", 0)
+	end
+	local refused, why = Tooltip.install(refusing)
+	check("tooltip/a client that refuses the hook is contained",
+		refused == false and type(why) == "string", "installed anyway")
+
+	-- the handler itself is driven directly below, so the check means the same thing
+	-- whichever route the client allowed
 
 	ns.Store.forget(PEER)
 	check("tooltip/nothing stored means no line",
