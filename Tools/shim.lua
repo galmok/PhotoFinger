@@ -75,13 +75,27 @@ Menu = {
 
 -- the vertical settings layout. It deliberately records nothing on Settings itself: a
 -- harness-only field on a client namespace is a trap, and the checks read the add-on's
--- own record of what it registered instead.
+-- own record of what it registered instead. VarType, CreateControlTextContainer and
+-- CreateDropdown follow LiteMount's usage on this client.
+local settingsVarType = { Boolean = "boolean", Number = "number", String = "string" }
 Settings = {
+	VarType = settingsVarType,
 	RegisterVerticalLayoutCategory = function(name)
 		return { name = name, settings = {}, controls = {} }
 	end,
 	RegisterProxySetting = function(category, name, settingType, label, default, getter, setter)
+		local knownType = false
+		for _, kind in pairs(settingsVarType) do
+			if kind == settingType then
+				knownType = true
+			end
+		end
 		assert(type(category) == "table", "RegisterProxySetting without a category")
+		assert(type(name) == "string" and name ~= "", "RegisterProxySetting without a name")
+		assert(knownType, "RegisterProxySetting with a type outside Settings.VarType")
+		assert(type(label) == "string" and label ~= "", "RegisterProxySetting without a label")
+		assert(type(getter) == "function" and type(setter) == "function",
+			"RegisterProxySetting without a getter and a setter")
 		return {
 			name = name, settingType = settingType, label = label,
 			default = default, getter = getter, setter = setter,
@@ -90,6 +104,27 @@ Settings = {
 	CreateCheckbox = function(category, setting, tooltip)
 		assert(type(category) == "table" and type(setting) == "table",
 			"CreateCheckbox without a category and a setting")
+		assert(type(tooltip) == "string" and tooltip ~= "", "CreateCheckbox without a tooltip")
+		return {}
+	end,
+	CreateControlTextContainer = function()
+		local data = {}
+		return {
+			Add = function(_, value, label)
+				assert(value ~= nil, "Add without a value")
+				assert(type(label) == "string" and label ~= "", "Add without a label")
+				data[#data + 1] = { value = value, label = label }
+			end,
+			GetData = function()
+				return data
+			end,
+		}
+	end,
+	CreateDropdown = function(category, setting, getSettings, tooltip)
+		assert(type(category) == "table" and type(setting) == "table",
+			"CreateDropdown without a category and a setting")
+		assert(type(getSettings) == "function", "CreateDropdown without an options function")
+		assert(type(tooltip) == "string" and tooltip ~= "", "CreateDropdown without a tooltip")
 		return {}
 	end,
 	RegisterAddOnCategory = function(category)

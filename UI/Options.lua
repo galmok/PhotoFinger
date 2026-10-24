@@ -6,13 +6,14 @@ ns.Options = Options
 -- The vertical layout lets the client arrange the controls, which is less widget code
 -- for us to get wrong.
 --
--- KNOWN PROBLEM, seen in game: the five policy checkboxes below cannot behave as radios,
--- because the settings panel does not refresh the sibling controls, so all five can be
--- ticked at once and the tick never moves. The client does have Settings.CreateDropdown;
--- LiteMount shows its shape - the third argument is a function returning
--- Settings.CreateControlTextContainer():GetData(), and the setting type is
--- Settings.VarType.Number - so this block becomes one dropdown with the policy strings
--- mapped to indices in the getter and the setter.
+-- The responder policy is one dropdown, not five checkboxes. A proxy checkbox does not
+-- become a radio group: the settings panel never refreshes the sibling controls, so five
+-- boxes meant to be mutually exclusive can all be ticked at once and the tick never
+-- moves, which is what the first build did in game. LiteMount shows the shape of the
+-- dropdown on this client - the third argument is a function returning
+-- Settings.CreateControlTextContainer():GetData() and the setting is registered as
+-- Settings.VarType.Number - so the policy strings are mapped to indices in the getter
+-- and the setter.
 local POLICY_TEXT = {
 	["group+guild+friends"] = {
 		"Group, guild and friends",
@@ -65,31 +66,75 @@ function Options.controls()
 end
 
 -- api is replaceable so the checks can test the missing-API path without editing the
--- client's own Settings table, which would taint it and could leave it broken
+-- client's own Settings table, which would taint it and could leave it broken. The
+-- dropdown family is part of the gate on purpose: a client that has the layout but not
+-- the dropdown would get a panel whose one mutually exclusive choice we cannot build.
 function Options.available(api)
 	api = api or Settings
-	return type(api) == "table" and type(api.RegisterVerticalLayoutCategory) == "function"
-		and type(api.RegisterProxySetting) == "function"
-		and type(api.CreateCheckbox) == "function"
-		and type(api.RegisterAddOnCategory) == "function"
-end
-
-function Options.policyName(value)
-	return PREFIX .. "Policy_" .. (value:gsub("[^%w]", "_"))
+	if type(api) ~= "table" then
+		return false
+	end
+	if type(api.RegisterVerticalLayoutCategory) ~= "function"
+		or type(api.RegisterProxySetting) ~= "function"
+		or type(api.CreateCheckbox) ~= "function"
+		or type(api.CreateDropdown) ~= "function"
+		or type(api.CreateControlTextContainer) ~= "function"
+		or type(api.RegisterAddOnCategory) ~= "function" then
+		return false
+	end
+	local varType = api.VarType
+	return type(varType) == "table" and varType.Number ~= nil and varType.Boolean ~= nil
 end
 
 local function policyValue()
 	return ns.Store.setting("policy", ns.Comm.POLICY_DEFAULT)
 end
 
+-- the dropdown stores an index into Comm.POLICIES, because a proxy setting that has to
+-- behave as a radio group has to be a number
+local function policyIndexOf(value)
+	for index, known in ipairs(ns.Comm.POLICIES) do
+		if known == value then
+			return index
+		end
+	end
+	return nil
+end
+
+local function policyChoice()
+	return policyIndexOf(policyValue()) or policyIndexOf(ns.Comm.POLICY_DEFAULT)
+end
+
+local function policyChoices()
+	local container = Settings.CreateControlTextContainer()
+	for index, value in ipairs(ns.Comm.POLICIES) do
+		local text = POLICY_TEXT[value] or { value, value }
+		container:Add(index, text[1])
+	end
+	return container:GetData()
+end
+
 -- the client returns a Setting object whose fields we do not know, so everything the
 -- checks need is recorded here rather than read back from that object
 local function checkbox(name, label, tip, getter, setter)
-	local setting = Settings.RegisterProxySetting(category, name, "boolean", label, getter(),
-		getter, setter)
+	local setting = Settings.RegisterProxySetting(category, name, Settings.VarType.Boolean,
+		label, getter(), getter, setter)
 	Settings.CreateCheckbox(category, setting, tip)
 	controls[#controls + 1] = {
 		name = name, label = label, tip = tip, setting = setting, getter = getter, setter = setter,
+	}
+	return setting
+end
+
+-- choices is a function, not a table: the client calls it when it builds the control, and
+-- CreateControlTextContainer is only available at that point
+local function dropdown(name, label, tip, choices, getter, setter)
+	local setting = Settings.RegisterProxySetting(category, name, Settings.VarType.Number,
+		label, getter(), getter, setter)
+	Settings.CreateDropdown(category, setting, choices, tip)
+	controls[#controls + 1] = {
+		name = name, label = label, tip = tip, setting = setting,
+		choices = choices, getter = getter, setter = setter,
 	}
 	return setting
 end
@@ -124,19 +169,17 @@ function Options.register()
 			ns.Store.setSetting("advanced", value and true or false)
 		end)
 
-	for _, value in ipairs(ns.Comm.POLICIES) do
-		local text = POLICY_TEXT[value] or { value, value }
-		local wanted = value
-		checkbox(Options.policyName(value), text[1], text[2],
-			function()
-				return policyValue() == wanted
-			end,
-			function(on)
-				if on then
-					ns.Store.setSetting("policy", wanted)
-				end
-			end)
-	end
+	dropdown(PREFIX .. "Policy", "Who may send a PhotoFinger",
+		"PhotoFinger only ever answers a request, so this chooses whose requests are answered.",
+		policyChoices,
+		policyChoice,
+		function(value)
+			local index = tonumber(value)
+			local wanted = index and ns.Comm.POLICIES[math.floor(index)]
+			if wanted then
+				ns.Store.setSetting("policy", wanted)
+			end
+		end)
 
 	Settings.RegisterAddOnCategory(category)
 	registered = true
@@ -166,8 +209,8 @@ function Options.selfTest(check)
 		Options.handedOver() == true, "RegisterAddOnCategory never ran")
 
 	local list = Options.controls()
-	local expected = 2 + #ns.Comm.POLICIES
-	check("options/every setting has a control", #list == expected, #list)
+	-- two checkboxes and one policy dropdown: the policy is one control, not one per value
+	check("options/every setting has a control", #list == 3, #list)
 
 	local function control(name)
 		for i = 1, #list do
@@ -176,10 +219,6 @@ function Options.selfTest(check)
 			end
 		end
 		return nil
-	end
-
-	local function policyControl(value)
-		return control(Options.policyName(value))
 	end
 
 	-- names, labels and callbacks are read from our own record: the client's Setting
@@ -209,14 +248,6 @@ function Options.selfTest(check)
 	check("options/every control carries a tooltip", untipped == 0, untipped)
 	check("options/every control carries a getter and a setter", unbound == 0, unbound)
 
-	local missing = 0
-	for _, value in ipairs(ns.Comm.POLICIES) do
-		if not policyControl(value) then
-			missing = missing + 1
-		end
-	end
-	check("options/every policy value has a control", missing == 0, missing)
-
 	local menu = control(PREFIX .. "MenuItems")
 	ns.Store.setSetting("menu", false)
 	check("options/the menu checkbox reads the setting", menu.getter() == false, "checked")
@@ -232,32 +263,62 @@ function Options.selfTest(check)
 	check("options/the advanced checkbox turns development mode on",
 		ns.advanced() == true, "still off")
 
-	local function checked()
-		local count = 0
-		for _, value in ipairs(ns.Comm.POLICIES) do
-			if policyControl(value).getter() then
-				count = count + 1
-			end
+	-- one control for the policy, not one per value: five proxy checkboxes cannot be a
+	-- radio group, because the settings panel never refreshes the siblings
+	local policy = control(PREFIX .. "Policy")
+	check("options/the policy is one dropdown",
+		policy ~= nil and type(policy.choices) == "function", "no dropdown")
+
+	local choices = policy.choices()
+	check("options/the dropdown offers every policy",
+		#choices == #ns.Comm.POLICIES, #choices)
+
+	local nameless, misvalued = 0, 0
+	for index, choice in ipairs(choices) do
+		if type(choice.label) ~= "string" or choice.label == "" then
+			nameless = nameless + 1
 		end
-		return count
+		if choice.value ~= index then
+			misvalued = misvalued + 1
+		end
 	end
+	check("options/every policy choice is labelled", nameless == 0, nameless)
+	check("options/every policy choice carries its index as its value", misvalued == 0, misvalued)
 
 	ns.Store.setSetting("policy", ns.Comm.POLICY_DEFAULT)
-	check("options/exactly one policy is checked", checked() == 1, checked())
-	policyControl("everyone").setter(true)
-	check("options/choosing a policy moves it",
+	check("options/the dropdown reads the stored policy", policy.getter() == 1, policy.getter())
+	policy.setter(#ns.Comm.POLICIES)
+	check("options/choosing a policy writes it",
 		ns.Store.setting("policy", "unset") == "everyone",
 		tostring(ns.Store.setting("policy", "unset")))
-	check("options/only the new policy is checked", checked() == 1, checked())
-	policyControl("everyone").setter(false)
-	check("options/unchecking a policy keeps one selected",
+	check("options/the dropdown reads the new policy back",
+		policy.getter() == #ns.Comm.POLICIES, policy.getter())
+	policy.setter(nil)
+	policy.setter(0)
+	policy.setter(#ns.Comm.POLICIES + 1)
+	policy.setter("everyone")
+	check("options/an unusable choice keeps the policy",
 		ns.Store.setting("policy", "unset") == "everyone",
 		tostring(ns.Store.setting("policy", "unset")))
+
+	ns.Store.setSetting("policy", "not a policy")
+	check("options/an unknown stored policy reads as the default",
+		policy.getter() == 1, policy.getter())
 
 	-- the missing-API path is tested against a stand in table: nilling a function in the
 	-- client's own Settings table would taint it and could leave the real panel broken
 	check("options/a client without the settings layout is detected",
 		Options.available({}) == false and Options.available() == true, "wrong answer")
+
+	-- a client with the layout but without the dropdown family is detected too, because a
+	-- panel whose one exclusive choice cannot be built is worse than no panel
+	local partial = {}
+	for key, value in pairs(Settings) do
+		partial[key] = value
+	end
+	partial.CreateDropdown = nil
+	check("options/a client without the dropdown is detected",
+		Options.available(partial) == false, "accepted the panel anyway")
 
 	ns.Store.setSetting("menu", savedMenu)
 	ns.Store.setSetting("advanced", savedAdvanced)
