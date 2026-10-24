@@ -89,8 +89,8 @@ Read it before continuing.
   to `CreateButton`, that function returns `true`, and the menu stayed open behind the
   Viewer - the client reads the onClick return value as its instruction for the menu. Every
   item is now wrapped at the single place items are created: the handler's values are
-  discarded and `MenuResponse.Close` is returned when the client has it. Offline: 316 passed,
-  0 failed.
+  discarded and `MenuResponse.Close` is returned when the client has it. **Confirmed in
+  game**: the card opens and the menu goes away. Offline: 316 passed, 0 failed.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -877,6 +877,6 @@ or a willing friend.
 
 Next up is phase 4: the options panel and its policy dropdown are **confirmed in game**
 (`Settings.VarType.Number` holding an index into `Comm.POLICIES`, labels from
-`Settings.CreateControlTextContainer()`). Re-check that a PhotoFinger menu item now closes
-the menu, then `UI/Inspect.lua` and the `GameTooltip` line.
-`UI/Menu.lua` is done and confirmed in game apart from that close fix.
+`Settings.CreateControlTextContainer()`), and so is the menu item that closes the menu.
+`UI/Menu.lua` is done and confirmed in game apart from the conditional *View PhotoFinger* /
+*Forget PhotoFinger* items. Next: `UI/Inspect.lua` and the `GameTooltip` line.
