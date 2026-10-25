@@ -365,6 +365,18 @@ do
 	end
 end
 
+-- the inspect window, modelled on what 12.1.5 reports: the frame does not exist until the
+-- window has been opened, InspectUnit is the entry point (a function, not a unit), and the
+-- frame carries the inspected unit as a unit token. InspectFrameUnit, InspectFrame_Show,
+-- GetInspect and InspectModelPane1 are absent here because the client does not have them.
+InspectFrame = nil
+InspectFrameTab1 = nil
+function InspectUnit(unit)
+	InspectFrame = InspectFrame or CreateFrame("Frame", "InspectFrame", UIParent)
+	InspectFrame.unit = unit
+	InspectFrameTab1 = InspectFrameTab1 or CreateFrame("Frame", "InspectFrameTab1", InspectFrame)
+end
+
 function hooksecurefunc(table, key, hook)
 	local original = table[key]
 	assert(type(original) == "function",

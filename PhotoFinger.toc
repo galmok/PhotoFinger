@@ -25,3 +25,4 @@ UI\Browser.lua
 UI\Menu.lua
 UI\Tooltip.lua
 UI\Options.lua
+UI\Inspect.lua
