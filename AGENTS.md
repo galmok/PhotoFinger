@@ -60,6 +60,31 @@ Read it before continuing.
   the Viewer. `advanced` is a persisted setting toggled by `/pf advanced`, and it gates
   the checksum in the list, the run count in the Viewer status line, and the
   `inject`/`stats`/`testcard` commands in `/pf` help.
+- **Fourth in game round: the options panel, the menu switch and the policy wording.** The
+  panel was seen: three checkboxes (**menu items**, **development mode**, **tooltip line**)
+  and one policy dropdown, and the tooltip checkbox was seen turning the tooltip line off and
+  back on - which is what reading `ns.Store.setting("tooltip")` **at tooltip time** buys: no
+  re-hook, no `/reload`. The Browser list was seen holding the inject peer (`Injectpeer`),
+  which is the first visual check of that window's content. Two gaps surfaced:
+  - **`/pf menu` did not exist.** The `menu` setting was only reachable from the settings
+    panel, and the user reached for the command by analogy with `/pf policy`, `/pf tooltip`
+    and `/pf advanced`. `UI/Menu.lua` now registers `/pf menu [on|off]`, which toggles on a
+    bare `/pf menu` like `/pf advanced` does, and it is **not** development only, because the
+    setting it writes is a normal user setting and not a diagnostic. The menu suite drives the
+    registered handler (`ns.Commands.menu`) rather than re-implementing the switch, so the
+    check proves the command the user will type: it must exist, a bare call must bring the
+    items back after the setting was turned off, and it must not be hidden behind
+    development mode. Offline: 347 passed, 0 failed.
+  - **The policy wording described the wrong thing.** The dropdown was labelled *"Who may send
+    a PhotoFinger"* and every entry read *"may send you a PhotoFinger"*, which reads as if the
+    policy gated **unsolicited sends**. It does not: the protocol is request/response, the gate
+    sits in `onQuery` and answers `N r=policy` to a `Q` from a sender the policy does not
+    accept (Comm.lua:367), and unsolicited `H`/`D`/`T` frames are dropped whatever the policy
+    says - that is exactly what the `inject unsolicited` scenario proves. The label is now
+    *"Who may ask for your PhotoFinger"*, the tooltip adds *"nobody can send you one
+    unprompted"*, and the five descriptions read *"may ask for your PhotoFinger and get an
+    answer"*. A setting label the user reads as a different feature is a bug, and the user
+    finds it before the code does.
 - **Window chrome decision: no Blizzard window templates.** `PortraitFrameTemplate` and
   `ButtonFrameTemplate` both exist in 12.1.5 and emit the same chrome FileDataIDs as
   CharacterFrame and FriendsFrame (`374155`, `1723833`), but the icon socket is baked
@@ -128,11 +153,13 @@ Read it before continuing.
   a `Settings.VarType.Number` proxy setting holding an index into `Comm.POLICIES`, with the
   labels from `Settings.CreateControlTextContainer()`, because the first build's five
   checkboxes could all be ticked at once in game - see the trap below and **Phase 4
-  surfaces** item 4. The dropdown is **confirmed in game**. A third checkbox, the tooltip
-  line, came with `UI/Tooltip.lua` and is offline only so far.
+  surfaces** item 4. The dropdown is **confirmed in game**. The third checkbox, the tooltip
+  line, is **confirmed in game** too: ticking it off removes the line from the next tooltip
+  and ticking it back restores it, with no `/reload`, because the tooltip reads the setting
+  per call rather than at hook time.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
-  values, replacing three copies of the default string. Offline: 344 passed, 0 failed.
+  values, replacing three copies of the default string. Offline: 347 passed, 0 failed.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -258,8 +285,9 @@ namespace table via `local _, ns = ...`.
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
-`tooltip [on|off]` `advanced`. Of these, `inject`, `stats`, `testcard` and `tooltip` are
-marked development only and are hidden until `advanced` is on.
+`menu [on|off]` `tooltip [on|off]` `advanced`. Of these, `inject`, `stats`, `testcard` and
+`tooltip` are marked development only and are hidden until `advanced` is on. `policy`, `menu`
+and `advanced` all take a bare call: `policy` prints, `menu` and `advanced` toggle.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
@@ -833,7 +861,17 @@ Each of these cost a run.
   once and the tick never moves - that is how the responder policy looked in game. A
   mutually exclusive choice needs `Settings.CreateDropdown(category, setting, getSettings)`
   with a `Settings.CreateControlTextContainer()`, and the value has to be a number
-  (`Settings.VarType.Number`) with the strings mapped in the getter and the setter.
+   (`Settings.VarType.Number`) with the strings mapped in the getter and the setter.
+- A setting **label that describes the wrong feature is a bug**, and the user finds it before
+  the code does: the policy dropdown said *"Who may send a PhotoFinger"* and the user reasonably
+  read it as *"who may push one at me"*, which is not what the gate does. PhotoFinger is
+  request/response only, so the policy names who may **ask** and be answered; an unsolicited
+  `H`/`D`/`T` is dropped at every setting value. Say what the control actually decides.
+- A **setting with no command** looks broken the moment the user guesses the command by
+  analogy: `/pf policy`, `/pf tooltip` and `/pf advanced` all exist, so `/pf menu` was typed and
+  answered `unknown command`. Every persisted switch that has a command sibling needs one, and
+  the suite should drive the registered handler rather than re-implement the toggle, so the
+  check proves the command the user types.
 - Focusing the chat box **closes** an open dropdown, so a probe that reads the state of
   an open menu cannot be typed while the menu is open. Arm it first with
   `C_Timer.After(n, ...)`, then open the menu and touch nothing.
@@ -972,11 +1010,13 @@ else adds nothing, and hovering your own portrait names your own card. **A store
 a peer who runs PhotoFinger**, so with no second account use development mode to test the
 hook at all: `/pf advanced` and then any player tooltip shows
 `PhotoFinger: nothing stored  [unit]`. If even that is absent, `/pf tooltip` prints the route
-the client allowed, the refusal and whether `TooltipDataProcessor` is there. For the options options
+the client allowed, the refusal and whether `TooltipDataProcessor` is there. For the options
 panel: Game Options, AddOns category **PhotoFinger** - expect the three checkboxes
-(menu items, development mode, tooltip line) and **one** policy dropdown listing the five
-policies with exactly one selected; changing the selection moves it, survives a `/reload`,
-and `/pf policy` reports the same value the dropdown shows.
+(menu items, development mode, tooltip line) and **one** policy dropdown labelled **"Who may
+ask for your PhotoFinger"** listing the five policies with exactly one selected; changing the
+selection moves it, survives a `/reload`, and `/pf policy` reports the same value the dropdown
+shows. Uncheck the tooltip checkbox and the tooltip line must disappear from the next tooltip
+without a `/reload`. `/pf menu` must toggle the right-click items off and back on from chat.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -997,17 +1037,19 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `344 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `347 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
-Next up is phase 4: the options panel, its policy dropdown and the menu item that closes the
-menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart from the
-conditional *View PhotoFinger* / *Forget PhotoFinger* items. `UI/Tooltip.lua` is written and
+Next up is phase 4: the options panel, its three checkboxes, its policy dropdown and the menu
+item that closes the menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart
+from the conditional *View PhotoFinger* / *Forget PhotoFinger* items, and `/pf menu` is new
+since the last in game run, so it needs a check there too. `UI/Tooltip.lua` is written and
 its script calls are contained; **12.1.5 has no `OnTooltipSetUnit` script on
 `GameTooltip`**, so it hooks `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit,
-fn)` instead and that is **confirmed in game**.
+fn)` instead and that is **confirmed in game**, including the options checkbox that turns the
+line off and on with no `/reload`.
 `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
 3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
 `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run

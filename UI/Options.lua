@@ -14,26 +14,30 @@ ns.Options = Options
 -- Settings.CreateControlTextContainer():GetData() and the setting is registered as
 -- Settings.VarType.Number - so the policy strings are mapped to indices in the getter
 -- and the setter.
+-- the wording matters: PhotoFinger answers requests, so the policy is about who may ask and
+-- be answered, never about who may push one at you - an unsolicited push is dropped whatever
+-- this is set to
 local POLICY_TEXT = {
 	["group+guild+friends"] = {
 		"Group, guild and friends",
-		"People in your group, in your guild and on your friends list may send you a PhotoFinger. This is the default.",
+		"People in your group, in your guild and on your friends list may ask for your "
+		.. "PhotoFinger and get an answer. This is the default.",
 	},
 	["friends"] = {
 		"Friends only",
-		"Only people on your friends list may send you a PhotoFinger.",
+		"Only people on your friends list may ask for your PhotoFinger and get an answer.",
 	},
 	["group"] = {
 		"Group members only",
-		"Only people in your party or raid may send you a PhotoFinger.",
+		"Only people in your party or raid may ask for your PhotoFinger and get an answer.",
 	},
 	["guild"] = {
 		"Guild members only",
-		"Only people in your guild may send you a PhotoFinger.",
+		"Only people in your guild may ask for your PhotoFinger and get an answer.",
 	},
 	["everyone"] = {
 		"Anyone at all",
-		"Any player may send you a PhotoFinger, including strangers.",
+		"Any player may ask for your PhotoFinger and get an answer, including strangers.",
 	},
 }
 
@@ -180,8 +184,9 @@ function Options.register()
 			ns.Store.setSetting("tooltip", value and true or false)
 		end)
 
-	dropdown(PREFIX .. "Policy", "Who may send a PhotoFinger",
-		"PhotoFinger only ever answers a request, so this chooses whose requests are answered.",
+	dropdown(PREFIX .. "Policy", "Who may ask for your PhotoFinger",
+		"PhotoFinger only ever answers a request, so this chooses whose requests are "
+		.. "answered; nobody can send you one unprompted.",
 		policyChoices,
 		policyChoice,
 		function(value)

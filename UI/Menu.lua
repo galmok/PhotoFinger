@@ -202,6 +202,18 @@ ns.addon.Subscribe("ADDON_LOADED", function(_, name)
 	end
 end)
 
+-- the options panel owns this switch, but the items are the primary surface and silencing
+-- them has to be possible from chat as well; the checks drive the handler for the same reason
+ns.RegisterCommand("menu", "turn the right-click items on or off", function(input)
+	if input == "on" or input == "off" then
+		ns.Store.setSetting("menu", input == "on")
+	else
+		ns.Store.setSetting("menu", not ns.Store.setting("menu", true))
+	end
+	ns.Util.Printf("the right-click items are %s.",
+		ns.Store.setting("menu", true) and "on" or "off")
+end)
+
 --------------------------------------------------------------------------------
 -- checks
 
@@ -340,7 +352,20 @@ function PFMenu.selfTest(check)
 	local muted = open("pfPeer")
 	check("menu/the setting turns the items off",
 		#muted.buttons == 0, labels(muted))
-	ns.Store.setSetting("menu", true)
+
+	local command = ns.Commands.menu
+	check("menu/the client has a /pf menu command",
+		type(command) == "table" and type(command.handler) == "function",
+		"/pf menu is " .. type(command))
+	if type(command) == "table" and type(command.handler) == "function" then
+		local raised = pcall(command.handler, "")
+		local back = open("pfPeer")
+		check("menu/the command turns the items back on",
+			raised and #back.buttons == 1 and ns.Store.setting("menu", true) == true,
+			labels(back) .. ", raised " .. tostring(raised))
+		check("menu/the command is not hidden behind development mode",
+			command.advanced == false, "it is development only")
+	end
 
 	local bare = {}
 	check("menu/a description without CreateButton is refused",
