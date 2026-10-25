@@ -472,10 +472,10 @@ function Tooltip.selfTest(check)
 		tostring(hookRoute))
 
 	local bare = scriptFrame(false)
-	local scriptOk, scriptRoute = Tooltip.install(bare, NO_ROUTE)
+	local scriptOk, gotRoute = Tooltip.install(bare, NO_ROUTE)
 	check("tooltip/a frame with the script and no handler gets ours",
-		scriptOk == true and scriptRoute == "script" and bare.scripts.OnTooltipSetUnit ~= nil,
-		tostring(scriptRoute))
+		scriptOk == true and gotRoute == "script" and bare.scripts.OnTooltipSetUnit ~= nil,
+		tostring(gotRoute))
 
 	-- a Blizzard handler owns the script: not being allowed to hook it must not lead to
 	-- replacing it, because that taints the client's own tooltip script
