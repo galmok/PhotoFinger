@@ -215,6 +215,17 @@ Read it before continuing.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
   values, replacing three copies of the default string. Offline: 347 passed, 0 failed.
+- **First editor increment is done offline: `UI/Editor.lua`.** An in-game painter on
+  `Image.new`/`setIndex`/`setPalette`/`quantize` rendered through the Viewer's run pool: sizes
+  16/32/64, pencil/fill/erase, a fixed **crayon box** (no colour picker - none has been probed),
+  transparent index 0, undo (24 deep), Clear, a description box capped at the protocol's 512,
+  a live cost line from `Image.importCost`, and **Save** through `Store.setProfile`. `/pf edit
+  [16|32|64]` opens it, `/pf editor` (development) reports the card and the painting surface.
+  Offline: **565 passed, 0 failed.** Not yet in game: its click-to-pixel mapping uses
+  `GetCursorPosition` + `GetEffectiveScale`/`GetLeft`/`GetBottom`, which are documented and
+  widely used but have **not been probed on 12.1.5**, and the `EditBox` is built without a
+  template because no template name has been probed either. The PF1 **paste import** is the next
+  increment in the same window.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -286,8 +297,9 @@ scope creep and another download gate).
 ## What exists right now
 
 Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
-`UI/Viewer` `UI/Browser` `UI/Menu` `UI/Tooltip` `UI/Options` `UI/Inspect`. All modules share
-one namespace table via `local _, ns = ...`.
+`UI/Viewer` `UI/Editor` `UI/Browser` `UI/Menu` `UI/Tooltip` `UI/Options` `UI/Inspect`. All
+modules share one namespace table via `local _, ns = ...`. Editor loads after Viewer because
+it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
   pcall isolation, `isInternal`, `Locked`, `InCombat`, `OnLockdown`, `CTL` taken from
@@ -301,11 +313,15 @@ one namespace table via `local _, ns = ...`.
   `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`, `ToBase64`/`FromBase64(text,
   limit)`, `Checksum`/`ChecksumHex`, `capability`. Decodes are wrapped so malformed input
   returns nil instead of raising.
-- `Image.lua` - `ns.Image`: `new` `copy` `validate` `serialize` `deserialize` `quantize`
-  `setPixel` `setIndex` `setPalette` `colorAt` `indexAt` `paletteColor` `paletteSize`
+- `Image.lua` - `ns.Image`: `new` `copy` `validate` `serialize` `deserialize`
+  `quantize(img, fmt, maxColors)` `setPixel` `setIndex` `setPalette` `colorAt` `indexAt`
+  `paletteColor` `paletteSize`
   `checksum` `checksumHex` `describe` `testCard` `formats` `expectedPixelBytes`,
   `toImportText(img)` `fromImportText(text, limit)` `importCost(img)`, plus
   `IMPORT_MAGIC`/`IMPORT_WRAP`/`IMPORT_LIMIT`, `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
+  The optional `maxColors` clamps median cut below the format ceiling - the editor needs the
+  palette to fit its swatch row - and the shortcut that returns a copy for
+  `fmt == img.fmt` is skipped when that clamp would actually reduce the palette.
 - `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
   `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge` `forget` `order`,
   and `Store.received` (memory only, keyed by lowercased name). Entries carry their own
@@ -317,6 +333,18 @@ one namespace table via `local _, ns = ...`.
 - `UI/Viewer.lua` - `ns.Viewer`: `runs` `show` `showProfile` `showEntry` `close`
   `isOpen` `current` `step` `setZoom` `zoom` `zoomIn` `zoomOut` `frame` `receivedOrder`
   `indexOf` `poolSize`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
+- `UI/Editor.lua` - `ns.Editor`: `open(startOrSize)` `close` `reset` `isOpen` `refresh` `image`
+  `palette` `colour` `tool` `zoom` `size` `plan` `setPlan` `setTool` `setColour` `addColour`
+  `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
+  `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
+  `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`, plus
+  `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/`CRAYONS`. It paints pal8
+  only (index 0 transparent) on a fixed crayon box, renders through `ns.Viewer.runs` and its own
+  texture pool, and `commit` returns the checksum hex it stored. `paintAt` is the click route:
+  it takes the surface and the table that answers `GetCursorPosition`, so the checks drive a
+  cursor they own instead of replacing a client global. Every control the window creates is
+  recorded in a module list, and the suite clicks each one, because a handler naming a function
+  that does not exist only fails when a user presses it.
 - `UI/Browser.lua` - `ns.Browser`: `open` `close` `isOpen` `refresh` `entries`
   `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `purgeSelected`
   `scrollHeight` `frame`, plus `ROW_H`/`VISIBLE_ROWS`/`MAX_ROWS`.
@@ -351,14 +379,14 @@ one namespace table via `local _, ns = ...`.
 Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
-`menu [on|off]` `tooltip [on|off]` `inspect` `advanced`. Of these, `inject`, `stats`,
-`testcard`, `tooltip` and `inspect` are marked development only and are hidden until
-`advanced` is on. `policy`, `menu` and `advanced` all take a bare call: `policy` prints, `menu`
+`menu [on|off]` `tooltip [on|off]` `inspect` `edit [16|32|64]` `advanced`. Of these, `inject`,
+`stats`, `testcard`, `tooltip`, `inspect` and `editor` are marked development only and are hidden
+until `advanced` is on. `policy`, `menu` and `advanced` all take a bare call: `policy` prints, `menu`
 and `advanced` toggle.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core,
-codec, image, store, comm, viewer, browser, menu, tooltip, options, inspect.
+codec, image, store, comm, viewer, editor, browser, menu, tooltip, options, inspect.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -459,13 +487,41 @@ through ChatThrottleLib and never leaves the game. PF1 carries the canonical byt
 ## Editor plan
 
 `UI/Editor.lua` is the phase 4 surface that makes an own card real; `Store.setProfile` and
-`/pf testcard` are the only ways to get one today. Agreed shape, in this order:
+`/pf testcard` are the only other ways to get one. Agreed shape, in this order:
 
-1. **In-game painter.** A grid on `Image.new` / `setPixel` / `setIndex` / `setPalette` /
-   `quantize`, rendered through the Viewer's existing run pool: pencil, fill, palette picker,
-   undo, 16/32/64 sizes, transparent index 0, the `.plan` line, and a live cost line from
-   `Image.importCost` plus the chunk estimate. No external dependency, so it is the first thing
-   that works.
+1. **In-game painter - built, offline verified, no in game look yet.** A grid on `Image.new` /
+   `setIndex` / `setPalette` / `quantize`, drawn through the Viewer's run-length rendering:
+   pencil, fill, erase (right click erases), 16/32/64 size buttons that resize the card and keep
+   the pixels that still fit, transparent index 0, undo 24 deep, Clear, the `.plan` line, a live
+   cost line from `Image.importCost` (PF1 characters and canonical bytes), and **Save** through
+   `Store.setProfile`. `commit` hands back the checksum hex, because that is the number a person
+   compares against a paste or a peer's card. The window follows the Viewer's chrome rules:
+   `ns.dialogBackdrop`, header and footer bands so no control sits on the picture, `DIALOG`
+   stratum, `SetToplevel(true)`, raise on mouse down, wheel zooms.
+   Settled by that increment:
+   - **No colour picker.** Nothing about a colour picker has been probed on this client, so the
+     palette is a fixed **crayon box** (`Editor.CRAYONS`) capped at `MAX_PALETTE` 32 swatches;
+     `addColour` is the seam a future picker would call, and it refuses when the box is full. A
+     card loaded for editing is quantized with that cap, which is why `Image.quantize` takes
+     `maxColors`.
+   - **Undo snapshots before the change.** The first build pushed the copy afterwards, so undo
+     restored the state the user had just created. A refusal pushes nothing, and a change that
+     turns out to do nothing pops the snapshot it had pushed.
+   - **A blank card gets a blank description.** Opening the stored card (or a passed image) seeds
+     the description box from `Store.description()`; `/pf edit 32` seeds nothing, or the old plan
+     would be quietly saved onto a card meant to be new.
+   - **Every control is recorded and clicked by the suite.** The Clear button pointed at
+     `Editor.clear()`, which does not exist: offline every API level check passed and the user
+     would have met a Lua error on the first click. `build()` records each button and the
+     description box, and the suite calls every handler in a contained pcall.
+   - **The click route takes its api.** `paintAt(box, api, button)` resolves the pointer from the
+     surface and the api it is given, so the checks hold their own `GetCursorPosition` instead of
+     replacing the client global during the user's own `/pf selftest`.
+   - **Unprobed client API:** the click-to-pixel mapping uses `GetCursorPosition` plus
+     `GetEffectiveScale`/`GetLeft`/`GetBottom` (documented and widely used, never printed here),
+     and the description `EditBox` is created **without a template** because no edit box template
+     name has been probed; `available(api, box)` names the part the client did not answer and
+     `/pf editor` prints it. The in game look is what decides these.
 2. **PF1 paste import.** A multiline `EditBox` and a `Paste`/`Load` button: `fromImportText` →
    preview → confirm → `Store.setProfile`. **Never the chat box**: long text there is split into
    real chat messages. Measure the multiline paste ceiling (`SetMaxLetters`, truncation) in game
@@ -542,7 +598,8 @@ through ChatThrottleLib and never leaves the game. PF1 carries the canonical byt
   `on`/`off`) toggles it. It is off by default and gates everything that is only useful
   while developing.
 - `ns.RegisterCommand(name, help, handler, advanced)` - the fourth argument marks a
-  command as development only. `inject`, `stats` and `testcard` are marked; `usage()`
+  command as development only. `inject`, `stats`, `testcard`, `tooltip`, `inspect` and `editor`
+  are marked; `usage()`
   hides them and prints how many are hidden, but always lists `advanced` itself so the
   gate is discoverable.
 - What it reveals: the checksum in the Browser info line, and the run/texture count in
@@ -961,11 +1018,13 @@ decision, not an implementation detail:
    collector, also **confirmed in game**. `UI/Inspect.lua` is done and **confirmed in game**,
    with its `PF` mark and its inset from the window edge settled by an in game look. Still open:
    the conditional menu items, the inspect *View PhotoFinger* variant and the stored tooltip line
-   (all three need a peer who runs the add-on), and `UI/Editor.lua`, which is not started.
+   (all three need a peer who runs the add-on), and `UI/Editor.lua`, whose first increment
+   (painter) is **done offline** and needs its in game look; the PF1 paste import and
+   `Tools/pfedit.html` follow it.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
-   `tools/pfconv.py`, README and release prep.
+   `Tools/pfedit.html`, README and release prep.
 
 ## Releasing
 
@@ -1191,16 +1250,45 @@ Each of these cost a run.
   list **only after confirming the client really has it** - the list is also what stops
   invented methods from coming back. Scripts live in a `scripts` table, not on the
   widget, so `frame.SomeScript` is nil here too and only `GetScript` reads one back.
+- A **button whose handler names a function that does not exist** is invisible to every
+  API-level check. The editor's Clear button called `Editor.clear()`, which was never defined;
+  offline the whole suite passed and in game the user would have met a Lua error the first time
+  they pressed it. The fix is a check that clicks what the window created: `build()` records each
+  control (`recordClickable`) and the suite calls every handler in a contained pcall, which makes
+  a nil call, a wrong argument count or a raise inside a handler a failed check.
+- An **undeclared local is a global write**. `working, colors, plan = nil, {}, nil` in
+  `Editor.reset()` assigned a global `plan` (the plan text lives in the `EditBox`), which
+  luacheck 111 would have failed CI on and which would have leaked into the client's global
+  table. `Tools/globals.lua` loads the add-on over the shim and prints every global it adds:
+  only `PhotoFingerDB` and `SLASH_PHOTOFINGER1` are legitimate, and anything else in that line is
+  a bug in whichever module introduced it.
+- **Undo is a snapshot taken before the change.** The editor pushed its copy of the card after
+  the edit, so undo restored the state the user had just made and every later state derived from
+  that history was shifted once - which is why two unrelated checks (a resize and a Clear undo)
+  failed in the same run as the undo bug. When a suite raises mid-suite, fix the raise before
+  reading the later failures: they are usually the same bug wearing other labels.
+- A **check must not mutate a client global to drive a code path.** The editor's click check
+  assigned `_G.GetCursorPosition` and restored nil: offline that is a fake, in game it replaces
+  the client's function for the duration of the check and destroys it if anything raises on the
+  way back. Route the dependency in instead - `paintAt(box, api, button)` - so the check owns
+  both the surface and the cursor.
+- A **selftest that prints is noise the user reads as a report.** Clicking Save and pressing
+  Enter in the description box during the check both print a "saved" line. Wrap the noisy body
+  in a helper that stubs `ns.Util.Printf`/`Print`/`Errorf`, always puts them back (also around a
+  raise), and assert at the end of the suite that the functions and the profile are what the
+  suite found.
 
 ## Verification
 
 Offline, from `Tools/`:
 
     luac -p ../Core.lua ../Util.lua ../Codec.lua ../Image.lua ../Store.lua ../Comm.lua \
-        ../UI/Viewer.lua ../UI/Browser.lua ../UI/Menu.lua ../UI/Tooltip.lua \
+        ../UI/Viewer.lua ../UI/Editor.lua ../UI/Browser.lua ../UI/Menu.lua ../UI/Tooltip.lua \
         ../UI/Options.lua ../UI/Inspect.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
+    LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
+        PHOTOFINGER=.. lua globals.lua
 
 `Tools/shim.lua` fakes the WoW API and emulates the Lua 5.1 pattern-truncation-at-NUL
 bug, so pattern mistakes fail here too. It also raises from `RegisterEvent` for a name
@@ -1212,6 +1300,14 @@ arguments and **record nothing on the client namespaces**: a harness-only field 
 namespace is a trap the checks eventually read, and that is exactly how the options suite
 broke in game. The checks read the add-on's own records instead. There is no
 `C_EncodingUtil` offline, so the zlib family is only covered in game.
+
+`Tools/globals.lua` loads the add-on over the shim, runs the selftest with development mode on,
+and prints every global the add-on added: `PhotoFingerDB SLASH_PHOTOFINGER1` is the correct
+answer, and a third name means a module wrote a global through an undeclared local. The shim
+models the geometry and state methods the editor needs - `GetEffectiveScale`, `GetLeft`,
+`GetBottom`, `GetRight`, `GetTop`, `SetFrameLevel`, `SetChecked`, `SetMaxLetters` - as fields with
+defaults, so a check can place a canvas by setting `left`, `bottom` and `scale` on a frame it
+created and then drive the click maths against it.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
@@ -1253,6 +1349,17 @@ thing the menu item does. A pet, a creature or a hostile player must add **no** 
 `/pf inspect` reports whether the close button was found or the corner fallback was used. The
 selftest never opens the inspect window, so this is a look, not a check - it is also how the
 button's anchor gets settled, as it did for the other two windows.
+For the editor: `/pf edit` (or `/pf edit 64`) opens the painter. Expect a header band, the card,
+a swatch row under it, and a footer band with the description box, the cost line and Save - **no
+control on the picture**. Click the card and the pixel under the cursor must change; right click
+erases; the wheel zooms; the size buttons resize and keep what still fits; Undo, Clear and Save
+must work from the buttons (Save reports the checksum in chat, and `/pf view me` shows the same
+card). `/pf editor` (development) prints the card, the tool, the palette size and whether the
+client answered the pointer parts: if the click route is missing, that line says which of
+`GetCursorPosition`, `GetEffectiveScale`, `GetLeft` or `GetBottom` the client did not answer, and
+that is the probe the first in game look has to settle. The selftest opens and closes the editor,
+clicks every control it created and puts the profile back, so it leaves nothing on screen and does
+not print a save line.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -1273,7 +1380,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `466 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `565 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1295,6 +1402,9 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 `INSPECT_UNIT_CHANGED` is not an event) and its behaviour is right in game; the look changed its
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
-peer who runs the add-on before it can be seen. The phase 4 surfaces after it are the editor
-(`UI/Editor.lua`, not started, which is what the inspect button eventually edits as well) and
-phase 5.
+peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
+(565 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+Save through `Store.setProfile`. Its first in game look has to settle the click-to-pixel mapping
+(`GetCursorPosition` plus `GetEffectiveScale`/`GetLeft`/`GetBottom`, never printed here yet) and the
+templateless `EditBox`. After that look comes the PF1 **paste import** in the same window, then
+`Tools/pfedit.html`, then phase 5.

@@ -21,6 +21,7 @@ Image.lua
 Store.lua
 Comm.lua
 UI\Viewer.lua
+UI\Editor.lua
 UI\Browser.lua
 UI\Menu.lua
 UI\Tooltip.lua

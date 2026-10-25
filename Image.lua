@@ -383,7 +383,7 @@ local function nearestIndex(palette, r, g, b)
 	return best
 end
 
-function Image.quantize(img, fmt)
+function Image.quantize(img, fmt, maxColors)
 	local validated, validateError = Image.validate(img)
 	if not validated then
 		return nil, validateError
@@ -392,7 +392,18 @@ function Image.quantize(img, fmt)
 	if not code then
 		return nil, "unknown format " .. tostring(fmt)
 	end
-	if fmt == img.fmt then
+
+	local limit = MAX_COLORS[code]
+	if maxColors ~= nil then
+		if type(maxColors) ~= "number" or maxColors < 1 then
+			return nil, "the colour limit must be a positive number"
+		end
+		limit = math.min(limit, math.floor(maxColors))
+	end
+
+	-- the shortcut is only allowed when nothing would be reduced: quantizing a pal8 card to
+	-- pal8 with a smaller limit has to run, or the limit is silently ignored
+	if fmt == img.fmt and (maxColors == nil or limit >= Image.paletteSize(img)) then
 		return Image.copy(img)
 	end
 
@@ -412,7 +423,7 @@ function Image.quantize(img, fmt)
 		end
 	end
 
-	local palette = medianCut(unique, MAX_COLORS[code])
+	local palette = medianCut(unique, limit)
 	if #palette == 0 then
 		return { w = img.w, h = img.h, fmt = fmt, pixels = string.rep("\000", Image.expectedPixelBytes(img.w, img.h, code)), palette = "" }
 	end
@@ -921,6 +932,34 @@ function Image.selfTest(check)
 	check("image/flat image gets a single colour palette",
 		flatPal8 ~= nil and Image.paletteSize(flatPal8) == 1,
 		flatPal8 and Image.paletteSize(flatPal8) or "quantize failed")
+
+	-- a colour cap is the editor's need: a card loaded for editing has to fit the swatch row,
+	-- and the shortcut that returns a copy must not swallow the cap
+	local busy = Image.quantize(Image.testCard(64, 64), "pal8")
+	local capped = Image.quantize(Image.testCard(64, 64), "pal8", 12)
+	check("image/a colour cap is honoured on a truecolour source",
+		capped ~= nil and Image.paletteSize(capped) > 1 and Image.paletteSize(capped) <= 12,
+		capped and Image.paletteSize(capped) or "quantize failed")
+	local recapped = Image.quantize(busy, "pal8", 4)
+	check("image/a colour cap is honoured on an already paletted card",
+		recapped ~= nil and Image.paletteSize(recapped) <= 4,
+		recapped and Image.paletteSize(recapped) or "quantize failed")
+	local uncapped = Image.quantize(busy, "pal8")
+	check("image/no cap keeps the palette of a paletted card",
+		uncapped ~= nil and Image.paletteSize(uncapped) == Image.paletteSize(busy),
+		uncapped and Image.paletteSize(uncapped) or "quantize failed")
+	local pal4Cap = Image.quantize(Image.testCard(64, 64), "pal4", 999)
+	check("image/a cap over the format maximum is clamped",
+		pal4Cap ~= nil and Image.paletteSize(pal4Cap) <= 15,
+		pal4Cap and Image.paletteSize(pal4Cap) or "quantize failed")
+	local transparent = Image.quantize(Image.testCard(64, 64), "pal8", 6)
+	check("image/a capped card keeps its transparent pixels transparent",
+		transparent ~= nil and Image.validate(transparent) ~= nil, "invalid image")
+	check("image/a nonsense colour cap is refused",
+		Image.quantize(busy, "pal8", 0) == nil
+		and Image.quantize(busy, "pal8", "many") == nil, "took the cap")
+	check("image/a capped card round trips",
+		Image.deserialize(Image.serialize(capped)) ~= nil, "cannot round trip")
 
 	local noise = Image.new(32, 32, "rgb24")
 	noise.pixels = ns.Util.Noise(32 * 32 * 3, 4242)

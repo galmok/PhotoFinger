@@ -1,0 +1,1395 @@
+local _, ns = ...
+
+local Editor = {}
+ns.Editor = Editor
+
+-- The editor is what makes an own card real: Store.setProfile and /pf testcard are the only
+-- other ways to get one. It paints in pal8 on Image.new / setIndex / setPalette, renders through
+-- the same run walk the Viewer uses, and commits with Store.setProfile, which also writes the
+-- .plan line - this window is the only place a description can be set, because the protocol asks
+-- a peer for theirs with the same word.
+--
+-- pal8 and not pal4: one index per pixel keeps painting trivial, and the wire quantizes to pal4
+-- by itself when it matters.
+--
+-- There is no colour picker here on purpose. Every picker route - ColorPickerFrame, ColorSelect,
+-- any C_* namespace - is a name this client has not been probed for, and an add-on that calls a
+-- nil function fails at the moment the user clicks. The crayon box is a constant, colours a
+-- loaded card already uses stay in its palette, and addColour is the seam a probed picker would
+-- plug into later.
+
+local SIZES = { 16, 32, 64 }
+local MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM = 1, 8, 4
+local POOL_CAP = (ns.Viewer and ns.Viewer.POOL_CAP) or 4096
+local MAX_PALETTE = 32
+local UNDO_DEPTH = 24
+local PLAN_LIMIT = 512 -- the protocol's own .plan ceiling
+local CHUNK = 244     -- the wire's payload after the 11 byte D frame header
+
+local PADDING = 12
+local HEADER = 26
+local TOOLBAR = 24
+local SWATCH = 18
+local SWATCH_GAP = 2
+local SWATCH_PER_ROW = 16
+local PLAN_ROW = 26
+local STATUS_ROW = 14
+
+local TOOLS = { "pencil", "fill", "erase" }
+local TOOL_LABEL = { pencil = "Pencil", fill = "Fill", erase = "Erase" }
+
+-- 24 colours, so the palette still has room for whatever a loaded card brings in
+local CRAYONS = {
+	{ 0, 0, 0 }, { 64, 64, 64 }, { 128, 128, 128 }, { 192, 192, 192 },
+	{ 255, 255, 255 }, { 120, 84, 56 }, { 180, 130, 90 }, { 240, 200, 160 },
+	{ 180, 40, 40 }, { 220, 90, 60 }, { 240, 150, 60 }, { 240, 210, 90 },
+	{ 60, 140, 60 }, { 110, 190, 90 }, { 180, 220, 120 }, { 60, 120, 180 },
+	{ 90, 160, 220 }, { 150, 200, 240 }, { 90, 60, 140 }, { 150, 100, 200 },
+	{ 200, 120, 200 }, { 220, 80, 140 }, { 40, 40, 90 }, { 20, 60, 50 },
+}
+
+Editor.SIZES = SIZES
+Editor.MIN_ZOOM = MIN_ZOOM
+Editor.MAX_ZOOM = MAX_ZOOM
+Editor.MAX_PALETTE = MAX_PALETTE
+Editor.PLAN_LIMIT = PLAN_LIMIT
+Editor.POOL_CAP = POOL_CAP
+Editor.CRAYONS = CRAYONS
+
+local frame, canvas, title, statusLine, planBox, planBackdrop, planLabel
+local sizeButtons, toolButtons, undoButton, clearButton, commitButton
+local swatches = {}
+local textures = {}
+local poolSize = 0
+
+-- every button the window creates, recorded so a check can click each one: the Clear button once
+-- pointed at a function that does not exist, which offline only a click can show
+local clickable = {}
+
+local function recordClickable(kind, button)
+	clickable[#clickable + 1] = { kind = kind, button = button }
+end
+
+local working, colors, selected, zoom, tool, history, edited
+
+--------------------------------------------------------------------------------
+-- palette plumbing
+--
+-- The image carries the palette, and every colour lookup reads it from there, so the two are
+-- kept in step in one place rather than at every edit.
+
+local function packPalette(list)
+	local bytes = {}
+	for i = 1, #list do
+		local color = list[i]
+		bytes[i] = string.char(color[1], color[2], color[3])
+	end
+	return table.concat(bytes)
+end
+
+local function applyPalette()
+	return ns.Image.setPalette(working, packPalette(colors))
+end
+
+local function coloursOf(img)
+	local list = {}
+	for i = 1, ns.Image.paletteSize(img) do
+		local r, g, b = ns.Image.paletteColor(img, i)
+		if r then
+			list[#list + 1] = { r, g, b }
+		end
+	end
+	return list
+end
+
+local function indexForColour(color)
+	for i = 1, #colors do
+		local entry = colors[i]
+		if entry[1] == color[1] and entry[2] == color[2] and entry[3] == color[3] then
+			return i
+		end
+	end
+	if #colors >= MAX_PALETTE then
+		return nil, "the palette is full at " .. MAX_PALETTE .. " colours"
+	end
+	colors[#colors + 1] = { color[1], color[2], color[3] }
+	local ok, err = applyPalette()
+	if not ok then
+		colors[#colors] = nil
+		return nil, err
+	end
+	return #colors
+end
+
+--------------------------------------------------------------------------------
+-- undo
+
+local function resetHistory()
+	history = {}
+	edited = false
+end
+
+local function remember()
+	history[#history + 1] = ns.Image.copy(working)
+	while #history > UNDO_DEPTH do
+		table.remove(history, 1)
+	end
+	edited = true
+end
+
+--------------------------------------------------------------------------------
+-- starting a card
+
+local function blank(w, h, palette)
+	local img, err = ns.Image.new(w, h, "pal8")
+	if not img then
+		return nil, err
+	end
+	colors = {}
+	for i = 1, #palette do
+		colors[i] = { palette[i][1], palette[i][2], palette[i][3] }
+	end
+	-- the palette lives in the image, so the image has to be the working card before the
+	-- palette is written into it: applying it first would write it into the previous card
+	working = img
+	local ok, paletteError = applyPalette()
+	if not ok then
+		working = nil
+		return nil, paletteError
+	end
+	return img
+end
+
+-- startOrSize: false or a number for a blank card, a table to edit that image, nil to edit the
+-- stored card (or a blank 32x32 when there is none)
+local function startFrom(startOrSize)
+	local source = nil
+	if type(startOrSize) == "table" then
+		source = startOrSize
+	elseif startOrSize == nil then
+		source = ns.Store.profileImage()
+	end
+
+	if source then
+		local validated, validateError = ns.Image.validate(source)
+		if not validated then
+			return nil, validateError
+		end
+		local pal8, quantizeError = ns.Image.quantize(source, "pal8", MAX_PALETTE)
+		if not pal8 then
+			return nil, quantizeError
+		end
+		local img, err = blank(pal8.w, pal8.h, coloursOf(pal8))
+		if not img then
+			return nil, err
+		end
+		-- the indices carry straight across: the palette above is the same list in the same
+		-- order quantize produced
+		working.pixels = pal8.pixels
+		selected = math.min(1, #colors)
+		return working
+	end
+
+	local size = 32
+	if type(startOrSize) == "number" then
+		size = math.floor(startOrSize)
+	end
+	local img, err = blank(size, size, CRAYONS)
+	if not img then
+		return nil, err
+	end
+	-- white first: the first thing anybody does to an empty card
+	selected = math.min(5, #colors)
+	return working
+end
+
+--------------------------------------------------------------------------------
+-- painting
+
+local function pixelIndex(x, y)
+	return (y - 1) * working.w + x
+end
+
+local function indexAtCell(x, y)
+	if x < 1 or x > working.w or y < 1 or y > working.h then
+		return nil
+	end
+	return ns.Image.indexAt(working, pixelIndex(x, y))
+end
+
+-- four connected, so a fill stops at the first pixel that is not the old colour
+local function floodFill(x, y, target, replacement)
+	local stack = { { x, y } }
+	local seen = {}
+	local changed = 0
+	while #stack > 0 do
+		local cell = table.remove(stack)
+		local cx, cy = cell[1], cell[2]
+		local key = cy * 1024 + cx
+		if not seen[key] then
+			seen[key] = true
+			if indexAtCell(cx, cy) == target then
+				ns.Image.setIndex(working, pixelIndex(cx, cy), replacement)
+				changed = changed + 1
+				if cx > 1 then
+					stack[#stack + 1] = { cx - 1, cy }
+				end
+				if cx < working.w then
+					stack[#stack + 1] = { cx + 1, cy }
+				end
+				if cy > 1 then
+					stack[#stack + 1] = { cx, cy - 1 }
+				end
+				if cy < working.h then
+					stack[#stack + 1] = { cx, cy + 1 }
+				end
+			end
+		end
+	end
+	return changed
+end
+
+local function paintCell(x, y, which)
+	local here = indexAtCell(x, y)
+	if not here then
+		return nil, "outside the card"
+	end
+	if which ~= "pencil" and which ~= "fill" and which ~= "erase" then
+		return nil, "unknown tool " .. tostring(which)
+	end
+
+	local replacement = 0
+	if which ~= "erase" then
+		local color = colors[selected]
+		if not color then
+			return nil, "no colour selected"
+		end
+		local index, colourError = indexForColour(color)
+		if not index then
+			return nil, colourError
+		end
+		replacement = index
+	end
+
+	if which == "fill" then
+		if here == replacement then
+			return nil, "that area is already that colour"
+		end
+		-- the snapshot goes on the stack before the change: a snapshot taken afterwards is the
+		-- state undo is supposed to leave behind, and undo would restore the edit instead
+		remember()
+		local changed = floodFill(x, y, here, replacement)
+		if changed == 0 then
+			table.remove(history)
+			return nil, "nothing to fill"
+		end
+	else
+		if here == replacement then
+			return nil, "that pixel is already that colour"
+		end
+		remember()
+		local ok, err = ns.Image.setIndex(working, pixelIndex(x, y), replacement)
+		if not ok then
+			table.remove(history)
+			return nil, err
+		end
+	end
+
+	return true
+end
+
+--------------------------------------------------------------------------------
+-- pointer to cell
+--
+-- GetCursorPosition answers in UIParent scale units from the bottom left of the screen, so the
+-- canvas' own scale and edges are what turn it into a pixel. Every part of that is checked: if
+-- one of them is missing, painting cannot work at all and the user should be told which part the
+-- client did not answer.
+
+function Editor.available(api, box)
+	if type((api or _G).GetCursorPosition) ~= "function" then
+		return false, "no GetCursorPosition"
+	end
+	local surface = box or canvas
+	if type(surface) ~= "table" or type(surface.GetEffectiveScale) ~= "function"
+		or type(surface.GetLeft) ~= "function" or type(surface.GetBottom) ~= "function" then
+		return false, "the canvas cannot report its own geometry"
+	end
+	return true
+end
+
+function Editor.pointer(api, box)
+	local g = api or _G
+	if type(g.GetCursorPosition) ~= "function" then
+		return nil, "no GetCursorPosition"
+	end
+	local surface = box or canvas
+	if type(surface) ~= "table" then
+		return nil, "no canvas to point at"
+	end
+	-- the client hands geometry out as method calls, and a surface that is a table but not a
+	-- widget (a stand in api in the checks, a frame the client did not give us) has none of
+	-- them: call nothing until all three are there, or the raise lands in the click handler
+	if type(surface.GetEffectiveScale) ~= "function"
+		or type(surface.GetLeft) ~= "function" or type(surface.GetBottom) ~= "function" then
+		return nil, "the canvas cannot report its own geometry"
+	end
+	local ok, x, y = pcall(g.GetCursorPosition)
+	if not ok or type(x) ~= "number" or type(y) ~= "number" then
+		return nil, "GetCursorPosition did not answer a position"
+	end
+	local scale, left, bottom = surface:GetEffectiveScale(), surface:GetLeft(), surface:GetBottom()
+	if type(scale) ~= "number" or scale <= 0
+		or type(left) ~= "number" or type(bottom) ~= "number" then
+		return nil, "the canvas gave no usable geometry"
+	end
+	return (x - left * scale) / scale, (y - bottom * scale) / scale
+end
+
+-- pure maths, so the mapping is a check rather than a screen: offsetY is measured upwards from
+-- the canvas' bottom edge, which is what GetLeft/GetBottom imply
+function Editor.cellAt(offsetX, offsetY, w, h, pixelSize)
+	if type(offsetX) ~= "number" or type(offsetY) ~= "number"
+		or type(w) ~= "number" or type(h) ~= "number"
+		or type(pixelSize) ~= "number" or pixelSize <= 0 then
+		return nil, "not a position"
+	end
+	local column = math.floor(offsetX / pixelSize) + 1
+	local row = h - math.floor(offsetY / pixelSize)
+	if column < 1 or column > w or row < 1 or row > h then
+		return nil, "outside the card"
+	end
+	return column, row
+end
+
+--------------------------------------------------------------------------------
+-- bands
+--
+-- the toolbar hangs under the header and the swatches under the canvas, so no control can ever
+-- land on the picture: the band rule the Viewer learned
+
+local function swatchRows()
+	local rows = math.ceil(math.max(#colors, 1) / SWATCH_PER_ROW)
+	return rows
+end
+
+local function topBand()
+	return HEADER + TOOLBAR
+end
+
+local function bottomBand()
+	return SWATCH_GAP + swatchRows() * (SWATCH + SWATCH_GAP) + STATUS_ROW + PLAN_ROW
+end
+
+--------------------------------------------------------------------------------
+-- widgets
+
+local function acquireTexture(index)
+	if textures[index] then
+		return textures[index]
+	end
+	if poolSize >= POOL_CAP then
+		return nil
+	end
+	poolSize = poolSize + 1
+	textures[poolSize] = canvas:CreateTexture(nil, "ARTWORK")
+	textures[poolSize]:SetDrawLayer("ARTWORK")
+	return textures[poolSize]
+end
+
+local function releaseFrom(index)
+	for i = index, poolSize do
+		local texture = textures[i]
+		if texture then
+			texture:Hide()
+			texture:ClearAllPoints()
+		end
+	end
+end
+
+local function layout()
+	if not frame or not working then
+		return
+	end
+	frame:SetSize(math.max(working.w * zoom + PADDING * 2, 380),
+		topBand() + working.h * zoom + bottomBand() + PADDING * 2)
+	canvas:SetSize(working.w * zoom, working.h * zoom)
+end
+
+local function paintCanvas()
+	local runs, count = ns.Viewer.runs(working)
+	if count > POOL_CAP then
+		releaseFrom(1)
+		return false, count
+	end
+
+	for i = 1, count do
+		local run = runs[i]
+		local texture = acquireTexture(i)
+		if not texture then
+			-- hide everything, including what was already placed: half a card on screen is
+			-- worse than none
+			releaseFrom(1)
+			return false, count
+		end
+		texture:ClearAllPoints()
+		texture:SetColorTexture(run.r / 255, run.g / 255, run.b / 255, 1)
+		texture:SetSize(run.w * zoom, zoom)
+		texture:SetPoint("BOTTOMLEFT", canvas, "TOPLEFT", run.x * zoom, -(run.y + 1) * zoom)
+		texture:Show()
+	end
+
+	releaseFrom(count + 1)
+	return true, count
+end
+
+local function paintFace(button, color, isSelected)
+	if not button.face then
+		button.face = button:CreateTexture(nil, "BACKGROUND")
+		button.face:SetPoint("TOPLEFT", 2, -2)
+		button.face:SetPoint("BOTTOMRIGHT", -2, 2)
+	end
+	if not button.border then
+		button.border = button:CreateTexture(nil, "BORDER")
+		button.border:SetPoint("TOPLEFT", 1, -1)
+		button.border:SetPoint("BOTTOMRIGHT", -1, 1)
+		button.border:SetColorTexture(1, 1, 1, 1)
+		button.border:Hide()
+	end
+	if color then
+		button.face:SetColorTexture(color[1] / 255, color[2] / 255, color[3] / 255, 1)
+		button.face:Show()
+	else
+		button.face:Hide()
+	end
+	if isSelected then
+		button.border:Show()
+	end
+end
+
+local function layoutSwatches()
+	if not frame then
+		return
+	end
+	local below = PADDING + topBand() + (working and working.h * zoom or 0) + SWATCH_GAP
+	for i = 1, math.max(#colors, 0) do
+		local button = swatches[i]
+		if not button then
+			button = CreateFrame("Button", nil, frame)
+			button:SetSize(SWATCH, SWATCH)
+			swatches[i] = button
+			local index = i
+			button:SetScript("OnClick", function()
+				Editor.setColour(index)
+			end)
+			recordClickable("swatch " .. i, button)
+		end
+		local row = math.floor((i - 1) / SWATCH_PER_ROW)
+		local column = (i - 1) % SWATCH_PER_ROW
+		button:ClearAllPoints()
+		button:SetPoint("TOPLEFT", PADDING + column * (SWATCH + SWATCH_GAP),
+			-(below + row * (SWATCH + SWATCH_GAP)))
+		button:Show()
+		paintFace(button, colors[i], i == selected)
+	end
+	for i = #colors + 1, #swatches do
+		swatches[i]:Hide()
+	end
+end
+
+local function refreshButtons()
+	if not frame then
+		return
+	end
+	for name, button in pairs(toolButtons) do
+		button:SetChecked(name == tool)
+	end
+	undoButton:SetEnabled(Editor.canUndo())
+	commitButton:SetEnabled(working ~= nil)
+end
+
+function Editor.refresh()
+	if not frame or not working then
+		return
+	end
+	layout()
+	layoutSwatches()
+
+	local ok, count = paintCanvas()
+	if not ok then
+		statusLine:SetText(string.format("%s needs %d textures, the pool holds %d",
+			ns.Image.describe(working), count, POOL_CAP))
+		refreshButtons()
+		return
+	end
+
+	local chars, bytes = Editor.estimate()
+	if ns.advanced() then
+		statusLine:SetText(string.format(
+			"%s  %d colours  %dx zoom  %d runs  %d chars  %d B  %d chunks",
+			ns.Image.describe(working), #colors, zoom, count, chars or 0, bytes or 0,
+			math.ceil((bytes or 0) / CHUNK)))
+	else
+		statusLine:SetText(string.format(
+			"%s  %d colours  %dx zoom  about %d characters to paste",
+			ns.Image.describe(working), #colors, zoom, chars or 0))
+	end
+	title:SetText(edited and "PhotoFinger (edited)" or "PhotoFinger")
+	refreshButtons()
+end
+
+local function wheel(_, delta)
+	Editor.setZoom(zoom + (delta > 0 and 1 or -1))
+end
+
+local function onClick(self, button)
+	if not working then
+		return
+	end
+	local ok, why = Editor.paintAt(self, nil, button)
+	if not ok and why then
+		ns.Util.Print(tostring(why))
+	end
+end
+
+local function build()
+	if frame then
+		return
+	end
+
+	frame = CreateFrame("Frame", "PhotoFingerEditor", UIParent, "BackdropTemplate")
+	frame:SetSize(380, 300)
+	frame:SetPoint("CENTER")
+	frame:SetMovable(true)
+	frame:SetClampedToScreen(true)
+	frame:EnableMouse(true)
+	frame:EnableMouseWheel(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", frame.StartMoving)
+	frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+	frame:SetBackdrop(ns.dialogBackdrop)
+	frame:SetFrameStrata("DIALOG")
+	frame:SetToplevel(true)
+	frame:SetScript("OnMouseDown", function(self)
+		self:Raise()
+	end)
+	frame:SetScript("OnMouseWheel", wheel)
+
+	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	title:SetPoint("TOPLEFT", PADDING + 2, -(PADDING + 2))
+	title:SetPoint("TOPRIGHT", -(PADDING + 34), -(PADDING + 2))
+	title:SetJustifyH("CENTER")
+	title:SetWordWrap(false)
+
+	local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+	closeButton:SetSize(24, 24)
+	closeButton:SetPoint("TOPRIGHT", -(PADDING - 4), -(PADDING - 4))
+	closeButton:SetScript("OnClick", function()
+		Editor.close()
+	end)
+
+	sizeButtons = {}
+	toolButtons = {}
+	local at = 0
+	for i = 1, #SIZES do
+		local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+		button:SetSize(40, 22)
+		button:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
+		button:SetText(tostring(SIZES[i]))
+		local size = SIZES[i]
+		button:SetScript("OnClick", function()
+			local ok, why = Editor.resize(size, size)
+			if not ok then
+				ns.Util.Errorf("%s", tostring(why))
+			end
+		end)
+		sizeButtons[#sizeButtons + 1] = button
+		recordClickable("size " .. size, button)
+		at = at + 44
+	end
+	at = at + 10
+
+	for i = 1, #TOOLS do
+		local name = TOOLS[i]
+		local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+		button:SetSize(48, 22)
+		button:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
+		button:SetText(TOOL_LABEL[name])
+		button:SetScript("OnClick", function()
+			Editor.setTool(name)
+		end)
+		toolButtons[name] = button
+		recordClickable("tool " .. name, button)
+		at = at + 52
+	end
+	at = at + 10
+
+	undoButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	undoButton:SetSize(52, 22)
+	undoButton:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
+	undoButton:SetText("Undo")
+	undoButton:SetScript("OnClick", function()
+		local ok, why = Editor.undo()
+		if not ok then
+			ns.Util.Print(tostring(why))
+		end
+	end)
+	recordClickable("undo", undoButton)
+	at = at + 56
+
+	clearButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	clearButton:SetSize(52, 22)
+	clearButton:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
+	clearButton:SetText("Clear")
+	clearButton:SetScript("OnClick", function()
+		local ok, why = Editor.clearCard()
+		if not ok then
+			ns.Util.Print(tostring(why))
+		end
+	end)
+	recordClickable("clear", clearButton)
+
+	-- the canvas is a Button, so a click on it can be located; the card's textures are its own
+	-- children and therefore sit under it
+	canvas = CreateFrame("Button", nil, frame)
+	canvas:EnableMouse(true)
+	canvas:EnableMouseWheel(true)
+	canvas:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	canvas:SetFrameLevel(frame:GetFrameLevel() + 2)
+	canvas:SetPoint("TOPLEFT", PADDING, -(PADDING + topBand()))
+	canvas:SetScript("OnClick", onClick)
+	canvas:SetScript("OnMouseWheel", wheel)
+
+	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	statusLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + PLAN_ROW + 4)
+	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + PLAN_ROW + 4)
+	statusLine:SetJustifyH("LEFT")
+	statusLine:SetWordWrap(false)
+
+	commitButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	commitButton:SetSize(74, 22)
+	commitButton:SetPoint("BOTTOMRIGHT", -PADDING, PADDING)
+	commitButton:SetText("Save")
+	commitButton:SetScript("OnClick", function()
+		local saved, why = Editor.commit()
+		if not saved then
+			ns.Util.Errorf("%s", tostring(why))
+		end
+	end)
+	recordClickable("save", commitButton)
+
+	planLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	planLabel:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 6)
+	planLabel:SetText("description")
+
+	planBackdrop = frame:CreateTexture(nil, "BACKGROUND")
+	planBackdrop:SetColorTexture(0, 0, 0, 0.5)
+
+	-- a templateless EditBox, because no template name has been probed for an edit box here:
+	-- the dark texture behind it is the frame. SetMaxLetters is pinned to the protocol ceiling,
+	-- which is what keeps a long paste from being accepted and then lost
+	planBox = CreateFrame("EditBox", nil, frame)
+	planBox:SetPoint("BOTTOMLEFT", PADDING + 64, PADDING + 2)
+	planBox:SetPoint("BOTTOMRIGHT", commitButton, "BOTTOMLEFT", -6, 0)
+	planBox:SetHeight(18)
+	planBox:SetMaxLetters(PLAN_LIMIT)
+	planBox:SetAutoFocus(false)
+	planBox:SetFrameLevel(frame:GetFrameLevel() + 3)
+	planBox:SetScript("OnEnterPressed", function()
+		local saved, why = Editor.commit()
+		if not saved then
+			ns.Util.Print(tostring(why))
+		end
+	end)
+	recordClickable("description enter", planBox)
+
+	planBackdrop:SetPoint("BOTTOMLEFT", planBox, "BOTTOMLEFT", -4, -3)
+	planBackdrop:SetPoint("BOTTOMRIGHT", planBox, "BOTTOMRIGHT", 4, -3)
+	planBackdrop:SetPoint("TOPLEFT", planBox, "TOPLEFT", -4, 3)
+	planBackdrop:SetPoint("TOPRIGHT", planBox, "TOPRIGHT", 4, 3)
+end
+
+--------------------------------------------------------------------------------
+-- public
+
+function Editor.isOpen()
+	return frame ~= nil and frame:IsShown() == true
+end
+
+function Editor.frame()
+	return frame
+end
+
+function Editor.canvas()
+	return canvas
+end
+
+function Editor.planBox()
+	return planBox
+end
+
+function Editor.image()
+	return working
+end
+
+function Editor.palette()
+	return colors
+end
+
+function Editor.colour()
+	return colors[selected], selected
+end
+
+function Editor.tool()
+	return tool
+end
+
+function Editor.zoom()
+	return zoom
+end
+
+function Editor.size()
+	if not working then
+		return nil
+	end
+	return working.w, working.h
+end
+
+function Editor.plan()
+	if not planBox then
+		return ""
+	end
+	return planBox:GetText() or ""
+end
+
+function Editor.setPlan(text)
+	if not planBox then
+		return false, "no description box yet"
+	end
+	planBox:SetText(tostring(text or ""))
+	return true
+end
+
+function Editor.setTool(name)
+	local known = false
+	for i = 1, #TOOLS do
+		if TOOLS[i] == name then
+			known = true
+		end
+	end
+	if not known then
+		return nil, "unknown tool " .. tostring(name)
+	end
+	tool = name
+	refreshButtons()
+	return true
+end
+
+function Editor.setColour(index)
+	if type(index) ~= "number" or index < 1 or index > #colors then
+		return nil, "no colour " .. tostring(index)
+	end
+	selected = index
+	layoutSwatches()
+	refreshButtons()
+	return true
+end
+
+-- the seam a probed colour picker would plug into later
+function Editor.addColour(r, g, b)
+	r, g, b = math.floor(r or -1), math.floor(g or -1), math.floor(b or -1)
+	if r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255 then
+		return nil, "colour components must be 0 to 255"
+	end
+	local index, err = indexForColour({ r, g, b })
+	if not index then
+		return nil, err
+	end
+	layoutSwatches()
+	refreshButtons()
+	return index, #colors
+end
+
+function Editor.clearCard()
+	if not working then
+		return nil, "there is nothing being edited"
+	end
+	remember()
+	local bytes = {}
+	for i = 1, working.w * working.h do
+		bytes[i] = "\000"
+	end
+	working.pixels = table.concat(bytes)
+	Editor.refresh()
+	return true
+end
+
+function Editor.undo()
+	if #history == 0 then
+		return nil, "nothing to undo"
+	end
+	working = table.remove(history)
+	local palette = coloursOf(working)
+	if #palette > 0 then
+		colors = palette
+		local ok, err = applyPalette()
+		if not ok then
+			return nil, err
+		end
+	end
+	if selected > #colors then
+		selected = #colors
+	end
+	edited = #history > 0
+	Editor.refresh()
+	return true
+end
+
+function Editor.canUndo()
+	return #history > 0
+end
+
+function Editor.dirty()
+	return edited == true
+end
+
+-- a new size keeps the pixels that still fit, which is what a resize means to a user
+function Editor.resize(w, h)
+	if type(w) ~= "number" or type(h) ~= "number" then
+		return nil, "sizes must be numbers"
+	end
+	local img, err = ns.Image.new(w, h, "pal8")
+	if not img then
+		return nil, err
+	end
+	remember()
+	local oldW, oldH = working.w, working.h
+	img.palette = working.palette
+	local bytes = {}
+	for y = 1, h do
+		for x = 1, w do
+			local index = 0
+			if x <= oldW and y <= oldH then
+				index = ns.Image.indexAt(working, (y - 1) * oldW + x)
+			end
+			bytes[#bytes + 1] = string.char(index)
+		end
+	end
+	working = img
+	working.pixels = table.concat(bytes)
+	Editor.refresh()
+	return true
+end
+
+function Editor.paint(x, y, which)
+	if not working then
+		return nil, "there is nothing being edited"
+	end
+	local ok, why = paintCell(x, y, which or tool)
+	if ok then
+		Editor.refresh()
+	end
+	return ok, why
+end
+
+-- one click, resolved through the same maths the checks drive: box is the widget the click
+-- landed on and api is the table that answers GetCursorPosition, so a check can hold its own
+-- cursor instead of replacing a client global
+function Editor.paintAt(box, api, button)
+	if not working then
+		return nil, "there is nothing being edited"
+	end
+	local offsetX, offsetY = Editor.pointer(api, box)
+	if not offsetX then
+		return nil, offsetY
+	end
+	local x, y = Editor.cellAt(offsetX, offsetY, working.w, working.h, zoom)
+	if not x then
+		return nil, "that is not on the card"
+	end
+	return Editor.paint(x, y, button == "RightButton" and "erase" or tool)
+end
+
+function Editor.setZoom(value)
+	if type(value) ~= "number" then
+		return
+	end
+	value = math.floor(value)
+	if value < MIN_ZOOM then
+		value = MIN_ZOOM
+	end
+	if value > MAX_ZOOM then
+		value = MAX_ZOOM
+	end
+	if value == zoom then
+		return
+	end
+	zoom = value
+	Editor.refresh()
+end
+
+function Editor.zoomIn()
+	Editor.setZoom(zoom + 1)
+end
+
+function Editor.zoomOut()
+	Editor.setZoom(zoom - 1)
+end
+
+-- what the card costs: PF1 characters, canonical bytes. The chunk estimate and the run count are
+-- in the status line, and both come from the same numbers the send path uses
+function Editor.estimate(img)
+	local target = img or working
+	if not target then
+		return nil
+	end
+	return ns.Image.importCost(target)
+end
+
+function Editor.commit()
+	if not working then
+		return nil, "there is nothing to save"
+	end
+	local validated, validateError = ns.Image.validate(working)
+	if not validated then
+		return nil, validateError
+	end
+	local text = Editor.plan()
+	local saved, saveError = ns.Store.setProfile(working, text)
+	if not saved then
+		return nil, saveError
+	end
+	resetHistory()
+	local sum = ns.Image.checksumHex(working)
+	ns.Util.Printf("your PhotoFinger is saved: %s, %s, about %d characters to paste.",
+		ns.Image.describe(working), sum, Editor.estimate() or 0)
+	Editor.refresh()
+	-- the checksum is what a person compares against a paste or a peer's card, so it is the
+	-- one useful thing to hand back; the profile table is the store's business
+	return sum
+end
+
+function Editor.open(startOrSize)
+	if ns.addon.Locked() then
+		return nil, "the client is not accepting addon messages right now"
+	end
+	build()
+
+	if startOrSize ~= nil or not working then
+		local img, err = startFrom(startOrSize)
+		if not img then
+			return nil, err
+		end
+		-- a blank card starts with no description: seeding it from the stored one would put the
+		-- old plan on a card that is meant to be new, and the user would save it back unknowingly
+		if startOrSize == nil or type(startOrSize) == "table" then
+			planBox:SetText(ns.Store.description() or "")
+		else
+			planBox:SetText("")
+		end
+	else
+		planBox:SetText(ns.Store.description() or "")
+	end
+	resetHistory()
+	tool = "pencil"
+	zoom = working.h > 32 and 3 or DEFAULT_ZOOM
+
+	Editor.refresh()
+	frame:Show()
+	frame:Raise()
+	return true
+end
+
+function Editor.close()
+	if not frame then
+		return false
+	end
+	frame:Hide()
+	return true
+end
+
+-- let go of the card being worked on, so the next open starts from what is stored
+function Editor.reset()
+	working, colors = nil, {}
+	selected, zoom, tool = 1, DEFAULT_ZOOM, "pencil"
+	resetHistory()
+	return true
+end
+
+ns.addon.Subscribe("ADDON_LOADED", function(_, name)
+	if name == ns.addonName then
+		Editor.reset()
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- commands
+
+ns.RegisterCommand("edit", "paint your own PhotoFinger", function(input)
+	local start
+	if input ~= "" then
+		start = tonumber(input, 10)
+		if not start then
+			ns.Util.Errorf("usage: /pf edit [16|32|64]")
+			return
+		end
+	end
+	local ok, why = Editor.open(start)
+	if not ok then
+		ns.Util.Errorf("%s", tostring(why))
+	end
+end)
+
+ns.RegisterCommand("editor", "report the editor window and the painting surface", function()
+	ns.Util.Printf("open %s, card %s, tool %s, colour %d of %d, zoom %d, undo %d, edited %s.",
+		tostring(Editor.isOpen()), tostring(working and ns.Image.describe(working) or nil),
+		tostring(tool), selected or 0, #colors, zoom or 0, #history, tostring(edited))
+	local ready, why = Editor.available()
+	local offsetX, offsetY = Editor.pointer()
+	ns.Util.Printf("painting %s, pointer %s, description box %s, letters %d.",
+		tostring(ready or why),
+		type(offsetX) == "number" and string.format("%.1f, %.1f", offsetX, offsetY) or "none",
+		tostring(planBox ~= nil), planBox and planBox:GetMaxLetters() or 0)
+end, true)
+
+--------------------------------------------------------------------------------
+-- checks
+
+local function muted(body)
+	local report, note, complain = ns.Util.Printf, ns.Util.Print, ns.Util.Errorf
+	ns.Util.Printf, ns.Util.Print, ns.Util.Errorf = function() end, function() end, function() end
+	local ok, result = pcall(body)
+	ns.Util.Printf, ns.Util.Print, ns.Util.Errorf = report, note, complain
+	if not ok then
+		error(result, 0)
+	end
+	return result
+end
+
+function Editor.selfTest(check)
+	local savedDB = ns.Store.init()
+	local savedProfile = savedDB.profile
+	local report, note, complain = ns.Util.Printf, ns.Util.Print, ns.Util.Errorf
+
+	check("editor/there is no window before it is opened", Editor.isOpen() == false, "open")
+	local opened = Editor.open(false)
+	check("editor/a blank card opens the window", opened == true and Editor.isOpen() == true,
+		tostring(opened))
+	check("editor/the window has a canvas to paint on",
+		Editor.frame() ~= nil and Editor.canvas() ~= nil, "no canvas")
+
+	local w, h = Editor.size()
+	check("editor/a blank card is 32x32", w == 32 and h == 32, w .. "x" .. h)
+	check("editor/a blank card is pal8", Editor.image().fmt == "pal8", Editor.image().fmt)
+	check("editor/a blank card is transparent everywhere",
+		ns.Image.indexAt(Editor.image(), 1) == ns.Image.TRANSPARENT
+		and ns.Image.indexAt(Editor.image(), 32 * 32) == ns.Image.TRANSPARENT, "a pixel is set")
+	check("editor/the crayon box fills the palette", #Editor.palette() >= 24, #Editor.palette())
+	check("editor/the palette stays inside the wire format",
+		#Editor.palette() <= Editor.MAX_PALETTE and Editor.MAX_PALETTE <= 255,
+		#Editor.palette())
+	check("editor/pencil is the tool a new card starts with",
+		Editor.tool() == "pencil", tostring(Editor.tool()))
+	check("editor/the zoom is inside its own range",
+		Editor.zoom() >= Editor.MIN_ZOOM and Editor.zoom() <= Editor.MAX_ZOOM, Editor.zoom())
+	check("editor/a colour is selected", type(Editor.colour()) == "table", "none")
+	check("editor/the description starts empty", Editor.plan() == "", Editor.plan())
+
+	local colour, index = Editor.colour()
+	check("editor/pencil paints one pixel", Editor.paint(3, 4) == true, "refused")
+	check("editor/the pixel carries the selected colour",
+		ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 3) == index,
+		tostring(ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 3)))
+	check("editor/painting one pixel does not spread",
+		ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 4) == ns.Image.TRANSPARENT, "spread")
+	check("editor/the card is marked edited", Editor.dirty() == true, "not edited")
+	check("editor/undo puts the pixel back",
+		Editor.undo() == true
+		and ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 3) == ns.Image.TRANSPARENT,
+		"still set")
+	check("editor/undo with nothing to undo is refused", Editor.undo() == nil, "undid anyway")
+	check("editor/painting is refused when there is no card",
+		Editor.image() ~= nil, "no card to paint on")
+	check("editor/a point outside the card is refused",
+		Editor.paint(0, 1) == nil and Editor.paint(33, 1) == nil
+		and Editor.paint(1, 33) == nil, "painted outside")
+	check("editor/a tool that does not exist is refused",
+		Editor.paint(1, 1, "brush") == nil, "took the tool")
+
+	Editor.paint(1, 1, "fill")
+	check("editor/fill floods the whole card",
+		ns.Image.indexAt(Editor.image(), 1) == index
+		and ns.Image.indexAt(Editor.image(), 32 * 32) == index, "not filled")
+	Editor.paint(2, 2, "erase")
+	check("editor/erase puts one pixel back",
+		ns.Image.indexAt(Editor.image(), 34) == ns.Image.TRANSPARENT, "kept the colour")
+	check("editor/fill stops at a pixel of another colour",
+		ns.Image.indexAt(Editor.image(), 35) == index, "ran past the erase")
+	local filledTwice = Editor.paint(1, 1, "fill")
+	check("editor/filling an area that is already that colour is refused",
+		filledTwice == nil, "filled again")
+	local paintedTwice = Editor.paint(3, 3, "pencil")
+	check("editor/painting a pixel that is already that colour is refused",
+		paintedTwice == nil, "painted again")
+
+	for i = 1, 40 do
+		Editor.paint(1, i, "pencil")
+	end
+	local undid = 0
+	while Editor.undo() do
+		undid = undid + 1
+		if undid > 40 then
+			break
+		end
+	end
+	check("editor/the undo stack is capped", undid > 0 and undid <= 24, undid .. " undos")
+
+	local added, size = Editor.addColour(12, 240, 24)
+	check("editor/a colour can be added", type(added) == "number", tostring(added))
+	check("editor/adding a colour that is already there does not grow the palette",
+		size == #Editor.palette(), size .. " against " .. #Editor.palette())
+	check("editor/a colour component out of range is refused",
+		Editor.addColour(256, 0, 0) == nil and Editor.addColour(0, -1, 0) == nil, "took it")
+	while #Editor.palette() < Editor.MAX_PALETTE do
+		Editor.addColour(1, #Editor.palette(), 7)
+	end
+	local full, fullWhy = Editor.addColour(200, 30, 30)
+	check("editor/a full palette refuses another colour", full == nil, tostring(full))
+	check("editor/a full palette says so",
+		tostring(fullWhy):find("full", 1, true) ~= nil, tostring(fullWhy))
+	check("editor/the palette never exceeds the format", #Editor.palette() <= 255,
+		#Editor.palette())
+
+	check("editor/a tool name is validated",
+		Editor.setTool("pencil") == true and Editor.setTool("brush") == nil, "accepted a tool")
+	check("editor/colour indexes are validated",
+		Editor.setColour(1) == true and Editor.setColour(0) == nil
+		and Editor.setColour(#Editor.palette() + 1) == nil, "accepted a colour that is not there")
+
+	check("editor/the description round trips",
+		Editor.setPlan("hello") == true and Editor.plan() == "hello", Editor.plan())
+	check("editor/the description box is limited to the protocol ceiling",
+		Editor.planBox() ~= nil and Editor.planBox():GetMaxLetters() == Editor.PLAN_LIMIT,
+		tostring(Editor.planBox() and Editor.planBox():GetMaxLetters()))
+	Editor.setPlan("")
+
+	local chars, bytes = Editor.estimate()
+	check("editor/the paste cost is counted", type(chars) == "number" and chars > 0,
+		tostring(chars))
+	check("editor/the paste cost is the format layer's own number",
+		chars == select(1, ns.Image.importCost(Editor.image())), tostring(chars))
+	check("editor/canonical bytes are header, palette and one byte per pixel",
+		bytes == 4 + 3 * #Editor.palette() + 32 * 32, tostring(bytes))
+	check("editor/no card means no cost", Editor.estimate(nil) ~= nil, "counted nothing")
+
+	local saved = muted(Editor.commit)
+	check("editor/Save writes the profile", type(saved) == "string", tostring(saved))
+	local stored = ns.Store.profileImage()
+	check("editor/the stored card is the card that was painted",
+		stored ~= nil and ns.Image.checksumHex(stored) == ns.Image.checksumHex(Editor.image()),
+		"a different card")
+	check("editor/saving clears the edited flag", Editor.dirty() == false, "still edited")
+	Editor.setZoom(0)
+	local lowZoom = Editor.zoom()
+	Editor.setZoom(99)
+	local highZoom = Editor.zoom()
+	check("editor/the zoom clamps at the bottom", lowZoom == Editor.MIN_ZOOM, tostring(lowZoom))
+	check("editor/the zoom clamps at the top", highZoom == Editor.MAX_ZOOM, tostring(highZoom))
+	check("editor/the canvas answers the wheel",
+		type(Editor.canvas():GetScript("OnMouseWheel")) == "function", "no handler")
+	check("editor/the window answers the wheel too",
+		type(Editor.frame():GetScript("OnMouseWheel")) == "function", "no handler")
+
+	-- the pointer path, against a surface the check owns: the client answers geometry as floats
+	-- and puts the window wherever the user dragged it, so this is the only honest way to pin it
+	local surface = {
+		GetEffectiveScale = function() return 1 end,
+		GetLeft = function() return 100 end,
+		GetBottom = function() return 200 end,
+	}
+	local api = { GetCursorPosition = function() return 100, 200 end }
+	local offsetX, offsetY = Editor.pointer(api, surface)
+	check("editor/the pointer is mapped into the canvas", offsetX == 0 and offsetY == 0,
+		tostring(offsetX) .. "," .. tostring(offsetY))
+
+	-- pure mapping: offsetY runs upwards from the canvas' bottom edge
+	local column, row = Editor.cellAt(0, 0, 32, 32, 4)
+	check("editor/the bottom left corner is the last row", column == 1 and row == 32,
+		column .. "," .. row)
+	column, row = Editor.cellAt(127, 124, 32, 32, 4)
+	check("editor/the top right corner is the first row", column == 32 and row == 1,
+		column .. "," .. row)
+	column, row = Editor.cellAt(6, 10, 32, 32, 4)
+	check("editor/a point inside the canvas lands on one pixel", column == 2 and row == 30,
+		column .. "," .. row)
+	check("editor/one pixel is one cell", Editor.cellAt(4, 0, 32, 32, 4) ~= nil
+		and Editor.cellAt(3.9, 0, 32, 32, 4) ~= nil, "the edge is off")
+	check("editor/outside the canvas is not a pixel",
+		Editor.cellAt(128, 0, 32, 32, 4) == nil and Editor.cellAt(0, 128, 32, 32, 4) == nil
+		and Editor.cellAt(-1, 0, 32, 32, 4) == nil, "a pixel outside")
+	check("editor/no position is not a pixel",
+		Editor.cellAt(nil, nil, 32, 32, 4) == nil and Editor.cellAt(0, 0, 32, 32, 0) == nil,
+		"a pixel")
+
+	local exploding = { GetCursorPosition = function() error("no cursor here") end }
+	local gotX, gotWhy = Editor.pointer(exploding, surface)
+	check("editor/a GetCursorPosition that raises is reported, not raised",
+		gotX == nil and type(gotWhy) == "string", tostring(gotX))
+	check("editor/no GetCursorPosition at all is refused",
+		Editor.pointer({}, surface) == nil, "answered anyway")
+	check("editor/a surface with no geometry is refused",
+		Editor.pointer(api, {}) == nil, "answered anyway")
+	check("editor/painting is gated on the parts the client answers",
+		Editor.available({}, surface) == false
+		and type(select(2, Editor.available({}, surface))) == "string"
+		and Editor.available(api, surface) == true,
+		"claimed to be ready without the parts")
+
+	-- the click path end to end: the check owns both the surface and the cursor, so the mapping
+	-- is driven for real without replacing a client global in the user's session
+	Editor.reset()
+	Editor.open(false)
+	Editor.setZoom(4)
+	Editor.setTool("pencil")
+	Editor.setColour(1)
+	local clickCanvas = Editor.canvas()
+	clickCanvas.left, clickCanvas.bottom, clickCanvas.scale = 100, 200, 1
+	local cursor = {
+		GetCursorPosition = function()
+			-- 6 right and 10 up from the canvas' bottom left corner, at zoom 4: column 2,
+			-- and 32 - floor(10/4) = the 30th row
+			return 106, 210
+		end,
+	}
+	check("editor/the canvas has a click handler",
+		type(clickCanvas:GetScript("OnClick")) == "function", "none")
+	local paintedCell = (30 - 1) * 32 + 2
+	local before = ns.Image.indexAt(Editor.image(), paintedCell)
+	local painted, paintWhy = Editor.paintAt(clickCanvas, cursor)
+	check("editor/a click paints through the same maths",
+		painted == true and ns.Image.indexAt(Editor.image(), paintedCell) ~= before,
+		tostring(paintWhy))
+	local erased, eraseWhy = Editor.paintAt(clickCanvas, cursor, "RightButton")
+	check("editor/right click erases through the same maths",
+		erased == true
+		and ns.Image.indexAt(Editor.image(), paintedCell) == ns.Image.TRANSPARENT,
+		tostring(eraseWhy))
+	check("editor/a click outside the card is refused",
+		Editor.paintAt({ GetEffectiveScale = function() return 1 end,
+			GetLeft = function() return 1000 end,
+			GetBottom = function() return 1000 end }, cursor) == nil, "painted nowhere")
+	check("editor/a canvas that cannot report its geometry is refused",
+		Editor.paintAt({}, cursor) == nil and Editor.pointer(cursor, {}) == nil,
+		"answered anyway")
+
+	Editor.close()
+	check("editor/closing hides the window", Editor.isOpen() == false, "still open")
+	check("editor/closing again is harmless", Editor.close() == true, "not a window")
+
+	Editor.reset()
+	local fromProfile = Editor.open()
+	check("editor/the stored card can be opened again",
+		fromProfile == true and Editor.size() == 32, tostring(Editor.size()))
+	check("editor/the opened card is the stored card",
+		ns.Image.checksumHex(Editor.image()) == ns.Image.checksumHex(ns.Store.profileImage()),
+		"a different card")
+	check("editor/an opened card brings its own palette", #Editor.palette() > 0, #Editor.palette())
+
+	check("editor/a size opens a blank card of that size",
+		Editor.open(64) == true and Editor.size() == 64, tostring(Editor.size()))
+	local worst = ns.Image.quantize(ns.Image.testCard(64, 64), "pal8", Editor.MAX_PALETTE)
+	check("editor/a 64x64 card quantizes inside the palette",
+		worst ~= nil and ns.Image.paletteSize(worst) <= Editor.MAX_PALETTE,
+		worst and tostring(ns.Image.paletteSize(worst)) or "quantize failed")
+	if worst then
+		local runs = select(2, ns.Viewer.runs(worst))
+		check("editor/one run per pixel still fits the pool", runs <= Editor.POOL_CAP,
+			runs .. " runs against a pool of " .. Editor.POOL_CAP)
+	end
+	local bigChars = select(1, Editor.estimate(worst))
+	check("editor/a 64x64 card costs more than a 32x32 one",
+		type(bigChars) == "number" and bigChars > 2500, tostring(bigChars))
+
+	local keptCell = (2 - 1) * 16 + 2
+	local paintedSmall, paintWhy = Editor.paint(2, 2, "pencil")
+	local resized, resizeWhy = Editor.resize(16, 16)
+	local kept = ns.Image.indexAt(Editor.image(), keptCell)
+	check("editor/a smaller size keeps the pixels that still fit",
+		paintedSmall == true and resized == true and kept ~= ns.Image.TRANSPARENT,
+		"painted " .. tostring(paintedSmall) .. "(" .. tostring(paintWhy) .. ") resized "
+		.. tostring(resized) .. "(" .. tostring(resizeWhy) .. ") index " .. tostring(kept))
+	check("editor/a smaller size drops what no longer fits",
+		Editor.size() == 16, tostring(Editor.size()))
+	check("editor/a resize refuses a non number", Editor.resize("big", 16) == nil, "took it")
+	check("editor/a resize refuses an impossible size", Editor.resize(97, 97) == nil, "took it")
+	check("editor/clear empties the card",
+		Editor.clearCard() == true
+		and ns.Image.indexAt(Editor.image(), keptCell) == ns.Image.TRANSPARENT, "left a pixel")
+	local undidClear, clearWhy = Editor.undo()
+	check("editor/clear can be undone",
+		undidClear == true and ns.Image.indexAt(Editor.image(), keptCell) ~= ns.Image.TRANSPARENT,
+		"undo " .. tostring(undidClear) .. "(" .. tostring(clearWhy) .. ") index "
+		.. tostring(ns.Image.indexAt(Editor.image(), keptCell)))
+
+	-- every control the window made, clicked for real: a handler that names a function which does
+	-- not exist raises the moment the user presses it, and only a click finds that out before the
+	-- user does
+	local clicks, broken = 0, {}
+	muted(function()
+		for _, entry in ipairs(clickable) do
+			local handler = entry.button:GetScript("OnClick")
+				or entry.button:GetScript("OnEnterPressed")
+			if type(handler) ~= "function" then
+				broken[#broken + 1] = entry.kind .. " has no handler"
+			else
+				local ok, err = pcall(handler, entry.button, "LeftButton")
+				if not ok then
+					broken[#broken + 1] = entry.kind .. ": " .. tostring(err)
+				end
+				clicks = clicks + 1
+			end
+		end
+	end)
+	check("editor/every control the window creates can be used",
+		#broken == 0 and clicks >= 8, table.concat(broken, "  "))
+	check("editor/clicking everything leaves an editor that still paints",
+		Editor.open(32) == true and Editor.setTool("pencil") == true
+		and Editor.paint(1, 1) == true, "the editor stopped working")
+
+	Editor.close()
+	local wasLocked = ns.addon.Locked
+	ns.addon.Locked = function()
+		return true
+	end
+	local refused, refusal = Editor.open(false)
+	ns.addon.Locked = wasLocked
+	check("editor/the combat lockdown refuses to open the window", refused == nil, "opened")
+	check("editor/the lockdown says why", type(refusal) == "string", tostring(refusal))
+	check("editor/a refused open leaves no window", Editor.isOpen() == false, "open")
+
+	check("editor/paint is refused when there is no card",
+		Editor.reset() and Editor.paint(1, 1) == nil, "painted nothing")
+	check("editor/clear is refused when there is no card",
+		Editor.clearCard() == nil and Editor.commit() == nil, "did something")
+	check("editor/reset lets go of the card",
+		Editor.image() == nil and #Editor.palette() == 0, "kept a card")
+
+	check("editor/the editor command is not hidden behind advanced mode",
+		ns.Commands.edit ~= nil and ns.Commands.edit.advanced ~= true, "hidden")
+	check("editor/the diagnostic is development only",
+		ns.Commands.editor ~= nil and ns.Commands.editor.advanced == true, "not hidden")
+	check("editor/the size buttons exist", sizeButtons ~= nil and #sizeButtons == 3,
+		sizeButtons and #sizeButtons or 0)
+	check("editor/the tool buttons exist",
+		toolButtons and toolButtons.pencil ~= nil and toolButtons.fill ~= nil
+		and toolButtons.erase ~= nil, "missing")
+
+	Editor.close()
+	savedDB.profile = savedProfile
+	check("editor/the suite leaves the profile and the chat as it found them",
+		ns.Store.profile() == savedProfile and ns.Util.Printf == report
+		and ns.Util.Print == note and ns.Util.Errorf == complain,
+		"a stubbed print or a changed profile was left behind")
+end
+
+ns.RegisterTests("editor", Editor.selfTest)

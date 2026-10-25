@@ -220,6 +220,9 @@ local widgetMethods = {
 	SetScrollChild = true, GetScrollChildFrame = true,
 	SetVerticalScroll = true, GetVerticalScroll = true,
 	StartMoving = true, StopMovingOrSizing = true,
+	SetFrameLevel = true, GetFrameLevel = true, SetChecked = true, GetChecked = true,
+	SetMaxLetters = true, GetMaxLetters = true, SetAutoFocus = true, SetMultiLine = true,
+	GetEffectiveScale = true, GetLeft = true, GetBottom = true, GetRight = true, GetTop = true,
 }
 
 -- geometry that the tests assert on, so the scroll maths is real rather than a
@@ -231,6 +234,17 @@ local accessors = {
 	GetHeight = { field = "height", default = 0 },
 	SetVerticalScroll = { field = "verticalScroll", default = 0 },
 	GetVerticalScroll = { field = "verticalScroll", default = 0 },
+	SetFrameLevel = { field = "frameLevel", default = 1 },
+	GetFrameLevel = { field = "frameLevel", default = 1 },
+	SetChecked = { field = "checked", default = false },
+	GetChecked = { field = "checked", default = false },
+	SetMaxLetters = { field = "maxLetters", default = 0 },
+	GetMaxLetters = { field = "maxLetters", default = 0 },
+	GetEffectiveScale = { field = "scale", default = 1 },
+	GetLeft = { field = "left", default = 0 },
+	GetBottom = { field = "bottom", default = 0 },
+	GetRight = { field = "right", default = 0 },
+	GetTop = { field = "top", default = 0 },
 	SetText = { field = "text", default = "" },
 	GetText = { field = "text", default = "" },
 }
