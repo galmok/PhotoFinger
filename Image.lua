@@ -496,6 +496,237 @@ function Image.describe(img)
 	return string.format("%dx%d %s", img.w, img.h, img.fmt)
 end
 
+--------------------------------------------------------------------------------
+-- PF1, the interchange format
+--
+-- Not the wire format. The wire carries compressed, addon-encoded frames through ChatThrottleLib
+-- and never leaves the game; PF1 carries the canonical bytes Image.serialize already defines, as
+-- base64 in a block of text a person or a browser page can hold. Keeping the two apart is what
+-- lets the page be a dumb converter: it never compresses, so nothing has to agree with
+-- LibCompress byte for byte. The checksum is the same FCS32 Image.checksumHex reports, so a card
+-- that came from a file and a card that came from a peer show the same digest.
+--
+-- len= is not redundant: without it a paste cut off by an edit box limit reads as a checksum
+-- mismatch instead of the truncation it is.
+
+Image.IMPORT_MAGIC = "PF1"
+Image.IMPORT_WRAP = 64
+Image.IMPORT_LIMIT = 65536
+
+local function splitLines(text)
+	local rows, n = {}, 0
+	local start, len = 1, #text
+	while start <= len do
+		local at = string.find(text, "\n", start, true)
+		local rowEnd = at and at - 1 or len
+		local row = string.sub(text, start, rowEnd)
+		if #row > 0 and string.byte(row, #row) == 13 then
+			row = string.sub(row, 1, #row - 1)
+		end
+		n = n + 1
+		rows[n] = row
+		if not at then
+			break
+		end
+		start = at + 1
+	end
+	return rows
+end
+
+local function isHex(text)
+	if type(text) ~= "string" or #text ~= 8 then
+		return false
+	end
+	for i = 1, 8 do
+		local byte = string.byte(text, i)
+		local digit = (byte >= 48 and byte <= 57) or (byte >= 97 and byte <= 102)
+			or (byte >= 65 and byte <= 70)
+		if not digit then
+			return false
+		end
+	end
+	return true
+end
+
+local function parseHeader(row)
+	local fields, seen = {}, {}
+	local length = #row
+
+	if string.sub(row, 1, 3) ~= Image.IMPORT_MAGIC then
+		return nil, "the first line is not a " .. Image.IMPORT_MAGIC .. " header"
+	end
+
+	local pos = 4
+	while pos <= length do
+		if string.byte(row, pos) == 32 then
+			pos = pos + 1
+		else
+			local space = string.find(row, " ", pos, true)
+			local pieceEnd = space and space - 1 or length
+			local piece = string.sub(row, pos, pieceEnd)
+			pos = pieceEnd + 1
+			local equals = string.find(piece, "=", 1, true)
+			if not equals or equals == 1 or equals == #piece then
+				return nil, "field [" .. piece .. "] is not name=value"
+			end
+			local key = string.sub(piece, 1, equals - 1)
+			local value = string.sub(piece, equals + 1)
+			if seen[key] then
+				return nil, "field " .. key .. " appears twice"
+			end
+			seen[key] = true
+			fields[key] = value
+		end
+	end
+
+	for _, key in ipairs({ "fmt", "w", "h", "len", "sum" }) do
+		if fields[key] == nil then
+			return nil, "the header has no " .. key
+		end
+	end
+
+	local number = {}
+	for _, key in ipairs({ "fmt", "w", "h", "pal", "len" }) do
+		if fields[key] ~= nil then
+			number[key] = tonumber(fields[key], 10)
+			if type(number[key]) ~= "number" or number[key] < 0 or number[key] ~= math.floor(number[key]) then
+				return nil, key .. " is not a whole number: " .. tostring(fields[key])
+			end
+		end
+	end
+	if not isHex(fields.sum) then
+		return nil, "sum is not eight hexadecimal characters: " .. tostring(fields.sum)
+	end
+	fields.sum = string.lower(fields.sum)
+	fields.number = number
+	return fields
+end
+
+-- one header line, built in one place, so the estimate in importCost cannot drift away from
+-- the text toImportText actually produces
+local function importHeader(img, bytes)
+	local code = FORMAT_CODE[img.fmt]
+	local header = string.format("%s fmt=%d w=%d h=%d len=%d sum=%s", Image.IMPORT_MAGIC, code,
+		img.w, img.h, #bytes, ns.Codec.ChecksumHex(bytes))
+	if code ~= 1 then
+		header = header .. " pal=" .. Image.paletteSize(img)
+	end
+	return header
+end
+
+-- the text a browser page produces and the editor pastes back in: a header line and base64,
+-- wrapped so any line survives a text editor or a clipboard unchanged
+function Image.toImportText(img)
+	local bytes, serializeError = Image.serialized(img)
+	if not bytes then
+		return nil, serializeError
+	end
+	local body, encodeError = ns.Codec.ToBase64(bytes)
+	if not body then
+		return nil, encodeError
+	end
+
+	local rows, n = { importHeader(img, bytes) }, 1
+	for at = 1, #body, Image.IMPORT_WRAP do
+		n = n + 1
+		rows[n] = string.sub(body, at, at + Image.IMPORT_WRAP - 1)
+	end
+	return table.concat(rows, "\n")
+end
+
+-- the characters and bytes an image costs in this format, which is what the editor shows before
+-- the user commits to a paste
+function Image.importCost(img)
+	local bytes, serializeError = Image.serialized(img)
+	if not bytes then
+		return nil, serializeError
+	end
+	local body, encodeError = ns.Codec.ToBase64(bytes)
+	if not body then
+		return nil, encodeError
+	end
+	local lines = math.floor(#body / Image.IMPORT_WRAP)
+	if #body % Image.IMPORT_WRAP ~= 0 then
+		lines = lines + 1
+	end
+	return #importHeader(img, bytes) + #body + lines, #bytes
+end
+
+function Image.fromImportText(text, limit)
+	if type(text) ~= "string" then
+		return nil, "expected text, got " .. type(text)
+	end
+	local ceiling = limit or Image.IMPORT_LIMIT
+
+	local rows = splitLines(text)
+	local headerRow, blocks = nil, 0
+	for i = 1, #rows do
+		local row = rows[i]
+		if string.sub(row, 1, 3) == Image.IMPORT_MAGIC
+			and (string.sub(row, 4, 4) == " " or #row == 3) then
+			blocks = blocks + 1
+			headerRow = headerRow or i
+		end
+	end
+	if blocks == 0 then
+		return nil, "no " .. Image.IMPORT_MAGIC .. " header line in the text"
+	end
+	if blocks > 1 then
+		return nil, blocks .. " PhotoFinger blocks in one text, only one is expected"
+	end
+
+	local fields, headerError = parseHeader(rows[headerRow])
+	if not fields then
+		return nil, headerError
+	end
+	local number = fields.number
+	if not FORMAT_NAME[number.fmt] then
+		return nil, "unknown format code " .. number.fmt
+	end
+	if number.w < Image.MIN_DIM or number.w > Image.MAX_DIM
+		or number.h < Image.MIN_DIM or number.h > Image.MAX_DIM then
+		return nil, "dimensions " .. number.w .. "x" .. number.h .. " are out of range"
+	end
+	if number.len > ceiling then
+		return nil, "the header declares " .. number.len .. " bytes, more than " .. ceiling
+	end
+
+	local body = {}
+	for i = headerRow + 1, #rows do
+		if rows[i] ~= "" then
+			body[#body + 1] = rows[i]
+		end
+	end
+	if #body == 0 then
+		return nil, "the header has no data below it"
+	end
+
+	local bytes, decodeError = ns.Codec.FromBase64(table.concat(body), ceiling)
+	if not bytes then
+		return nil, decodeError
+	end
+	if #bytes ~= number.len then
+		return nil, "the text holds " .. #bytes .. " bytes, the header declared " .. number.len
+	end
+	local sum = ns.Codec.ChecksumHex(bytes)
+	if sum ~= fields.sum then
+		return nil, "checksum " .. sum .. " does not match the " .. fields.sum .. " in the header"
+	end
+
+	local img, parseError = Image.deserialize(bytes)
+	if not img then
+		return nil, parseError
+	end
+	if FORMAT_CODE[img.fmt] ~= number.fmt or img.w ~= number.w or img.h ~= number.h then
+		return nil, "the data is " .. Image.describe(img) .. ", the header said otherwise"
+	end
+	if number.pal ~= nil and number.pal ~= Image.paletteSize(img) then
+		return nil, "the data uses " .. Image.paletteSize(img) .. " colours, the header said "
+			.. number.pal
+	end
+	return img
+end
+
 -- deterministic artwork, so the editor estimate and the selftest are reproducible
 function Image.testCard(w, h)
 	local img, err = Image.new(w, h, "rgb24")
@@ -722,6 +953,107 @@ function Image.selfTest(check)
 		flatCompressed and (#flatCompressed .. " of " .. #flatSerialized) or "compress failed")
 
 	check("image/describe formats the header", Image.describe(card) == "16x16 rgb24", Image.describe(card))
+
+	-- PF1: the text a browser page produces and the editor pastes back in
+	local card32 = Image.quantize(Image.testCard(32, 32), "pal8")
+	local card64 = Image.quantize(Image.testCard(64, 64), "pal8")
+	local card64pal4 = Image.quantize(Image.testCard(64, 64), "pal4")
+
+	local function roundTrip(img, label)
+		local text, formatError = Image.toImportText(img)
+		if not text then
+			check("image/import " .. label .. " formats", false, formatError)
+			return nil
+		end
+		local back, parseError = Image.fromImportText(text)
+		check("image/import " .. label .. " round trip",
+			back ~= nil and Image.checksum(back) == Image.checksum(img),
+			tostring(back and Image.checksumHex(back) or parseError))
+		return text
+	end
+
+	roundTrip(card, "a 16x16 rgb24 card")
+	local text32 = roundTrip(card32, "a 32x32 pal8 card")
+	roundTrip(card64, "a 64x64 pal8 card")
+	roundTrip(card64pal4, "a 64x64 pal4 card")
+
+	if text32 then
+		local chars, canonical = Image.importCost(card32)
+		check("image/import cost matches the text it produces", chars == #text32,
+			chars .. " against " .. #text32)
+		check("image/import a 32x32 card is one paste", chars > 500 and chars < 2500, tostring(chars))
+		check("image/import the canonical bytes are the header and the pixels",
+			canonical > 1024 and canonical < 1400, tostring(canonical))
+
+		local nl = string.find(text32, "\n", 1, true)
+		local header = string.sub(text32, 1, nl - 1)
+		local body = string.sub(text32, nl + 1)
+
+		local short, shortError = Image.fromImportText(header .. "\n" .. string.sub(body, 1, #body - 40))
+		check("image/import a paste cut short is called truncation",
+			short == nil and tostring(shortError):find("bytes", 1, true) ~= nil,
+			tostring(shortError))
+
+		local middle = math.floor(#body / 2)
+		local flipped = string.sub(body, 1, middle - 1)
+			.. (string.sub(body, middle, middle) == "A" and "B" or "A")
+			.. string.sub(body, middle + 1)
+		local raised, back = pcall(Image.fromImportText, header .. "\n" .. flipped)
+		check("image/import one changed character does not raise", raised == true, tostring(back))
+		check("image/import one changed character is refused",
+			raised == true and back == nil, "it decoded anyway")
+
+		local crlf, crlfError = Image.fromImportText((text32:gsub("\n", "\r\n")))
+		check("image/import survives a Windows text file",
+			crlf ~= nil and Image.checksum(crlf) == Image.checksum(card32), tostring(crlfError))
+
+		local unwrapped, unwrapError = Image.fromImportText(header .. "\n" .. (body:gsub("\n", "")))
+		check("image/import survives one long unwrapped line",
+			unwrapped ~= nil and Image.checksum(unwrapped) == Image.checksum(card32),
+			tostring(unwrapError))
+
+		local missing, missingError = Image.fromImportText("just some text")
+		check("image/import text with no header is refused",
+			missing == nil and tostring(missingError):find("header", 1, true) ~= nil,
+			tostring(missingError))
+
+		local twice, twiceError = Image.fromImportText(text32 .. "\n" .. text32)
+		check("image/import two blocks in one text are refused",
+			twice == nil and tostring(twiceError):find("blocks", 1, true) ~= nil,
+			tostring(twiceError))
+
+		local edits = {
+			{ "w=32", "w=64", "a width that was not asked for" },
+			{ "fmt=%d", "fmt=9", "an unknown format code" },
+			{ "len=%d+", "len=99999", "a declared length over the ceiling" },
+			{ "sum=%x+", "sum=00000000", "a checksum that was not earned" },
+			{ "pal=%d+", "pal=999", "a colour count that was not earned" },
+		}
+		for _, edit in ipairs(edits) do
+			local tampered = header:gsub(edit[1], edit[2])
+			if tampered ~= header then
+				local ok, why = Image.fromImportText(tampered .. "\n" .. body)
+				check("image/import refuses " .. edit[3], ok == nil, tostring(ok and "accepted"))
+				check("image/import says what is wrong with " .. edit[3],
+					type(why) == "string" and #why > 8, tostring(why))
+			end
+		end
+
+		local small, smallError = Image.fromImportText(text32, 512)
+		check("image/import refuses over the byte ceiling", small == nil, tostring(smallError))
+		check("image/import names the ceiling it refused",
+			tostring(smallError):find("512", 1, true) ~= nil, tostring(smallError))
+
+		local emptyBody, emptyError = Image.fromImportText(header .. "\n")
+		check("image/import a header with nothing below it is refused",
+			emptyBody == nil and tostring(emptyError):find("no data", 1, true) ~= nil,
+			tostring(emptyError))
+	end
+
+	check("image/import a bare header line is refused",
+		Image.fromImportText(Image.IMPORT_MAGIC) == nil, "parsed it")
+	check("image/import refuses a number instead of text",
+		Image.fromImportText(42) == nil, "parsed it")
 end
 
 ns.RegisterTests("image", Image.selfTest)

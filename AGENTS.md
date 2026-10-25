@@ -183,6 +183,14 @@ Read it before continuing.
    `GetScript(OnTooltipSetUnit)` raises. What has **not** been seen is the stored-card line
    itself: the peer has to run PhotoFinger for a card to exist, and the inject peer's name
    cannot be hovered, so that check belongs with the two-account run.
+- **Interchange format is done: `PF1`.** `Codec.ToBase64`/`FromBase64` (arithmetic only, no bit
+  library, contained decode) and `Image.toImportText`/`fromImportText`/`importCost`: a header line
+  plus base64 of the exact canonical bytes `Image.serialize` produces. It is deliberately **not**
+  one of the three library alphabets - the addon encode table escapes with the control character
+  `\001` and the logged table escapes every non printable byte (up to +100% on binary data); both
+  are channel encodings, not a format a person or a browser holds. See **Interchange format:
+  PF1**. This is the layer the editor and the `pfedit.html` page sit on, and the page never
+  compresses.
 - **Inspect button is written and confirmed in game: `UI/Inspect.lua`.** One small square button
   marked **`PF`** on the inspect window that follows the inspected unit: it **requests** from a
   friendly player with no card, **views** one whose card is stored, and opens the own card for
@@ -290,12 +298,14 @@ one namespace table via `local _, ns = ...`.
   `ContainsByte` `PrintableOnly` `Now` (ms for timing) `stamp` (server seconds for
   persisted data) `formatStamp` `Bytes`.
 - `Codec.lua` - `ns.Codec`: `Compress(data, capability, filter, level)` `Decompress`
-  `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`, `Checksum`/`ChecksumHex`,
-  `capability`. Decodes are wrapped so malformed input returns nil instead of raising.
+  `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`, `ToBase64`/`FromBase64(text,
+  limit)`, `Checksum`/`ChecksumHex`, `capability`. Decodes are wrapped so malformed input
+  returns nil instead of raising.
 - `Image.lua` - `ns.Image`: `new` `copy` `validate` `serialize` `deserialize` `quantize`
   `setPixel` `setIndex` `setPalette` `colorAt` `indexAt` `paletteColor` `paletteSize`
   `checksum` `checksumHex` `describe` `testCard` `formats` `expectedPixelBytes`,
-  `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
+  `toImportText(img)` `fromImportText(text, limit)` `importCost(img)`, plus
+  `IMPORT_MAGIC`/`IMPORT_WRAP`/`IMPORT_LIMIT`, `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
 - `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
   `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge` `forget` `order`,
   and `Store.received` (memory only, keyed by lowercased name). Entries carry their own
@@ -376,9 +386,9 @@ codec, image, store, comm, viewer, browser, menu, tooltip, options, inspect.
   locally; keep a ~8 msg/s internal limiter as a can't-happen safety net.
 - Honour `AreOutgoingAddonChatMessagesRestricted()` and `ADDON_MESSAGE_LOCKDOWN` with
   backoff and a friendly message.
-- The client has no pixel readback (`GetTexel` is gone), and `image.jpg` cannot be read
-  from Lua. Bundled artwork must be converted offline (`tools/pfconv.py`) into a Lua
-  string constant; drop `image.jpg`.
+- The client has no pixel readback (`GetTexel` is gone), and image files cannot be read from
+  Lua at all. **No preset cards are shipped**, so there is no build-time conversion step; the
+  user's own artwork arrives as PF1 text. Drop `image.jpg` and do not add `tools/pfconv.py`.
 - All compression through LibCompress. Never call `C_EncodingUtil` from the addon.
 - Lossy quantization (pal4/pal8) lives in `Image.lua`, never in LibCompress.
 
@@ -409,6 +419,67 @@ codec, image, store, comm, viewer, browser, menu, tooltip, options, inspect.
   32x32 pal8 368 B / 2 chunks, 32x32 rgb24 979 B / 5 chunks, 64x64 pal8 1133 B / 5
   chunks, 64x64 rgb24 3278 B / 14 chunks. Worst case 64x64 rgb24 noise is 12391 B /
   51 chunks, which is the number the budget has to survive.
+
+## Interchange format: PF1
+
+Artwork that comes from outside the game (a browser page, a text file, a paste) arrives as
+**PF1** text. It is **not** the wire format: the wire carries compressed, addon-encoded frames
+through ChatThrottleLib and never leaves the game. PF1 carries the canonical bytes
+`Image.serialize` defines, base64'd, so a person or another program can hold them.
+
+    PF1 fmt=2 w=32 h=32 len=1076 sum=79e2dc0f pal=16
+    <base64, wrapped at 64 characters per line>
+
+- `fmt` is the frozen format code (`1 rgb24`, `2 pal8`, `3 pal4`); `pal` is informational and
+  only present for paletted formats; `len` is the decoded byte count; `sum` is the same FCS32
+  hex `Image.checksumHex` reports, so an imported card and a peer's card show the same digest.
+- The body is **exactly** `Image.serialize` output: header, palette, pixels. Nothing is
+  compressed. `len=` is what lets a paste that an edit box cut off be reported as truncation
+  instead of a checksum mismatch.
+- **Alphabet: standard base64** (`A-Za-z0-9+/`, `=` padding), implemented in `Codec.ToBase64`
+  and `Codec.FromBase64` - arithmetic only, no bit library. Whitespace (space, tab, CR, LF)
+  is ignored anywhere, so a text editor may rewrap it at any width.
+- The three library alphabets are **not** usable as a user-facing format and must not be reused
+  for it: the addon encode table escapes with `\001` (a control character) and the logged table
+  escapes every non printable byte, up to +100% on binary data. Both exist to get bytes through
+  a channel; PF1 exists to survive a clipboard, an editor and a SavedVariables string, and to be
+  producible by `btoa` in a browser or `base64` / `certutil -encode` on a command line.
+- Limits: decoded length at most `IMPORT_LIMIT` = 65536 bytes, dimensions `MIN_DIM`..`MAX_DIM`,
+  palette count consistent with the data. `Image.fromImportText` checks the declared `len`,
+  the checksum, then `Image.validate`, and returns a reason string for each refusal.
+- Measured cost (`Image.importCost` is exact, not an estimate): 32x32 pal8 ≈ 1.5 K characters
+  (1076 canonical bytes), 64x64 pal8 ≈ 6.7 K, 64x64 pal4 ≈ 4 K, 64x64 rgb24 ≈ 16.6 K. 32x32
+  pal8 is the size that pastes in one go.
+- **A browser page must not reimplement LibCompress.** Byte identity with our deflate/huffman +
+  `sub`/`rle` prefilters is a large brittle surface and a mismatch is invisible until a decode
+  fails. The page quantizes and previews (it needs the palette anyway), then emits PF1; the
+  add-on compresses once for SavedVariables and once more for the wire. If paste ever needs to
+  shrink, the safe step is a shared trivial RLE in ~30 lines on both sides, never DEFLATE.
+
+## Editor plan
+
+`UI/Editor.lua` is the phase 4 surface that makes an own card real; `Store.setProfile` and
+`/pf testcard` are the only ways to get one today. Agreed shape, in this order:
+
+1. **In-game painter.** A grid on `Image.new` / `setPixel` / `setIndex` / `setPalette` /
+   `quantize`, rendered through the Viewer's existing run pool: pencil, fill, palette picker,
+   undo, 16/32/64 sizes, transparent index 0, the `.plan` line, and a live cost line from
+   `Image.importCost` plus the chunk estimate. No external dependency, so it is the first thing
+   that works.
+2. **PF1 paste import.** A multiline `EditBox` and a `Paste`/`Load` button: `fromImportText` →
+   preview → confirm → `Store.setProfile`. **Never the chat box**: long text there is split into
+   real chat messages. Measure the multiline paste ceiling (`SetMaxLetters`, truncation) in game
+   before choosing a chunked-paste size; if one paste is not enough, accumulate lines with a
+   progress line and parse only on commit.
+3. **`pfedit.html`**, a single local page (opened with `file://`, no network, no install):
+   load or drop an image, downscale/crop to 16/32/64, median-cut to pal4/pal8 for the preview,
+   show the palette and the same cost line, and a **Copy PF1 text** button using
+   `navigator.clipboard` so Ctrl+V in game works. The add-on also accepts `rgb24` and calls
+   `Image.quantize`, so the page's palette work never has to match Lua bit for bit.
+4. Later, if 64x64 paste turns out to be painful: a SavedVariables route for the same PF1 text
+   (a field read once at load), which has no length limit.
+- `tools/pfconv.py` is **dropped**: no preset cards are shipped, so no build-time Python step.
+  Users never run Python; they have a browser, which is what the page is for.
 
 ## Viewer rendering
 
@@ -817,7 +888,7 @@ decision, not an implementation detail:
    would raise on it in game. `/pf inspect` (development only) reports the entry point type the
    client offered at register time, the hook route, the inspected unit, whether it is self, the
    label the button would carry, which anchor was used and whether the button is shown.
-   Offline: 387 passed, 0 failed. **The behaviour is confirmed in game**: the button follows the
+   Offline: 466 passed, 0 failed. **The behaviour is confirmed in game**: the button follows the
    inspected player, both labels are right, the click sends the request, hostile and creature
    targets add no button, and `/pf inspect` reports the anchor. What the in game look changed is
    the **shape**: the first build was a 140 px button labelled with the action, and it covered
@@ -924,6 +995,11 @@ Each of these cost a run.
 - `CHAT_MSG_ADDON_LOGGED` delivers `prefix, text, channel, sender` - the same first four
   arguments as `CHAT_MSG_ADDON`.
 - SavedVariables stays printable: store `EncodeLogged(Compress(...))`, not raw bytes.
+- A **channel encoding is not a text format**. LibCompress' addon encode table escapes the bytes
+  it cannot send with the control character `\001`, and the logged table escapes every non
+  printable byte, which inflates binary data up to 100%. Both are correct for their channel and
+  wrong for something a user copies through a clipboard or a browser holds in a variable: PF1
+  therefore has its own base64 layer in `Codec`, which `btoa` and `base64` can also produce.
 - `GetTime()` is seconds since login and resets every session; anything persisted needs
   `time()`.
 - 512 characters of `.plan` do not fit one 255 byte message; split it and announce the
@@ -934,8 +1010,17 @@ Each of these cost a run.
 - LibStub's `NewLibrary` returns nil, not an error, for an equal or higher minor, and all
   three libraries bail out on nil - so an embedded copy alongside a loaded standalone copy
   is a safe no-op.
-- The local Lua is 5.5, which is stricter than the client: `string.format("%d", 3.7)`
-  raises here but truncates in game, and `/` yields a float. Floor explicitly.
+- **`printf '\377'` is octal, Lua `"\255"` is decimal.** A base64 test vector checked with a
+  shell `printf` byte (`printf '\373'` = 251) did not match the same looking Lua escape
+  (`"\253"` = 253) and looked like an encoder bug when both sides were right. Check a byte vector
+  with the same notation the implementation uses, or print the byte value next to it.
+- The local Lua is 5.5, which is stricter than the client: `string.format("%d", 3.7)` raises
+  here but truncates in game, and `/` yields a float. Floor explicitly. It is also **looser**
+  in the other direction: 5.5 accepts syntax the client's 5.1 rejects outright, and `luac -p`
+  with the local compiler accepts it too, so nothing catches it here. **`goto` is one of those**
+  - a `goto continue` in `Codec.FromBase64` compiles and passes offline and would have raised at
+  load in game. No `goto`, no integer division `//`, no bit operators, no `<close>` in any file
+  the client loads.
 - `ns.addon.Locked` is a **function**. `if ns.addon.Locked then` is always true and
   silently blocks every view; the guard has to be `ns.addon.Locked()`.
 - `EnableMouse(true)` does not enable `OnMouseWheel`. A frame that wants the wheel needs
@@ -1188,7 +1273,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `387 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `466 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1205,7 +1290,7 @@ a creature and a hostile player, a friendly player still gets it, and a hostile 
 carries no PhotoFinger item. The phase 4 items still without an in game look all need a second
 account that runs PhotoFinger: the conditional *View PhotoFinger* / *Forget PhotoFinger* menu
 items, the stored card line in a tooltip, and the first real two-account `/pf request`.
-`UI/Inspect.lua` is **written and confirmed in game** (387 passed). Its API findings are settled
+`UI/Inspect.lua` is **written and confirmed in game** (466 passed). Its API findings are settled
 (`InspectFrame.unit` is the unit token, `InspectUnit` is the entry point to hook,
 `INSPECT_UNIT_CHANGED` is not an event) and its behaviour is right in game; the look changed its
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
