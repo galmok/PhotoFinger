@@ -24,19 +24,45 @@ local registered = false
 --------------------------------------------------------------------------------
 -- who the menu belongs to
 
--- nil unless the menu is about a player we can name: a pet, a creature, a unit that
--- is not there, or a menu whose context carries no unit at all
-function PFMenu.playerName(unit)
+-- true only for a player this add-on has a conversation with: the unit exists, is a
+-- player, and is friendly to us. A hostile player answers nothing, and the client can even
+-- refuse the whisper, so no menu item and no tooltip line belongs on one. api is
+-- replaceable so the checks can hand over a world that contains an enemy: a fake unit
+-- token does not exist in game, so a check written against the harness world alone would
+-- pass there for the wrong reason
+function PFMenu.isFriendlyPlayer(unit, api)
+	api = api or _G
 	if type(unit) ~= "string" or unit == "" then
+		return false
+	end
+	if type(api.UnitExists) ~= "function" or type(api.UnitIsPlayer) ~= "function" then
+		return false
+	end
+	if not api.UnitExists(unit) or not api.UnitIsPlayer(unit) then
+		return false
+	end
+	-- ourselves are always available to ourselves
+	if type(api.UnitIsUnit) == "function" and api.UnitIsUnit(unit, "player") then
+		return true
+	end
+	if type(api.UnitIsFriend) ~= "function" then
+		return false
+	end
+	-- the argument order LiteMount uses on this client; the answer is symmetric
+	return api.UnitIsFriend("player", unit) == true
+end
+
+-- nil unless the menu is about a friendly player we can name: a pet, a creature, an enemy,
+-- a unit that is not there, or a menu whose context carries no unit at all
+function PFMenu.playerName(unit, api)
+	if not PFMenu.isFriendlyPlayer(unit, api) then
 		return nil
 	end
-	if not (UnitExists and UnitIsPlayer and UnitName) then
+	local name = (api or _G).UnitName
+	if type(name) ~= "function" then
 		return nil
 	end
-	if not UnitExists(unit) or not UnitIsPlayer(unit) then
-		return nil
-	end
-	return UnitName(unit)
+	return name(unit)
 end
 
 function PFMenu.isSelf(unit)
@@ -282,6 +308,36 @@ function PFMenu.selfTest(check)
 	local missing = open("pfNoSuchUnitToken")
 	check("menu/a unit that is not there gets nothing",
 		#missing.buttons == 0 and missing.dividers == 0, labels(missing))
+
+	-- the friendly gate runs against a unit world the checks own. A harness unit token does
+	-- not exist in game, so a check written only against the fake global world would pass
+	-- there because UnitExists says no rather than because the gate works
+	local world = {
+		UnitExists = function(u)
+			return u == "player" or u == "pfAlly" or u == "pfFoe" or u == "pfPet"
+		end,
+		UnitIsPlayer = function(u) return u ~= "pfPet" end,
+		UnitIsUnit = function(a, b) return a == b end,
+		UnitIsFriend = function(_, other) return other ~= "pfFoe" end,
+		UnitName = function(u)
+			if u == "player" then
+				return "Self Name"
+			elseif u == "pfAlly" then
+				return "An Ally"
+			end
+			return "An Enemy"
+		end,
+	}
+	check("menu/a friendly player resolves to a name",
+		PFMenu.playerName("pfAlly", world) == "An Ally",
+		tostring(PFMenu.playerName("pfAlly", world)))
+	check("menu/a hostile player resolves to nothing",
+		PFMenu.playerName("pfFoe", world) == nil, tostring(PFMenu.playerName("pfFoe", world)))
+	check("menu/a creature resolves to nothing",
+		PFMenu.playerName("pfPet", world) == nil, tostring(PFMenu.playerName("pfPet", world)))
+	check("menu/self resolves without a friend check",
+		PFMenu.playerName("player", world) == "Self Name",
+		tostring(PFMenu.playerName("player", world)))
 
 	-- the item logic runs against a fixed peer, not against whatever the player has
 	-- targeted: in game "target" can be nothing at all, and a check that depends on the

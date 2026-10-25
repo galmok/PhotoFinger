@@ -85,6 +85,40 @@ Read it before continuing.
     unprompted"*, and the five descriptions read *"may ask for your PhotoFinger and get an
     answer"*. A setting label the user reads as a different feature is a bug, and the user
     finds it before the code does.
+- **Fifth in game round: two failures only the user could find.** `/pf menu` was confirmed
+  toggling *Request PhotoFinger* off and back on, and the options panel plus its tooltip
+  checkbox were confirmed again. Then:
+  - **`browser/advanced mode adds the checksum` failed in game with two identical strings.**
+    The suite read the persisted `advanced` setting without pinning it: with development mode
+    on, the *baseline* row already carried the checksum, so a length compare
+    (`#advancedMeta > #meta`) failed - and worse, the suite left `advanced` **off**, quietly
+    turning the user's development mode off as a side effect of `/pf selftest`. The suite now
+    saves the setting, pins it to off, restores it, and asserts the restore. The assertion also
+    stopped being a length compare: it asks for the checksum string in the advanced line and
+    its absence in the plain line, so a broken baseline cannot look like a pass or a mystery.
+  - **The 1970 timestamps in that failure detail were the suite's own fake entries**, pinned to
+    absolute stamps (`1000`, `2000` seconds past the epoch). Pinning is still required -
+    `Store.remember` stamps with whole seconds - but the values are now relative to
+    `ns.Util.stamp()`, so a detail line reads like data rather than like corruption.
+  - **The tooltip line was written on every tooltip in the game.** It trusted
+    `GameTooltip:GetUnit()`'s **first** return value, and that is a display name which the
+    client answers for a pet, a creature and a hostile player as well, so the gate that was
+    supposed to mean "a player" accepted everything. Only the **unit token** (the second return)
+    can decide who a tooltip is about: `onUnit` now reads the token, derives the name from
+    `ns.Menu.playerName` - the same resolver the menu uses, which also keeps short names that
+    match `Store` and `Comm` keys - and returns nothing at all when the token does not resolve.
+    The script route hands over the frame only, so `onUnit` reads the token back off
+    `tooltip:GetUnit()` for Classic Era and TBC. The dev line names the token it resolved
+    (`PhotoFinger: nothing stored  [mouseover]`).
+  - **A unit must also be friendly.** `playerName` used to accept any player token, which put
+    *Request PhotoFinger* on a hostile target's menu and the tooltip line on an enemy.
+    `PFMenu.isFriendlyPlayer(unit, api)` is now the single test: the unit exists, is a player,
+    is friendly (`UnitIsFriend("player", unit)`, the argument order LiteMount uses on this
+    client) - and self is always available to self. `playerName` refuses anything else, so both
+    surfaces move together. The gate is checked against a unit world the suite owns
+    (`PFMenu.playerName(unit, api)`), because a harness-only unit token does not exist in game
+    and such a check would pass there for the wrong reason; the shim world gained a hostile
+    player (`enemy`) and `UnitIsFriend`. Offline: 354 passed, 0 failed.
 - **Window chrome decision: no Blizzard window templates.** `PortraitFrameTemplate` and
   `ButtonFrameTemplate` both exist in 12.1.5 and emit the same chrome FileDataIDs as
   CharacterFrame and FriendsFrame (`374155`, `1723833`), but the icon socket is baked
@@ -143,8 +177,7 @@ Read it before continuing.
    (read at runtime, never hardcoded), `GetScript(OnShow): a handler exists` while
    `GetScript(OnTooltipSetUnit)` raises. What has **not** been seen is the stored-card line
    itself: the peer has to run PhotoFinger for a card to exist, and the inject peer's name
-   cannot be hovered, so that check belongs with the two-account run. Offline: 344 passed,
-   0 failed.
+   cannot be hovered, so that check belongs with the two-account run.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -264,10 +297,11 @@ namespace table via `local _, ns = ...`.
   `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `purgeSelected`
   `scrollHeight` `frame`, plus `ROW_H`/`VISIBLE_ROWS`/`MAX_ROWS`.
 - `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
-  `playerName` `isSelf` `request` `view` `viewSelf` `purge`, plus `tags`. The module is
-  not called `Menu` because the file calls the client framework by its global name.
-  `playerName` and `isSelf` are the add-on's general unit resolvers, not menu specific:
-  the tooltip uses them too.
+  `playerName` `isSelf` `isFriendlyPlayer` `request` `view` `viewSelf` `purge`, plus `tags`.
+  The module is not called `Menu` because the file calls the client framework by its global
+  name. `playerName(unit, api)`, `isSelf` and `isFriendlyPlayer(unit, api)` are the add-on's
+  general unit resolvers, not menu specific: the tooltip uses them too, and the `api` argument
+  is what lets the checks drive a unit world they own.
 - `UI/Tooltip.lua` - `ns.Tooltip`: `register` `registered` `available(api)` `lineFor(name)`
   `selfLine` `onUnit(tooltip, unit)`, plus `install(tooltip, api)`, `hooked()` (which route the
   client allowed: `processor`, `hooked` or `script`), `failure()` and `clearFailure()`. The
@@ -847,6 +881,19 @@ Each of these cost a run.
   exists and an invented token never does - and the logic behind it runs against stubbed
   `PFMenu.playerName` and `PFMenu.isSelf`. The same rule applies to any roster, target or
   focus dependent assertion.
+- A **display name is not a unit.** `GameTooltip:GetUnit()` answers `name, unit`, and the name
+  is there for a pet, a creature and a hostile player as well - gating on it wrote the
+  PhotoFinger line on every tooltip in the game. Only the unit token can be asked whether it
+  exists, is a player and is friendly, so anything that decides *who* a surface belongs to has
+  to read the token, and a friendly gate (`UnitIsFriend("player", unit)`) belongs in the shared
+  resolver so the menu and the tooltip cannot drift apart.
+- A **selftest that reads a persisted setting must pin it and put it back.** The browser suite
+  compared a plain row against an advanced row without pinning `advanced`: with the user's
+  development mode on, the baseline already had the checksum, the check failed in game with two
+  identical strings, and the suite left development mode switched off - state damage the user
+  notices. Pin the setting, restore it, and assert the restore. The same applies to any check
+  whose assertion is a length compare between two variants: compare for the thing that is
+  supposed to appear, or a broken baseline looks like a pass.
 - A check that reads a **harness-only field off a client global** passes offline and
   raises in game: the options suite asked for `#Settings.registered`, a recording table the
   shim hangs off the real `Settings` namespace, and got `attempt to get length of field
@@ -1004,13 +1051,15 @@ closes them again, so it deliberately leaves nothing on screen - use `/pf view m
 divider plus *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
 that name and *Forget PhotoFinger* in advanced mode; right-click your own portrait and
 expect only *View my PhotoFinger*, and the menu must **close** when an item is clicked.
-Nothing should appear for a pet or a creature. For the tooltip: hover a player who has sent
-a PhotoFinger and expect one line naming the size, format and receive time; hovering anyone
-else adds nothing, and hovering your own portrait names your own card. **A stored card needs
-a peer who runs PhotoFinger**, so with no second account use development mode to test the
-hook at all: `/pf advanced` and then any player tooltip shows
-`PhotoFinger: nothing stored  [unit]`. If even that is absent, `/pf tooltip` prints the route
-the client allowed, the refusal and whether `TooltipDataProcessor` is there. For the options
+Nothing should appear for a pet or a creature, **nor for a hostile player** - the resolver
+refuses anything that is not a friendly player, and the menu and the tooltip share it. For the
+tooltip: hover a player who has sent a PhotoFinger and expect one line naming the size, format
+and receive time; hovering anyone else adds nothing, and hovering your own portrait names your
+own card. **A stored card needs a peer who runs PhotoFinger**, so with no second account use
+development mode to test the hook at all: `/pf advanced` and then a **friendly** player's
+tooltip shows `PhotoFinger: nothing stored  [unit]`, while a creature, a pet and a hostile
+player must stay clean. If even that is absent, `/pf tooltip` prints the route the client
+allowed, the refusal and whether `TooltipDataProcessor` is there. For the options
 panel: Game Options, AddOns category **PhotoFinger** - expect the three checkboxes
 (menu items, development mode, tooltip line) and **one** policy dropdown labelled **"Who may
 ask for your PhotoFinger"** listing the five policies with exactly one selected; changing the
@@ -1037,19 +1086,21 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `347 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `354 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
 
 Next up is phase 4: the options panel, its three checkboxes, its policy dropdown and the menu
-item that closes the menu are **confirmed in game**. `UI/Menu.lua` is done and confirmed apart
-from the conditional *View PhotoFinger* / *Forget PhotoFinger* items, and `/pf menu` is new
-since the last in game run, so it needs a check there too. `UI/Tooltip.lua` is written and
-its script calls are contained; **12.1.5 has no `OnTooltipSetUnit` script on
-`GameTooltip`**, so it hooks `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit,
-fn)` instead and that is **confirmed in game**, including the options checkbox that turns the
-line off and on with no `/reload`.
+item that closes the menu are **confirmed in game**, as is `/pf menu` toggling the items.
+`UI/Menu.lua` is done and confirmed apart from the conditional *View PhotoFinger* / *Forget
+PhotoFinger* items. `UI/Tooltip.lua` is written and its script calls are contained; **12.1.5
+has no `OnTooltipSetUnit` script on `GameTooltip`**, so it hooks
+`TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)` instead and that is
+**confirmed in game**, including the options checkbox that turns the line off and on with no
+`/reload`. What still needs an in game look after the fifth round fixes: the dev-mode line must
+be **gone** from a creature, a pet and a hostile player, and a hostile player's menu must carry
+no PhotoFinger item.
 `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
 3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
 `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run

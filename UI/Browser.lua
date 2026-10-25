@@ -364,6 +364,11 @@ function Browser.selfTest(check)
 	for key, value in pairs(ns.Store.received) do
 		saved[key] = value
 	end
+	-- advanced is a persisted user setting and this suite paints with it twice, so it is
+	-- pinned and restored: the first version left it off, which quietly turned the user's
+	-- development mode off as a side effect of /pf selftest
+	local savedAdvanced = ns.Store.setting("advanced", false)
+	ns.Store.setSetting("advanced", false)
 	wipe(ns.Store.received)
 	selectedKey = nil
 	-- /pf browse may already have opened the window in the harness, so start from a
@@ -373,7 +378,11 @@ function Browser.selfTest(check)
 	local card = ns.Image.testCard(8, 8)
 	local first = ns.Store.remember("Alpha", card, "first plan")
 	local second = ns.Store.remember("Beta", card, "second plan")
-	first.when, second.when = 1000, 2000
+	-- pinned relative to now rather than absolute: an absolute stamp lands in 1970 and a
+	-- failure detail then reads like a data bug, while receive order still has to be pinned
+	-- because Store.remember stamps with whole seconds
+	local base = ns.Util.stamp()
+	first.when, second.when = base - 3600, base - 1800
 
 	local safe, why = pcall(Browser.refresh)
 	check("browser/refresh before the window exists is safe", safe, why)
@@ -404,8 +413,14 @@ function Browser.selfTest(check)
 	local advancedMeta = select(2, Browser.rowText(1))
 	ns.Store.setSetting("advanced", false)
 	Browser.refresh()
+	-- the assertion is about the checksum being there and not being there, not about the
+	-- length: a baseline that already carries it means the pin above failed, and a length
+	-- compare calls that a pass
+	local sum = tostring(Browser.entries()[1].sum)
 	check("browser/advanced mode adds the checksum",
-		advancedMeta ~= nil and meta ~= nil and #advancedMeta > #meta,
+		advancedMeta ~= nil and meta ~= nil
+		and advancedMeta:find(sum, 1, true) ~= nil
+		and meta:find(sum, 1, true) == nil,
 		tostring(meta) .. " / " .. tostring(advancedMeta))
 
 	check("browser/select by name works", Browser.select("alpha") == true, "not selected")
@@ -449,6 +464,10 @@ function Browser.selfTest(check)
 		ns.Store.received[key] = value
 	end
 	selectedKey = nil
+	ns.Store.setSetting("advanced", savedAdvanced)
+	check("browser/the suite leaves the development mode it found",
+		ns.Store.setting("advanced", false) == savedAdvanced,
+		tostring(ns.Store.setting("advanced", false)))
 end
 
 ns.RegisterTests("browser", Browser.selfTest)

@@ -137,11 +137,13 @@ local function processorRoute(tooltip, api, callback)
 			-- this runs inside Blizzard's tooltip code: a raise here would break the
 			-- tooltip for the user, so the whole body is contained
 			local innerOk, innerErr = pcall(function()
-				local name, unit
+				local unit
 				if type(which.GetUnit) == "function" then
-					name, unit = which:GetUnit()
+					-- GetUnit answers name, unit: the name is there for a pet, a creature
+					-- and an enemy as well, so only the unit token can decide who this is
+					_, unit = which:GetUnit()
 				end
-				callback(which, unit, name)
+				callback(which, unit)
 			end)
 			if not innerOk then
 				failure = "the collector callback failed: " .. tostring(innerErr)
@@ -165,17 +167,18 @@ function Tooltip.install(tooltip, api)
 	local reasons = {}
 
 	-- the collector first: it is the surface this client drives unit tooltips through
-	local ok, route = processorRoute(tooltip, api, function(which, unit, name)
-		Tooltip.onUnit(which, unit, name)
+	local ok, route = processorRoute(tooltip, api, function(which, unit)
+		Tooltip.onUnit(which, unit)
 	end)
 	if ok then
 		return true, route
 	end
 	reasons[#reasons + 1] = route
 
-	-- then the script, which is what Classic Era and TBC in the TOC have
-	ok, route = scriptRoute(tooltip, function(which, unit)
-		Tooltip.onUnit(which, unit, nil)
+	-- then the script, which is what Classic Era and TBC in the TOC have; it hands over the
+	-- frame only, so onUnit reads the unit back off the tooltip
+	ok, route = scriptRoute(tooltip, function(which)
+		Tooltip.onUnit(which)
 	end)
 	if ok then
 		return true, route
@@ -214,10 +217,25 @@ function Tooltip.selfLine()
 		ns.Util.formatStamp(profile and profile.updated))
 end
 
--- the unit resolver is the menu's: nil for a pet, a creature, or a unit that is not there.
--- knownName is what the tooltip already knows - the collector route has it, the script route
--- does not
-function Tooltip.onUnit(tooltip, unit, knownName)
+-- the unit token is the only thing that may decide who this tooltip is about. The collector
+-- hands back a name as well, and GetUnit answers one for a pet, a creature and a hostile
+-- player too - so a name based gate put the line on every tooltip in the game, which is what
+-- the first in game run showed. ns.Menu.playerName is the same resolver the menu uses and
+-- returns nil for anything that is not a friendly player
+local function unitToken(tooltip, unit)
+	if type(unit) == "string" and unit ~= "" then
+		return unit
+	end
+	if type(tooltip.GetUnit) == "function" then
+		local _, token = tooltip:GetUnit()
+		if type(token) == "string" and token ~= "" then
+			return token
+		end
+	end
+	return nil
+end
+
+function Tooltip.onUnit(tooltip, unit)
 	if not ns.Store.setting("tooltip", true) then
 		return nil
 	end
@@ -225,15 +243,13 @@ function Tooltip.onUnit(tooltip, unit, knownName)
 		return nil
 	end
 
-	local name = knownName
-	if type(name) ~= "string" or name == "" then
-		name = ns.Menu.playerName(unit)
-	end
+	local token = unitToken(tooltip, unit)
+	local name = ns.Menu.playerName(token)
 	if not name then
 		return nil
 	end
 
-	local isSelf = (unit ~= nil and ns.Menu.isSelf(unit) == true)
+	local isSelf = (token ~= nil and ns.Menu.isSelf(token) == true)
 		or (type(UnitName) == "function" and name == UnitName("player"))
 
 	local text
@@ -246,8 +262,7 @@ function Tooltip.onUnit(tooltip, unit, knownName)
 	-- development mode shows the line even when nothing is stored, so a working hook can be
 	-- told apart from a dead one without needing a second account that runs the add-on
 	if not text and ns.advanced() then
-		text = string.format("PhotoFinger: nothing stored%s",
-			type(unit) == "string" and ("  [" .. unit .. "]") or "")
+		text = string.format("PhotoFinger: nothing stored  [%s]", tostring(token))
 	end
 	if not text then
 		return nil
@@ -417,6 +432,38 @@ function Tooltip.selfTest(check)
 		}
 	end
 
+	-- the gate first, driven by the resolver the add-on really uses: the harness world defines
+	-- a creature ("focus") and a hostile player ("enemy"), and neither may produce a line even
+	-- in development mode. The first build wrote one on every tooltip in the game, because it
+	-- trusted the name GameTooltip:GetUnit() answers with, and that name is there for a
+	-- creature and an enemy as well. In game both tokens simply do not exist, so the checks
+	-- hold there for the plain reason that no unit resolves at all
+	ns.Store.setSetting("advanced", true)
+	local creature = lineFrame("A Creature", "focus")
+	check("tooltip/a creature gets no line even in development mode",
+		Tooltip.onUnit(creature) == nil and #creature.lines == 0, tostring(creature.lines[1]))
+	local foe = lineFrame("An Enemy", "enemy")
+	check("tooltip/a hostile player gets no line even in development mode",
+		Tooltip.onUnit(foe) == nil and #foe.lines == 0, tostring(foe.lines[1]))
+	ns.Store.setSetting("advanced", false)
+
+	-- the rest of the handler runs against stubbed units: the real GameTooltip must not be
+	-- drawn on during a selftest, and a check that resolved a real unit token would depend on
+	-- what the player happens to have targeted (see the menu suite)
+	local savedPlayerName, savedIsSelf = ns.Menu.playerName, ns.Menu.isSelf
+	ns.Menu.playerName = function(unit)
+		if unit == "pfPeer" then
+			return PEER
+		end
+		if unit == "pfSelf" then
+			return "Self Peer"
+		end
+		return nil
+	end
+	ns.Menu.isSelf = function(unit)
+		return unit == "pfSelf"
+	end
+
 	local owned = scriptFrame(true)
 	local hookOk, hookRoute = Tooltip.install(owned, NO_ROUTE)
 	check("tooltip/a frame that already has the script is hooked, not replaced",
@@ -517,24 +564,6 @@ function Tooltip.selfTest(check)
 		type(planLine) == "string" and planLine:find("plan only", 1, true) ~= nil,
 		tostring(planLine))
 	ns.Store.forget(PEER)
-
-	-- the handler itself is driven through stand in tooltips and stubbed units: the real
-	-- GameTooltip must not be drawn on during a selftest, and a check that resolved a real
-	-- unit token would depend on what the player happens to have targeted (see the menu
-	-- suite)
-	local savedPlayerName, savedIsSelf = ns.Menu.playerName, ns.Menu.isSelf
-	ns.Menu.playerName = function(unit)
-		if unit == "pfPeer" then
-			return PEER
-		end
-		if unit == "pfSelf" then
-			return "Self Peer"
-		end
-		return nil
-	end
-	ns.Menu.isSelf = function(unit)
-		return unit == "pfSelf"
-	end
 
 	local function fakeTooltip()
 		return lineFrame(nil, nil)

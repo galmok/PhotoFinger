@@ -41,16 +41,23 @@ function GetNumGuildMembers() return 0 end
 function GetGuildRosterInfo(index) return nil end
 
 -- a fixed fake world for the surfaces that need units: "player" is self, "target" is
--- another player, "focus" is a creature, and any other name does not exist
+-- another friendly player, "enemy" is a player who is not friendly, "focus" is a creature,
+-- and any other name does not exist
 local fakeUnits = {
 	player = { name = "Self Name", player = true, self = true },
 	target = { name = "Target Name", player = true },
+	enemy = { name = "An Enemy", player = true, hostile = true },
 	focus = { name = "A Creature", player = false },
 }
 function UnitExists(unitId) return fakeUnits[unitId] ~= nil end
 function UnitIsPlayer(unitId)
 	local unit = fakeUnits[unitId]
 	return unit ~= nil and unit.player == true
+end
+function UnitIsFriend(a, b)
+	local first, second = fakeUnits[a], fakeUnits[b]
+	if not first or not second then return false end
+	return first.hostile ~= true and second.hostile ~= true
 end
 function UnitIsUnit(a, b)
 	local unit = fakeUnits[a]
