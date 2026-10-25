@@ -119,6 +119,10 @@ Read it before continuing.
     (`PFMenu.playerName(unit, api)`), because a harness-only unit token does not exist in game
     and such a check would pass there for the wrong reason; the shim world gained a hostile
     player (`enemy`) and `UnitIsFriend`. Offline: 354 passed, 0 failed.
+  - **All of it is confirmed in game**: 354 passed there as well, development mode was still on
+    after `/pf selftest`, the dev-mode tooltip line is gone from a pet, a creature and a hostile
+    player, a friendly player still gets it, and a hostile player's menu carries no PhotoFinger
+    item.
 - **Window chrome decision: no Blizzard window templates.** `PortraitFrameTemplate` and
   `ButtonFrameTemplate` both exist in 12.1.5 and emit the same chrome FileDataIDs as
   CharacterFrame and FriendsFrame (`374155`, `1723833`), but the icon socket is baked
@@ -1098,9 +1102,11 @@ PhotoFinger* items. `UI/Tooltip.lua` is written and its script calls are contain
 has no `OnTooltipSetUnit` script on `GameTooltip`**, so it hooks
 `TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, fn)` instead and that is
 **confirmed in game**, including the options checkbox that turns the line off and on with no
-`/reload`. What still needs an in game look after the fifth round fixes: the dev-mode line must
-be **gone** from a creature, a pet and a hostile player, and a hostile player's menu must carry
-no PhotoFinger item.
+`/reload`. The friendly gate is **confirmed in game** too: the dev-mode line is gone from a pet,
+a creature and a hostile player, a friendly player still gets it, and a hostile player's menu
+carries no PhotoFinger item. The phase 4 items still without an in game look all need a second
+account that runs PhotoFinger: the conditional *View PhotoFinger* / *Forget PhotoFinger* menu
+items, the stored card line in a tooltip, and the first real two-account `/pf request`.
 `UI/Inspect.lua` has **not** been started: the inspect probes under **Phase 4 surfaces** item
 3 have already shown that the plan's names are wrong there (`InspectFrame` does not exist at
 `ADDON_LOADED`, `InspectUnit` is a function, `INSPECT_UNIT_CHANGED` is not an event), so run
