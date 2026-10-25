@@ -183,14 +183,15 @@ Read it before continuing.
    `GetScript(OnTooltipSetUnit)` raises. What has **not** been seen is the stored-card line
    itself: the peer has to run PhotoFinger for a card to exist, and the inject peer's name
    cannot be hovered, so that check belongs with the two-account run.
-- **Inspect button is written offline: `UI/Inspect.lua`.** One `UIPanelButtonTemplate` button on
-  the inspect window that follows the inspected unit: *Request PhotoFinger* for a friendly player
-  with no card, *View PhotoFinger* when one is stored, *My PhotoFinger* for self. The inspected
-  unit is read from **`InspectFrame.unit`, a unit token** (the probe answered `target`), and the
-  button is placed from a `hooksecurefunc(_G, "InspectUnit", ...)` hook plus `INSPECT_READY`,
-  because `InspectFrame` is nil at `ADDON_LOADED`. **12.1.5 has no self inspect**: `/inspect`
-  with nothing targeted does nothing, which is what killed the first build's self-only button.
-  Not looked at in game yet.
+- **Inspect button is written and confirmed in game: `UI/Inspect.lua`.** One small square button
+  marked **`PF`** on the inspect window that follows the inspected unit: it **requests** from a
+  friendly player with no card, **views** one whose card is stored, and opens the own card for
+  self; the action is named on hover rather than on the button, because a labelled button covered
+  the window's own text. The inspected unit is read from **`InspectFrame.unit`, a unit token**
+  (the probe answered `target`), and the button is placed from a `hooksecurefunc(_G,
+  "InspectUnit", ...)` hook plus `INSPECT_READY`, because `InspectFrame` is nil at
+  `ADDON_LOADED`. **12.1.5 has no self inspect**: `/inspect` with nothing targeted does nothing,
+  which is what killed the first build's self-only button.
 - **Options panel is done and seen in game: `UI/Options.lua`.** It uses
   `Settings.RegisterVerticalLayoutCategory` + `RegisterProxySetting` + `CreateCheckbox` +
   `CreateDropdown` + `CreateControlTextContainer` + `RegisterAddOnCategory`, and registers
@@ -331,7 +332,9 @@ one namespace table via `local _, ns = ...`.
 - `UI/Inspect.lua` - `ns.Inspect`: `register` `registered` `hooked` `entryPoint()`
   `available(api)` `unit(api)` `forSelf(api)` `label(api)` `act` `place(api, parent)`
   `onInspectUnit` `drop(parent)` `placed(parent)` `shown(parent)` `button(parent)`
-  `anchoredFor(parent)`. Buttons are recorded per window rather than one module level button,
+  `anchoredFor(parent)` `markSize()` `hoverOn(b, api)` `hoverOff(api)`. The button carries the
+  mark `PF`; `label(api)` is the sentence shown on hover and printed by the command. Buttons are
+  recorded per window rather than one module level button,
   so a check that places one on its own frame can never move or hide the button belonging to
   the user's inspect window. `/pf inspect` is the development diagnostic.
 
@@ -814,9 +817,16 @@ decision, not an implementation detail:
    would raise on it in game. `/pf inspect` (development only) reports the entry point type the
    client offered at register time, the hook route, the inspected unit, whether it is self, the
    label the button would carry, which anchor was used and whether the button is shown.
-   Offline: 383 passed, 0 failed; **the button has to be looked at in game again** - the anchor
-   is the thing to confirm, and whether the close button was found or the corner fallback was
-   used is readable from `/pf inspect`.
+   Offline: 387 passed, 0 failed. **The behaviour is confirmed in game**: the button follows the
+   inspected player, both labels are right, the click sends the request, hostile and creature
+   targets add no button, and `/pf inspect` reports the anchor. What the in game look changed is
+   the **shape**: the first build was a 140 px button labelled with the action, and it covered
+   the window's own text. The button is now a 40 x 22 square marked **`PF`**, held off the window
+   edge and below the close button by 8 px, and the hover line names the action the click would
+   take. `hoverOn(b, api)` takes the tooltip from `api`, so the checks drive a tooltip they own
+   instead of reading harness fields off the client's `GameTooltip`, and it is contained, because
+   a hover nicety must never be what raises over the user's own window. `markSize()` is asked for
+   the size instead of reading `GetWidth()` back: the client hands geometry out as floats.
 4. **Options panel** via `Settings.RegisterAddOnCategory` plus one of the two category
    registrations: `Settings.RegisterCanvasLayoutCategory` (own frame, more control) or
    `Settings.RegisterVerticalLayoutCategory` (Blizzard lays it out). Register the category
@@ -877,9 +887,10 @@ decision, not an implementation detail:
    right-click menu is **done and confirmed in game** (`UI/Menu.lua`), the options panel
    (`UI/Options.lua`) with its three checkboxes and its policy dropdown is **done and confirmed
    in game**, and the `GameTooltip` line (`UI/Tooltip.lua`) is hooked through the tooltip data
-   collector, also **confirmed in game**. `UI/Inspect.lua` is done offline and needs an in game
-   look. Still open: the conditional menu items and the stored tooltip line (both need a peer
-   who runs the add-on), and `UI/Editor.lua`, which is not started.
+   collector, also **confirmed in game**. `UI/Inspect.lua` is done and **confirmed in game**,
+   with its `PF` mark and its inset from the window edge settled by an in game look. Still open:
+   the conditional menu items, the inspect *View PhotoFinger* variant and the stored tooltip line
+   (all three need a peer who runs the add-on), and `UI/Editor.lua`, which is not started.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
    chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
@@ -1053,6 +1064,10 @@ Each of these cost a run.
   `/inspect` with nothing targeted does nothing - so the button could never have been seen.
   Before gating a surface on a condition, check that the client can even get there; the answer
   here came from typing `/inspect` once.
+- A **button added to a Blizzard window is a guest in somebody else's layout**: a 140 px button
+  labelled with its action covered the inspect window's own text. A small mark, the action named
+  on hover, and an inset from the window edge is what fits - the same lesson the Viewer's header
+  and footer bands learned.
 - A Blizzard frame that is **nil at `ADDON_LOADED`** is not a frame you can hook: `InspectFrame`
   answered nil at load time and existed once the window had been opened. Reach such a window
   through the **function that opens it** (`hooksecurefunc(_G, "InspectUnit", fn)` runs after the
@@ -1145,13 +1160,14 @@ ask for your PhotoFinger"** listing the five policies with exactly one selected;
 selection moves it, survives a `/reload`, and `/pf policy` reports the same value the dropdown
 shows. Uncheck the tooltip checkbox and the tooltip line must disappear from the next tooltip
 without a `/reload`. `/pf menu` must toggle the right-click items off and back on from chat.
-For inspect: open the inspect window on **another player** and expect one button under the
-window's close button: *Request PhotoFinger* when nothing is stored for that name and *View
-PhotoFinger* when a card is stored - the click must do the same thing the menu item does. A
-pet, a creature or a hostile player must add **no** button. `/pf inspect` reports whether the
-close button was found or the corner fallback was used. The selftest never opens the inspect
-window, so this is a look, not a check - it is also how the button's anchor gets settled, as it
-did for the other two windows.
+For inspect: open the inspect window on **another player** and expect one small button marked
+**`PF`** under the window's close button, inset from the window edge and clear of the window's
+own text; hovering it names the action the click would take - *Request PhotoFinger* when nothing
+is stored for that name, *View PhotoFinger* when a card is stored - and the click must do the same
+thing the menu item does. A pet, a creature or a hostile player must add **no** button.
+`/pf inspect` reports whether the close button was found or the corner fallback was used. The
+selftest never opens the inspect window, so this is a look, not a check - it is also how the
+button's anchor gets settled, as it did for the other two windows.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -1172,7 +1188,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `383 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `387 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1189,9 +1205,11 @@ a creature and a hostile player, a friendly player still gets it, and a hostile 
 carries no PhotoFinger item. The phase 4 items still without an in game look all need a second
 account that runs PhotoFinger: the conditional *View PhotoFinger* / *Forget PhotoFinger* menu
 items, the stored card line in a tooltip, and the first real two-account `/pf request`.
-`UI/Inspect.lua` is **written and offline verified** (383 passed). Its API findings are settled
+`UI/Inspect.lua` is **written and confirmed in game** (387 passed). Its API findings are settled
 (`InspectFrame.unit` is the unit token, `InspectUnit` is the entry point to hook,
-`INSPECT_UNIT_CHANGED` is not an event), and the one thing left is to **look at the window in
-game**: the button's anchor and size are the same class of thing the Viewer and the Browser
-needed three rounds to settle. The phase 4 surfaces after it are the editor (`UI/Editor.lua`,
-not started, which is what the inspect button eventually edits as well) and phase 5.
+`INSPECT_UNIT_CHANGED` is not an event) and its behaviour is right in game; the look changed its
+**shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
+labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
+peer who runs the add-on before it can be seen. The phase 4 surfaces after it are the editor
+(`UI/Editor.lua`, not started, which is what the inspect button eventually edits as well) and
+phase 5.

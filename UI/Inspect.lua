@@ -31,7 +31,14 @@ ns.Inspect = PFInspect
 -- same actions at the place where the player is already on screen. Self is still handled for
 -- the interfaces in the TOC that can inspect themselves.
 
-local BUTTON_W, BUTTON_H = 140, 22
+-- the window is 338 wide and the button shares its band with the model, the name and the item
+-- level, so it is a small square marked with the add-on name rather than a labelled button: a
+-- full sentence would cover the window's own text. The hover line says what the click does,
+-- and the two EDGE values hold the button off the window edge and below the close button
+local BUTTON_W, BUTTON_H, MARK, EDGE_IN, EDGE_DOWN = 40, 22, "PF", 8, 8
+
+-- the same colours the tooltip line uses
+local TIP_R, TIP_G, TIP_B = 0.6, 0.8, 1
 
 local registered, hooked, entryPoint
 
@@ -167,10 +174,12 @@ end
 local function anchorOnto(frame, b)
 	local close = closeOf(frame)
 	if close then
-		b:SetPoint("TOPRIGHT", close, "BOTTOMRIGHT", 0, -10)
+		b:SetPoint("TOPRIGHT", close, "BOTTOMRIGHT", -EDGE_IN, -EDGE_DOWN)
 		return "close"
 	end
-	b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -32, -34)
+	-- a window with no close button child at all: the frame edge is the only reference, so the
+	-- offsets carry the allowance for the window's own border art as well
+	b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -(EDGE_IN + 8), -(EDGE_DOWN + 24))
 	return "corner"
 end
 
@@ -198,6 +207,45 @@ function PFInspect.anchoredFor(parent)
 	return anchors[parent]
 end
 
+-- the size of the mark, asked instead of reading the widget back: the client hands geometry
+-- out as floats, so a check that compared GetWidth() would be comparing the shim to itself
+function PFInspect.markSize()
+	return BUTTON_W, BUTTON_H
+end
+
+-- "PF" is a mark and not a sentence, so hovering says what the click would do. The tooltip is
+-- taken from api, never from a global the checks could have invented: an api without one is
+-- refused rather than allowed to draw on the user's real tooltip
+function PFInspect.hoverOn(b, api)
+	local text = PFInspect.label(api)
+	local tip = api and api.GameTooltip or nil
+	if not text or type(b) ~= "table" or type(tip) ~= "table"
+		or type(tip.SetOwner) ~= "function" or type(tip.AddLine) ~= "function"
+		or type(tip.Show) ~= "function" then
+		return false
+	end
+	-- contained: a hover nicety must never be the thing that raises while the user is
+	-- pointing at their own inspect window
+	local ok, err = pcall(function()
+		tip:SetOwner(b, "ANCHOR_RIGHT")
+		tip:AddLine(text, TIP_R, TIP_G, TIP_B)
+		tip:Show()
+	end)
+	if not ok then
+		return false, err
+	end
+	return true
+end
+
+function PFInspect.hoverOff(api)
+	local tip = api and api.GameTooltip or nil
+	if type(tip) ~= "table" or type(tip.Hide) ~= "function" then
+		return false
+	end
+	local ok = pcall(tip.Hide, tip)
+	return ok == true
+end
+
 -- parent defaults to the inspect window itself, because that is where the button belongs;
 -- the checks pass a frame they own, which is a real frame on every client and keeps the
 -- selftest from depending on a window the user may or may not have opened
@@ -221,16 +269,22 @@ function PFInspect.place(api, parent)
 	if b == nil then
 		b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 		b:SetSize(BUTTON_W, BUTTON_H)
+		b:SetText(MARK)
 		b:RegisterForClicks("LeftButtonUp")
 		-- the api is captured so a click acts on the window the button was made for; for the
 		-- real window that api is _G, which is what the inspected unit lives in
 		b:SetScript("OnClick", function()
 			PFInspect.act(api)
 		end)
+		b:SetScript("OnEnter", function()
+			PFInspect.hoverOn(b, api)
+		end)
+		b:SetScript("OnLeave", function()
+			PFInspect.hoverOff(api)
+		end)
 		buttons[frame], anchors[frame] = b, anchorOnto(frame, b)
 	end
 
-	b:SetText(label)
 	b:Show()
 	return true
 end
@@ -417,14 +471,45 @@ function PFInspect.selfTest(check)
 	local placed = PFInspect.place(api, host)
 	check("inspect/the button is placed on the inspect window", placed == true, tostring(placed))
 	local b = PFInspect.button(host)
-	check("inspect/the button is named for what it does",
-		b ~= nil and b:GetText() == "My PhotoFinger", tostring(b and b:GetText()))
+	check("inspect/the button is the small PF mark",
+		b ~= nil and b:GetText() == "PF" and PFInspect.markSize() == 40,
+		tostring(b and b:GetText()) .. " at " .. tostring(PFInspect.markSize()))
 	check("inspect/the button is anchored to the close button",
 		PFInspect.anchoredFor(host) == "close", tostring(PFInspect.anchoredFor(host)))
 	check("inspect/the button is shown for a card of your own",
 		PFInspect.shown(host) == true, "hidden")
 	check("inspect/the button has a click handler",
 		b ~= nil and type(b:GetScript("OnClick")) == "function", "no handler")
+	check("inspect/the button explains itself on hover",
+		b ~= nil and type(b:GetScript("OnEnter")) == "function"
+		and type(b:GetScript("OnLeave")) == "function", "no hover handler")
+
+	-- the hover line is driven through a tooltip the suite owns: reading lines off the client's
+	-- own GameTooltip would be a harness field on a client namespace, which is exactly the trap
+	-- the options suite fell into
+	local tip = { lines = {}, shown = false }
+	function tip:SetOwner(owner, anchor)
+		self.owner, self.anchor = owner, anchor
+	end
+	function tip:AddLine(text)
+		self.lines[#self.lines + 1] = text
+	end
+	function tip:Show()
+		self.shown = true
+	end
+	function tip:Hide()
+		self.shown = false
+	end
+	local hovered = PFInspect.hoverOn(b, { InspectFrame = api.InspectFrame, GameTooltip = tip })
+	check("inspect/hover names the action the click would take",
+		hovered == true and tip.owner == b and tip.shown == true
+		and tip.lines[1] == "My PhotoFinger",
+		tostring(hovered) .. " [" .. tostring(tip.lines[1]) .. "]")
+	check("inspect/leaving hides the hover line",
+		PFInspect.hoverOff({ GameTooltip = tip }) == true and tip.shown == false,
+		"still shown")
+	check("inspect/hover refuses an api with no tooltip",
+		PFInspect.hoverOn(b, { InspectFrame = api.InspectFrame }) == false, "drew anyway")
 
 	-- the click is driven through the handler, not through the mouse, and it acts on the
 	-- window the button was made for even though the stubs above are back in place
