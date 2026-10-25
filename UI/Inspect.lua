@@ -17,17 +17,21 @@ ns.Inspect = PFInspect
 --                       raises for a name the client does not know.
 --   InspectFrameUnit, InspectFrame_Show, GetInspect, InspectModelPane1 do not exist here.
 --   InspectFrameTab1, InspectPaperDollFrame do exist.
+--   /inspect with nothing targeted does nothing: **this client has no self inspect**, so a
+--   button that only appeared for self would never have been seen at all - which is what the
+--   first build did.
 --
 -- The surface is a button and not a tab. A 4th tab would mean INSPECTFRAME_SUBFRAMES,
 -- InspectFrameTab4 and PanelTemplates_SetNumTabs, which is phase 5 and guarded.
 --
--- What the button is for: your own card. Inspect is the one window where a player is
--- looked at in detail, and this is where a card of your own gets noticed. Asking for and
--- looking at somebody else's card belongs to the unit right-click menu, which is the
--- primary send surface; putting the same items here would double the states to keep
--- consistent for no extra reach.
+-- What the button does: it follows the unit being inspected, because inspect is where a
+-- player is looked at. Asking for a card that is not stored yet and opening one that is
+-- stored are the two things a player wants here. The unit menu stays the primary send
+-- surface and carries the same pair plus the advanced-only Forget item; this button is the
+-- same actions at the place where the player is already on screen. Self is still handled for
+-- the interfaces in the TOC that can inspect themselves.
 
-local BUTTON_W, BUTTON_H = 152, 22
+local BUTTON_W, BUTTON_H = 140, 22
 
 local registered, hooked, entryPoint
 
@@ -68,30 +72,75 @@ function PFInspect.forSelf(api)
 	return unit ~= nil and ns.Menu.isSelf(unit) == true
 end
 
--- the label doubles as the decision: nil means the button has no business being on screen.
--- Nothing stored means no button either, for the reason the tooltip line has: a control that
--- can only say "there is nothing here" is noise. The editor gets its entry point here later.
-function PFInspect.label(api)
-	if not PFInspect.forSelf(api) then
+-- who the button belongs to: nil for a pet, a creature, a hostile player or nobody, a name
+-- and self for the rest. The resolver is the menu's, so the two surfaces cannot disagree
+-- about who a PhotoFinger conversation is possible with
+local function target(api)
+	local unit = PFInspect.unit(api)
+	if unit == nil then
 		return nil
 	end
-	if not ns.Store.profileImage() then
+	if ns.Menu.isSelf(unit) then
+		return "player", true
+	end
+	local name = ns.Menu.playerName(unit)
+	if not name then
 		return nil
 	end
-	return "My PhotoFinger"
+	return name, false
 end
 
-function PFInspect.act()
-	if not ns.Store.profileImage() then
-		ns.Util.Print("you have no PhotoFinger stored yet.")
-		return nil, "no profile stored"
+-- the label doubles as the decision: nil means the button has no business being on screen
+function PFInspect.label(api)
+	local name, self = target(api)
+	if not name then
+		return nil
 	end
-	local ok, why = ns.Viewer.showProfile()
-	if not ok then
-		ns.Util.Errorf("%s", tostring(why))
-		return nil, why
+	if self then
+		-- our own card, when this interface can inspect itself at all
+		if not ns.Store.profileImage() then
+			return nil
+		end
+		return "My PhotoFinger"
 	end
-	return ok
+	local entry = ns.Store.lookup(name)
+	if entry and entry.image then
+		return "View PhotoFinger"
+	end
+	return "Request PhotoFinger"
+end
+
+function PFInspect.act(api)
+	local name, self = target(api)
+	if not name then
+		return nil, "nobody is being inspected"
+	end
+
+	if self then
+		if not ns.Store.profileImage() then
+			ns.Util.Print("you have no PhotoFinger stored yet.")
+			return nil, "no profile stored"
+		end
+		local ok, why = ns.Viewer.showProfile()
+		if not ok then
+			ns.Util.Errorf("%s", tostring(why))
+			return nil, why
+		end
+		return ok
+	end
+
+	local entry = ns.Store.lookup(name)
+	if entry and entry.image then
+		local ok, why = ns.Viewer.show(name)
+		if not ok then
+			ns.Util.Errorf("%s", tostring(why))
+			return nil, why
+		end
+		return ok
+	end
+
+	-- Menu.request prints its own answer, which is the feedback for a click
+	return ns.Menu.request(name)
 end
 
 -- a button belongs to a window, so the record is keyed by window. The selftest places its
@@ -100,17 +149,35 @@ end
 -- dropped is the record plus a Hide.
 local buttons, anchors = {}, {}
 
-local function anchorOnto(api, b, frame)
-	-- the tab strip is the part of this window whose position is known: InspectFrameTab1 is
-	-- there in 12.1.5 and it hangs off the bottom edge, so the button goes inside the window
-	-- just above it rather than at a guessed offset into the frame
-	local tabs = (api or _G).InspectFrameTab1
-	if type(tabs) == "table" then
-		b:SetPoint("BOTTOMLEFT", tabs, "TOPLEFT", 0, 6)
-		return "tabs"
+-- the close button is where the top right corner of the window is, and it is the one part of
+-- this window the add-on may anchor to without guessing: frames built from the panel
+-- templates keep it under CloseButton, and the older ones name it after the frame
+local function closeOf(frame)
+	if type(frame.CloseButton) == "table" then
+		return frame.CloseButton
 	end
-	b:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, 14)
-	return "frame"
+	local name = type(frame.GetName) == "function" and frame:GetName() or nil
+	local named = type(name) == "string" and _G[name .. "CloseButton"] or nil
+	if type(named) == "table" then
+		return named
+	end
+	return nil
+end
+
+local function anchorOnto(frame, b)
+	local close = closeOf(frame)
+	if close then
+		b:SetPoint("TOPRIGHT", close, "BOTTOMRIGHT", 0, -10)
+		return "close"
+	end
+	b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -32, -34)
+	return "corner"
+end
+
+-- a parent has to be a real widget: a stand in api in the checks describes a window with a
+-- plain table, and CreateFrame would raise on that in game, so the refusal belongs here
+local function isFrame(candidate)
+	return type(candidate) == "table" and type(candidate.SetPoint) == "function"
 end
 
 function PFInspect.placed(parent)
@@ -129,12 +196,6 @@ end
 
 function PFInspect.anchoredFor(parent)
 	return anchors[parent]
-end
-
--- a parent has to be a real widget: a stand in api in the checks describes a window with a
--- plain table, and CreateFrame would raise on that in game, so the refusal belongs here
-local function isFrame(candidate)
-	return type(candidate) == "table" and type(candidate.SetPoint) == "function"
 end
 
 -- parent defaults to the inspect window itself, because that is where the button belongs;
@@ -161,10 +222,12 @@ function PFInspect.place(api, parent)
 		b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 		b:SetSize(BUTTON_W, BUTTON_H)
 		b:RegisterForClicks("LeftButtonUp")
+		-- the api is captured so a click acts on the window the button was made for; for the
+		-- real window that api is _G, which is what the inspected unit lives in
 		b:SetScript("OnClick", function()
-			PFInspect.act()
+			PFInspect.act(api)
 		end)
-		buttons[frame], anchors[frame] = b, anchorOnto(api, b, frame)
+		buttons[frame], anchors[frame] = b, anchorOnto(frame, b)
 	end
 
 	b:SetText(label)
@@ -227,15 +290,16 @@ end)
 ns.RegisterCommand("inspect", "report the inspect window hook and the button",
 	function()
 		local frame = _G.InspectFrame
+		local real = type(frame) == "table"
 		ns.Util.Printf("entry point %s, hooked %s, window %s, button %s.",
 			tostring(PFInspect.entryPoint()), tostring(PFInspect.hooked()),
 			tostring(PFInspect.available()),
-			tostring(type(frame) == "table" and PFInspect.placed(frame) or false))
+			tostring(real and PFInspect.placed(frame) or false))
 		ns.Util.Printf("inspected unit %s, self %s, label %s, anchored %s, shown %s.",
 			tostring(PFInspect.unit()), tostring(PFInspect.forSelf()),
 			tostring(PFInspect.label()),
-			tostring(type(frame) == "table" and PFInspect.anchoredFor(frame) or nil),
-			tostring(type(frame) == "table" and PFInspect.shown(frame) or false))
+			tostring(real and PFInspect.anchoredFor(frame) or nil),
+			tostring(real and PFInspect.shown(frame) or false))
 	end, true)
 
 --------------------------------------------------------------------------------
@@ -261,64 +325,150 @@ function PFInspect.selfTest(check)
 		PFInspect.forSelf({ InspectFrame = { unit = "player" } }) == true
 		and PFInspect.forSelf({ InspectFrame = { unit = "pfNoSuchUnitToken" } }) == false,
 		"the self test is wrong")
-	check("inspect/another player gets no button",
-		PFInspect.label({ InspectFrame = { unit = "target" } }) == nil, "a label")
-	check("inspect/the button is only there for a stored card of your own",
-		PFInspect.label({ InspectFrame = { unit = "player" } }) == "My PhotoFinger",
-		tostring(PFInspect.label({ InspectFrame = { unit = "player" } })))
-	check("inspect/place refuses before there is a window",
-		PFInspect.place({ InspectFrame = { unit = "player" } }) == false, "placed nowhere")
+
+	-- the item logic runs against a fixed peer rather than against whatever the player has
+	-- inspected, because "target" may be nothing at all in game (see the menu suite)
+	local PEER = "Inspect Peer"
+	local savedPlayerName, savedIsSelf = ns.Menu.playerName, ns.Menu.isSelf
+	ns.Menu.playerName = function(unit)
+		if unit == "pfPeer" then
+			return PEER
+		end
+		return nil
+	end
+	ns.Menu.isSelf = function(unit)
+		return unit == "pfSelf"
+	end
+
+	local function window(unit)
+		return { InspectFrame = { unit = unit } }
+	end
+
+	check("inspect/a player with nothing stored is asked",
+		PFInspect.label(window("pfPeer")) == "Request PhotoFinger",
+		tostring(PFInspect.label(window("pfPeer"))))
+	ns.Store.remember(PEER, card, "plan")
+	check("inspect/a player with a card stored is shown",
+		PFInspect.label(window("pfPeer")) == "View PhotoFinger",
+		tostring(PFInspect.label(window("pfPeer"))))
+	ns.Store.forget(PEER)
+	ns.Store.remember(PEER, nil, "plan only")
+	check("inspect/a plan only entry is asked again",
+		PFInspect.label(window("pfPeer")) == "Request PhotoFinger",
+		tostring(PFInspect.label(window("pfPeer"))))
+	ns.Store.forget(PEER)
+	check("inspect/nobody inspected gets no button",
+		PFInspect.label(window("pfNoSuchUnitToken")) == nil, "a label")
+	check("inspect/self with a card stored is shown",
+		PFInspect.label(window("pfSelf")) == "My PhotoFinger",
+		tostring(PFInspect.label(window("pfSelf"))))
+	savedDB.profile = nil
+	check("inspect/self without a card stored gets nothing",
+		PFInspect.label(window("pfSelf")) == nil, "a label")
+	savedDB.profile = savedProfile
+
+	-- the three click paths, stubbed so a selftest never opens a window, sends a whisper or
+	-- draws on the user's screen
+	local asked, viewed, shownProfile = 0, 0, 0
+	local savedRequest, savedShow, savedShowProfile =
+		ns.Menu.request, ns.Viewer.show, ns.Viewer.showProfile
+	ns.Menu.request = function()
+		asked = asked + 1
+		return "id"
+	end
+	ns.Viewer.show = function()
+		viewed = viewed + 1
+		return true
+	end
+	ns.Viewer.showProfile = function()
+		shownProfile = shownProfile + 1
+		return true
+	end
+	check("inspect/the click asks a player who has nothing",
+		PFInspect.act(window("pfPeer")) ~= nil and asked == 1 and viewed == 0,
+		asked .. " asked, " .. viewed .. " viewed")
+	ns.Store.remember(PEER, card, "plan")
+	check("inspect/the click opens a player who has a card",
+		PFInspect.act(window("pfPeer")) == true and viewed == 1,
+		viewed .. " viewed")
+	check("inspect/the click opens the own card for self",
+		PFInspect.act(window("pfSelf")) == true and shownProfile == 1,
+		shownProfile .. " shown")
+	check("inspect/a click with nobody inspected is refused",
+		PFInspect.act(window("pfNoSuchUnitToken")) == nil, "acted anyway")
+	ns.Menu.request, ns.Viewer.show, ns.Viewer.showProfile =
+		savedRequest, savedShow, savedShowProfile
+	ns.Store.forget(PEER)
+	ns.Menu.playerName, ns.Menu.isSelf = savedPlayerName, savedIsSelf
 
 	-- the button itself is placed on a frame the suite owns: a real frame on every client, so
 	-- the same assertions hold in game without depending on an open inspect window, and the
 	-- record is keyed by window, so the user's own window is never touched
 	local host = CreateFrame("Frame", nil, UIParent)
 	host:SetSize(300, 300)
-	local tabs = CreateFrame("Frame", nil, host)
-	tabs:SetSize(120, 22)
-	tabs:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 0, 0)
-	local window = { InspectFrame = { unit = "player" }, InspectFrameTab1 = tabs }
+	local close = CreateFrame("Button", nil, host)
+	host.CloseButton = close
+	local api = { InspectFrame = { unit = "pfSelf" } }
+	local savedIsSelf2 = ns.Menu.isSelf
+	ns.Menu.isSelf = function(unit)
+		return unit == "pfSelf"
+	end
 
-	local placed = PFInspect.place(window, host)
+	local placed = PFInspect.place(api, host)
 	check("inspect/the button is placed on the inspect window", placed == true, tostring(placed))
 	local b = PFInspect.button(host)
 	check("inspect/the button is named for what it does",
 		b ~= nil and b:GetText() == "My PhotoFinger", tostring(b and b:GetText()))
-	check("inspect/the button is anchored to the tab strip",
-		PFInspect.anchoredFor(host) == "tabs", tostring(PFInspect.anchoredFor(host)))
+	check("inspect/the button is anchored to the close button",
+		PFInspect.anchoredFor(host) == "close", tostring(PFInspect.anchoredFor(host)))
 	check("inspect/the button is shown for a card of your own",
 		PFInspect.shown(host) == true, "hidden")
 	check("inspect/the button has a click handler",
 		b ~= nil and type(b:GetScript("OnClick")) == "function", "no handler")
 
-	-- the handler is driven, not clicked, and the viewer is stubbed: the selftest must not
-	-- leave a window on screen (see the viewer and browser suites)
-	local opened = 0
-	local savedShowProfile = ns.Viewer.showProfile
+	-- the click is driven through the handler, not through the mouse, and it acts on the
+	-- window the button was made for even though the stubs above are back in place
 	ns.Viewer.showProfile = function()
-		opened = opened + 1
+		shownProfile = shownProfile + 1
 		return true
 	end
 	local clicked = b and b:GetScript("OnClick")
 	local raised = clicked and pcall(clicked)
-	check("inspect/clicking the button opens the own card",
-		raised == true and opened == 1, opened .. " opened, raised " .. tostring(raised))
+	check("inspect/the handler opens the window it belongs to",
+		raised == true and shownProfile == 2, shownProfile .. " shown, raised "
+		.. tostring(raised))
 	ns.Viewer.showProfile = savedShowProfile
+	ns.Menu.isSelf = savedIsSelf2
 
-	-- inspecting somebody else hides it again, on the same window record
-	local hidden = PFInspect.place({ InspectFrame = { unit = "target" } }, host)
-	check("inspect/another player hides the button",
+	-- a window without a close button still gets the button, at the corner
+	local bare = CreateFrame("Frame", nil, UIParent)
+	bare:SetSize(300, 300)
+	check("inspect/a window with no close button falls back to the corner",
+		PFInspect.place({ InspectFrame = { unit = "player" } }, bare) == true
+		and PFInspect.anchoredFor(bare) == "corner",
+		tostring(PFInspect.anchoredFor(bare)))
+
+	-- inspecting somebody the resolver refuses hides the button again, on the same record
+	ns.Menu.playerName = function()
+		return nil
+	end
+	local hidden = PFInspect.place({ InspectFrame = { unit = "pfFoe" } }, host)
+	check("inspect/an uninspectable unit hides the button",
 		hidden == false and PFInspect.shown(host) == false, "still shown")
+	ns.Menu.playerName = savedPlayerName
 
-	-- and coming back to self shows it without building a second button
-	local reused = PFInspect.place(window, host)
+	local reused = PFInspect.place({ InspectFrame = { unit = "player" } }, host)
 	check("inspect/the same window reuses its button",
 		reused == true and PFInspect.button(host) == b and PFInspect.shown(host) == true,
 		"a second button or a hidden one")
 
 	check("inspect/dropping releases the button",
 		PFInspect.drop(host) == true and PFInspect.placed(host) == false, "the record stayed")
+	check("inspect/place refuses a parent that is not a widget",
+		PFInspect.place({ InspectFrame = { unit = "player" } }) == false, "placed nowhere")
 	host:Hide()
+	bare:Hide()
+	PFInspect.drop(bare)
 
 	check("inspect/the window is reached one way or the other",
 		registered == true and (hooked == "InspectUnit" or entryPoint ~= "function"),
