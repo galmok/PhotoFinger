@@ -1184,7 +1184,7 @@ function Editor.runChecks(check)
 	check("editor/a colour is selected", type(Editor.colour()) == "table", "none")
 	check("editor/the description starts empty", Editor.plan() == "", Editor.plan())
 
-	local colour, index = Editor.colour()
+	local _, index = Editor.colour()
 	check("editor/pencil paints one pixel", Editor.paint(3, 4) == true, "refused")
 	check("editor/the pixel carries the selected colour",
 		ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 3) == index,
@@ -1410,12 +1410,12 @@ function Editor.runChecks(check)
 		type(bigChars) == "number" and bigChars > 2500, tostring(bigChars))
 
 	local keptCell = (2 - 1) * 16 + 2
-	local paintedSmall, paintWhy = Editor.paint(2, 2, "pencil")
+	local paintedSmall, smallWhy = Editor.paint(2, 2, "pencil")
 	local resized, resizeWhy = Editor.resize(16, 16)
 	local kept = ns.Image.indexAt(Editor.image(), keptCell)
 	check("editor/a smaller size keeps the pixels that still fit",
 		paintedSmall == true and resized == true and kept ~= ns.Image.TRANSPARENT,
-		"painted " .. tostring(paintedSmall) .. "(" .. tostring(paintWhy) .. ") resized "
+		"painted " .. tostring(paintedSmall) .. "(" .. tostring(smallWhy) .. ") resized "
 		.. tostring(resized) .. "(" .. tostring(resizeWhy) .. ") index " .. tostring(kept))
 	check("editor/a smaller size drops what no longer fits",
 		Editor.size() == 16, tostring(Editor.size()))
@@ -1507,8 +1507,8 @@ function Editor.runChecks(check)
 		.. tostring(frame and frame:GetWidth()))
 
 	local narrow = 0
-	for _, size in ipairs(SIZES) do
-		Editor.open(size)
+	for _, cardSize in ipairs(SIZES) do
+		Editor.open(cardSize)
 		if frame:GetWidth() < Editor.MIN_WIDTH - 0.01 then
 			narrow = narrow + 1
 		end

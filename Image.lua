@@ -952,9 +952,9 @@ function Image.selfTest(check)
 	check("image/a cap over the format maximum is clamped",
 		pal4Cap ~= nil and Image.paletteSize(pal4Cap) <= 15,
 		pal4Cap and Image.paletteSize(pal4Cap) or "quantize failed")
-	local transparent = Image.quantize(Image.testCard(64, 64), "pal8", 6)
+	local cappedCard = Image.quantize(Image.testCard(64, 64), "pal8", 6)
 	check("image/a capped card keeps its transparent pixels transparent",
-		transparent ~= nil and Image.validate(transparent) ~= nil, "invalid image")
+		cappedCard ~= nil and Image.validate(cappedCard) ~= nil, "invalid image")
 	check("image/a nonsense colour cap is refused",
 		Image.quantize(busy, "pal8", 0) == nil
 		and Image.quantize(busy, "pal8", "many") == nil, "took the cap")
