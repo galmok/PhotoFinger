@@ -1303,6 +1303,15 @@ Each of these cost a run.
   table. `Tools/globals.lua` loads the add-on over the shim and prints every global it adds:
   only `PhotoFingerDB` and `SLASH_PHOTOFINGER1` are legitimate, and anything else in that line is
   a bug in whichever module introduced it.
+- **A selftest body is one function, so a name used twice in it is a redefinition.** luacheck 211
+  (`unused variable 'colour'` from `local colour, index = Editor.colour()`), 421/431 (`variable
+  'paintWhy' was previously defined on line 1367` for two `local painted, why` pairs, and
+  `Image.lua`'s two `local transparent`) and 431 shadowing (`for _, size in ipairs(SIZES)` inside a
+  body that already holds `local size` from an earlier check) all fail the build, and every one of
+  them is invisible to `luac -p`, to the harness and to the game. There is no luacheck here and no
+  luarocks to install one, so the scan has to ask: **is this name declared twice inside the same
+  enclosing function, and is every declared name used?** - not merely "is it used somewhere in the
+  file". Rename the later one, or use `_` when the value is deliberately dropped.
 - **Undo is a snapshot taken before the change.** The editor pushed its copy of the card after
   the edit, so undo restored the state the user had just made and every later state derived from
   that history was shifted once - which is why two unrelated checks (a resize and a Clear undo)
