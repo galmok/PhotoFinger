@@ -404,5 +404,15 @@ end
 function GetTime() return os.clock() end
 function GetBuildInfo() return "12.1.0", 120100, "Release", "2026-10-04", 43000 end
 function debugprofilestop() return os.clock() * 1000 end
+
+-- the cursor, harness owned: the client answers the mouse position in UIParent scale units from
+-- the bottom left of the screen, and the editor's click maths needs the name to exist at all.
+-- SHIM_CURSOR is a harness field and not a client API; a check that needs a position either
+-- passes its own api table to Editor.paintAt or moves this pair and the frame's geometry fields
+-- together.
+SHIM_CURSOR = { x = 0, y = 0 }
+function GetCursorPosition()
+	return SHIM_CURSOR.x, SHIM_CURSOR.y
+end
 time = os.time
 date = os.date

@@ -215,17 +215,53 @@ Read it before continuing.
   Setting names are prefixed with the add-on name because they share one client wide
   namespace. `Comm.POLICY_DEFAULT` and `Comm.POLICIES` are the single source for the five
   values, replacing three copies of the default string. Offline: 347 passed, 0 failed.
-- **First editor increment is done offline: `UI/Editor.lua`.** An in-game painter on
-  `Image.new`/`setIndex`/`setPalette`/`quantize` rendered through the Viewer's run pool: sizes
-  16/32/64, pencil/fill/erase, a fixed **crayon box** (no colour picker - none has been probed),
-  transparent index 0, undo (24 deep), Clear, a description box capped at the protocol's 512,
-  a live cost line from `Image.importCost`, and **Save** through `Store.setProfile`. `/pf edit
-  [16|32|64]` opens it, `/pf editor` (development) reports the card and the painting surface.
-  Offline: **565 passed, 0 failed.** Not yet in game: its click-to-pixel mapping uses
-  `GetCursorPosition` + `GetEffectiveScale`/`GetLeft`/`GetBottom`, which are documented and
-  widely used but have **not been probed on 12.1.5**, and the `EditBox` is built without a
-  template because no template name has been probed either. The PF1 **paste import** is the next
-  increment in the same window.
+- **Editor first increment is done; its first in game look has been answered: `UI/Editor.lua`.**
+  An in-game painter on `Image.new`/`setIndex`/`setPalette`/`quantize` rendered through the
+  Viewer's run pool: sizes 16/32/64, pencil/fill/erase, a fixed **crayon box** (no colour picker -
+  none has been probed), transparent index 0, undo (24 deep), Clear, a description box capped at
+  the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
+  `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
+  the painting surface, the window width and **which client method a real widget did not answer**.
+  Offline: **581 passed, 0 failed.** The first in game look found two things only the user could
+  see:
+  - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
+    completely **outside** the window on the right. The rows are now built from exported
+    arithmetic - `Editor.HEADER_WIDTH` (three size buttons + three tool buttons),
+    `Editor.FOOTER_WIDTH` (Undo + Clear + Save), `Editor.SWATCH_WIDTH`
+    (`SWATCH_PER_ROW` = 12 swatches) and `Editor.MIN_WIDTH` = widest row + `2 * PADDING` - and
+    `layout()` takes `max(cardWidth + 2 * PADDING, MIN_WIDTH)`, so no control can be placed off
+    the frame. Undo and Clear moved out of the header into the footer row next to Save. The suite
+    asserts the arithmetic: the frame is never narrower than any row, the widest placed control
+    (recorded as `x` + `width` in `clickable`) ends exactly at `PADDING + Editor.HEADER_WIDTH`,
+    stays inside `frame:GetWidth() - PADDING`, and every card size gets a wide enough window.
+    `headerEdge` is recorded by `build()` for that comparison, because the harness does no layout.
+  - **A raise inside the editor suite left the window on screen.** The user's `/pf selftest`
+    printed one failure naming `UI/Editor.lua` and an editor window that stayed open: the checks
+    were one function with its cleanup at the **end**, so a raise skipped the cleanup and the
+    runner only printed the message. `Editor.selfTest` is now a wrapper that `pcall`s
+    `Editor.runChecks`, reports a raise as `editor/the checks ran to the end`, and then always
+    closes the window, resets the card, restores the profile and restores `Util.Printf`,
+    `Util.Print` and `Util.Errorf`, asserting that it did. Verified with a harness probe that
+    makes `Image.importCost` raise: the suite reports one labelled failure, the window is hidden
+    and the profile is what it was found.
+  - **The 512 limit is bytes, and the plan text travels in 200 byte frames.** A description typed
+    in another alphabet used to be cut mid code point by both the cap and the piece split, so the
+    client showed broken glyphs. `Util.oneLine(text, limit)` folds control bytes (CR, LF, tab,
+    NUL, and the 128-159 range) into spaces - the plan is one line on purpose - and cuts on a code
+    point boundary through `Util.utf8Cut`; `Util.utf8Split` walks the string by code point
+    (continuation bytes are `\128-\191`, leading bytes announce the length) and returns pieces that
+    are each valid UTF-8; `Util.utf8Clean` says whether a string is whole. `Comm.planPieces` now
+    runs the description through `oneLine` and splits with `utf8Split`, and `Editor.setPlan`
+    normalises the box the same way, so what is typed, what is shown, what is sent and what is
+    stored are one normalised line. `Editor.planGauge()` returns the byte count and paints the
+    counter red past `Editor.PLAN_LIMIT`. The comm suite pins a Cyrillic + 4 byte emoji
+    description: the cap lands on a code point boundary, no piece cuts one, no piece exceeds
+    `MAX_PLAN_PIECE`, and a newline in a stored description arrives as a space.
+  Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
+  plus `GetEffectiveScale`/`GetLeft`/`GetBottom` (documented, widely used, **not yet printed by a
+  probe on 12.1.5**), and the `EditBox`, built without a template because no edit box template
+  name has been probed - its multiline paste behaviour is unknown. The PF1 **paste import** is the
+  next increment in the same window.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -308,7 +344,9 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   named with `ns.prefix` are bus-only and never reach `frame:RegisterEvent`.
 - `Util.lua` - `ns.Util`: `Print` `Printf` `Errorf` `Split` `Hex` `Unhex` `Noise`
   `ContainsByte` `PrintableOnly` `Now` (ms for timing) `stamp` (server seconds for
-  persisted data) `formatStamp` `Bytes`.
+  persisted data) `formatStamp` `Bytes`, and the text normalisers `oneLine(text, limit)`
+  (control bytes to spaces, cut on a code point boundary), `utf8Cut`, `utf8Split(text, size)`
+  (pieces that are each whole UTF-8) and `utf8Clean`.
 - `Codec.lua` - `ns.Codec`: `Compress(data, capability, filter, level)` `Decompress`
   `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`, `ToBase64`/`FromBase64(text,
   limit)`, `Checksum`/`ChecksumHex`, `capability`. Decodes are wrapped so malformed input
@@ -337,8 +375,11 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `palette` `colour` `tool` `zoom` `size` `plan` `setPlan` `setTool` `setColour` `addColour`
   `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
   `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
-  `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`, plus
-  `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/`CRAYONS`. It paints pal8
+  `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
+  `planGauge()`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
+  `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
+  `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
+  paints pal8
   only (index 0 transparent) on a fixed crayon box, renders through `ns.Viewer.runs` and its own
   texture pool, and `commit` returns the checksum hex it stored. `paintAt` is the click route:
   it takes the surface and the table that answers `GetCursorPosition`, so the checks drive a
@@ -1271,7 +1312,33 @@ Each of these cost a run.
   assigned `_G.GetCursorPosition` and restored nil: offline that is a fake, in game it replaces
   the client's function for the duration of the check and destroys it if anything raises on the
   way back. Route the dependency in instead - `paintAt(box, api, button)` - so the check owns
-  both the surface and the cursor.
+  both the surface and the cursor. The same reasoning covers **geometry**: writing
+  `canvas.left = 100` on the real canvas is a harness field on a live widget, and the real canvas
+  reports wherever the user dragged the window. A check that needs a position builds its own
+  surface table (`{ GetEffectiveScale, GetLeft, GetBottom }`) and hands that in.
+- **A suite that cleans up at the end of its own body does not clean up when it raises.** The
+  first in game editor run reported one failure naming `UI/Editor.lua` and left the editor window
+  on the user's screen: the checks, the profile save and the `savedDB.profile = savedProfile`
+  restore were all in one function, so a raise skipped the restore and the runner printed only the
+  message. Split it: `runChecks` does the checks, `selfTest` `pcall`s it, turns the raise into a
+  labelled failure (`editor/the checks ran to the end`) and then always closes the window, resets
+  the card, restores the profile and restores `Util.Printf`/`Print`/`Errorf`, asserting the
+  restore. Prove the wrapper with a harness probe that makes one dependency raise.
+- **A frame width written as a literal is a guess about the controls inside it.** The editor frame
+  was `380` while its single toolbar row needed about `420`, and `Clear` was placed completely
+  outside the window - the user saw it immediately, and every offline check passed, because the
+  shim does no layout. Derive the width from the same numbers the placement loop uses
+  (`Editor.HEADER_WIDTH`, `FOOTER_WIDTH`, `SWATCH_WIDTH`, `MIN_WIDTH`), and assert the result:
+  record each placed control's `x` and `width`, and check that the widest one ends where the
+  arithmetic says and stays inside `frame:GetWidth() - PADDING`, at every card size.
+- **A limit stated in characters or bytes must be applied on a code point boundary.** The plan
+  ceiling is 512 **bytes** and the wire splits it into 200 **byte** pieces, so a description in
+  accents, Cyrillic or an emoji was cut in half twice over and the client printed broken glyphs.
+  `Util.utf8Cut` backs up to the start of the code point, `Util.utf8Split` only breaks between
+  code points (continuation bytes are `\128-\191`), `Util.utf8Clean` proves the result, and
+  `Util.oneLine` also folds CR, LF, tab, NUL and the 128-159 range into spaces, because the plan
+  is one line by design. Pin it with a multi byte string in a check: assert
+  `utf8Clean(piece)` per piece, not just the total length.
 - A **selftest that prints is noise the user reads as a report.** Clicking Save and pressing
   Enter in the description box during the check both print a "saved" line. Wrap the noisy body
   in a helper that stubs `ns.Util.Printf`/`Print`/`Errorf`, always puts them back (also around a
@@ -1305,9 +1372,12 @@ broke in game. The checks read the add-on's own records instead. There is no
 and prints every global the add-on added: `PhotoFingerDB SLASH_PHOTOFINGER1` is the correct
 answer, and a third name means a module wrote a global through an undeclared local. The shim
 models the geometry and state methods the editor needs - `GetEffectiveScale`, `GetLeft`,
-`GetBottom`, `GetRight`, `GetTop`, `SetFrameLevel`, `SetChecked`, `SetMaxLetters` - as fields with
-defaults, so a check can place a canvas by setting `left`, `bottom` and `scale` on a frame it
-created and then drive the click maths against it.
+`GetBottom`, `GetRight`, `GetTop`, `SetFrameLevel`, `GetFrameLevel`, `SetChecked`, `GetChecked`,
+`SetMaxLetters`, `GetMaxLetters` - as fields with defaults, and answers `GetCursorPosition` from
+`SHIM_CURSOR`, a harness field and not a client API. A check that needs a position hands
+`Editor.paintAt` or `Editor.pointer` a surface table it built itself
+(`{ GetEffectiveScale = ..., GetLeft = ..., GetBottom = ... }`), because the real canvas reports
+wherever the user dragged the window.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
@@ -1350,16 +1420,19 @@ thing the menu item does. A pet, a creature or a hostile player must add **no** 
 selftest never opens the inspect window, so this is a look, not a check - it is also how the
 button's anchor gets settled, as it did for the other two windows.
 For the editor: `/pf edit` (or `/pf edit 64`) opens the painter. Expect a header band, the card,
-a swatch row under it, and a footer band with the description box, the cost line and Save - **no
-control on the picture**. Click the card and the pixel under the cursor must change; right click
-erases; the wheel zooms; the size buttons resize and keep what still fits; Undo, Clear and Save
-must work from the buttons (Save reports the checksum in chat, and `/pf view me` shows the same
-card). `/pf editor` (development) prints the card, the tool, the palette size and whether the
-client answered the pointer parts: if the click route is missing, that line says which of
-`GetCursorPosition`, `GetEffectiveScale`, `GetLeft` or `GetBottom` the client did not answer, and
-that is the probe the first in game look has to settle. The selftest opens and closes the editor,
-clicks every control it created and puts the profile back, so it leaves nothing on screen and does
-not print a save line.
+a swatch row under it, and a footer band with Undo, Clear, the description box, the cost line and
+Save - **no control on the picture and no control outside the window**. Click the card and the
+pixel under the cursor must change; right click erases; the wheel zooms; the size buttons resize
+and keep what still fits; Undo, Clear and Save must work from the buttons (Save reports the
+checksum in chat, and `/pf view me` shows the same card). Type a description with accents, Cyrillic
+or an emoji and it must stay whole, fold a new line into a space, and stop at 512 **bytes** with the
+counter turning red past the limit. `/pf editor` (development) prints the card, the tool, the
+palette size, the window width against `MIN_WIDTH`, and **which client method a real widget did not
+answer**: if the click route is missing, the line names which of `GetCursorPosition`,
+`GetEffectiveScale`, `GetLeft` or `GetBottom` the client did not answer, and that is the probe the
+second in game look has to settle. The selftest opens and closes the editor, clicks every control
+it created and puts the profile back, so it leaves nothing on screen and does not print a save line
+- and it must leave nothing on screen **even when one of its own checks raises**.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -1380,7 +1453,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `565 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `581 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1403,8 +1476,12 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(565 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
-Save through `Store.setProfile`. Its first in game look has to settle the click-to-pixel mapping
-(`GetCursorPosition` plus `GetEffectiveScale`/`GetLeft`/`GetBottom`, never printed here yet) and the
-templateless `EditBox`. After that look comes the PF1 **paste import** in the same window, then
-`Tools/pfedit.html`, then phase 5.
+(581 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
+wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
+window on screen; both are fixed - the window width is computed from the row arithmetic and pinned
+by checks, and the suite is a `pcall` wrapper that always closes the window and puts the profile and
+the chat back. Its **second** in game look has to settle the click-to-pixel mapping
+(`GetCursorPosition` plus `GetEffectiveScale`/`GetLeft`/`GetBottom`, never printed by a probe yet),
+the templateless `EditBox`, and whether one click now paints the pixel under the cursor. After that
+look comes the PF1 **paste import** in the same window, then `Tools/pfedit.html`, then phase 5.

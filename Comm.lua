@@ -343,10 +343,10 @@ local function planPieces(desc)
 	if type(desc) ~= "string" or desc == "" then
 		return {}
 	end
-	if #desc > MAX_PLAN then
-		desc = desc:sub(1, MAX_PLAN)
-	end
-	return splitBytes(desc, MAX_PLAN_PIECE)
+	-- one printable line, cut in bytes on a code point boundary, then split at the same
+	-- boundary: a piece that ends inside a UTF-8 sequence prints as a broken glyph
+	local line = ns.Util.oneLine(desc, MAX_PLAN)
+	return ns.Util.utf8Split(line, MAX_PLAN_PIECE)
 end
 
 local function sendPlan(target, id, pieces)
@@ -1275,6 +1275,31 @@ function Comm.selfTest(check)
 	end
 	check("comm/plan pieces stay inside the message limit", oversizedPieces == 0, oversizedPieces .. " oversized pieces")
 	check("comm/plan is capped at 512 characters", #table.concat(planPieces(string.rep("x", 900)), "") == MAX_PLAN, "wrong cap")
+
+	-- a description somebody else typed: the ceiling is in **bytes** and the pieces travel in
+	-- separate frames, so neither the cap nor a piece boundary may cut a code point in half, or
+	-- the client prints a broken glyph
+	local foreign = string.rep("caf\195\169 \208\152\208\156 \240\159\144\128 ", 60)
+	local foreignPieces = planPieces(foreign)
+	local foreignJoined = table.concat(foreignPieces, "")
+	local brokenPieces, tooLong = 0, 0
+	for _, piece in ipairs(foreignPieces) do
+		if not ns.Util.utf8Clean(piece) then
+			brokenPieces = brokenPieces + 1
+		end
+		if #piece > MAX_PLAN_PIECE then
+			tooLong = tooLong + 1
+		end
+	end
+	check("comm/a multi byte plan is capped on a code point boundary",
+		#foreignJoined > 0 and #foreignJoined <= MAX_PLAN
+		and ns.Util.utf8Clean(foreignJoined) == true, tostring(#foreignJoined))
+	check("comm/no plan piece cuts a code point", brokenPieces == 0,
+		brokenPieces .. " broken pieces")
+	check("comm/no plan piece outruns the message limit", tooLong == 0, tooLong .. " oversized")
+	local newlines = table.concat(planPieces("one\ntwo\tthree\r\nfour"), "")
+	check("comm/a control byte in a description is sent as a space",
+		newlines == "one two three  four", "|" .. newlines .. "|")
 	check("comm/empty plan has no pieces", #planPieces("") == 0, "unexpected pieces")
 
 	local idA, idB = newId(), newId()

@@ -92,6 +92,113 @@ function Util.PrintableOnly(bytes)
 	return true
 end
 
+-- The description travels as UTF-8 and the protocol caps it in **bytes**, so a cut that lands
+-- inside a code point makes the client print a broken glyph. Decimal constants throughout: hex
+-- escapes do not exist in the client's Lua.
+local function codePointBytes(byte)
+	if byte < 128 then
+		return 1
+	end
+	if byte < 192 then
+		-- a stray continuation byte: count it as whole, so a cut never moves backwards
+		return 1
+	end
+	if byte < 224 then
+		return 2
+	end
+	if byte < 240 then
+		return 3
+	end
+	return 4
+end
+
+-- the longest prefix that is at most limit bytes and never cuts a code point
+function Util.utf8Cut(bytes, limit)
+	if type(bytes) ~= "string" or type(limit) ~= "number" or limit < 0 then
+		return ""
+	end
+	local at = 1
+	while at <= #bytes do
+		local width = codePointBytes(bytes:byte(at))
+		if at + width - 1 > limit then
+			break
+		end
+		at = at + width
+	end
+	return bytes:sub(1, at - 1)
+end
+
+-- pieces of at most piece bytes, each one whole code points, so every frame carries text the
+-- client can print on its own
+function Util.utf8Split(bytes, piece)
+	local out = {}
+	if type(bytes) ~= "string" or bytes == "" then
+		return out
+	end
+	if type(piece) ~= "number" or piece < 1 then
+		piece = 1
+	end
+	local start, at = 1, 1
+	while at <= #bytes do
+		local width = codePointBytes(bytes:byte(at))
+		if at + width - start > piece then
+			out[#out + 1] = bytes:sub(start, at - 1)
+			start = at
+		end
+		at = at + width
+	end
+	out[#out + 1] = bytes:sub(start)
+	return out
+end
+
+-- true when every code point in bytes is complete: the check on both ends of a cut or a split
+function Util.utf8Clean(bytes)
+	if type(bytes) ~= "string" then
+		return false, "not a string"
+	end
+	local at = 1
+	while at <= #bytes do
+		local byte = bytes:byte(at)
+		local width = codePointBytes(byte)
+		if byte >= 128 and byte < 192 then
+			return false, "byte " .. at .. " starts a continuation sequence"
+		end
+		if at + width - 1 > #bytes then
+			return false, "byte " .. at .. " starts a code point that is cut off"
+		end
+		for i = 2, width do
+			local follow = bytes:byte(at + i - 1)
+			if follow < 128 or follow >= 192 then
+				return false, "byte " .. (at + i - 1) .. " is not a continuation byte"
+			end
+		end
+		at = at + width
+	end
+	return true
+end
+
+-- one printable line: control bytes (newline and tab among them) become spaces, and the byte
+-- ceiling is honoured on a code point boundary. A description is sent in one group of frames and
+-- shown on one line in the Browser and the Viewer, so a newline in it is never data. Text above
+-- byte 127 is left alone: that is somebody's alphabet, not a control character.
+function Util.oneLine(text, limit)
+	local bytes = tostring(text or "")
+	local out = {}
+	for i = 1, #bytes do
+		local value = bytes:byte(i)
+		if value < 32 or value == 127 then
+			out[i] = " "
+		else
+			out[i] = bytes:sub(i, i)
+		end
+	end
+	local line = table.concat(out)
+	if type(limit) == "number" then
+		line = Util.utf8Cut(line, limit)
+	end
+	return line
+end
+
 function Util.Now()
 	if _G.debugprofilestop then
 		return _G.debugprofilestop()

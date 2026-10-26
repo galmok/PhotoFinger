@@ -31,12 +31,28 @@ local HEADER = 26
 local TOOLBAR = 24
 local SWATCH = 18
 local SWATCH_GAP = 2
-local SWATCH_PER_ROW = 16
+local SWATCH_PER_ROW = 12
 local PLAN_ROW = 26
+local BUTTON_ROW = 24
 local STATUS_ROW = 14
+
+local BUTTON_H = 22
+local SIZE_W, TOOL_W, EDIT_W, SAVE_W = 40, 52, 54, 74
+local BUTTON_GAP, GROUP_GAP = 4, 12
+local PLAN_LABEL_W = 64
 
 local TOOLS = { "pencil", "fill", "erase" }
 local TOOL_LABEL = { pencil = "Pencil", fill = "Fill", erase = "Erase" }
+
+-- The rows are laid out from these same numbers, and the window is at least as wide as the
+-- widest row, so a control cannot land outside the frame the way Clear did when the toolbar was
+-- one row of everything and the frame width was a guess. The checks assert the arithmetic.
+local HEADER_WIDTH = (#SIZES * SIZE_W + (#SIZES - 1) * BUTTON_GAP)
+	+ GROUP_GAP
+	+ (#TOOLS * TOOL_W + (#TOOLS - 1) * BUTTON_GAP)
+local FOOTER_WIDTH = EDIT_W + BUTTON_GAP + EDIT_W + GROUP_GAP + SAVE_W
+local SWATCH_WIDTH = SWATCH_PER_ROW * (SWATCH + SWATCH_GAP)
+local MIN_WIDTH = math.max(HEADER_WIDTH, FOOTER_WIDTH, SWATCH_WIDTH) + PADDING * 2
 
 -- 24 colours, so the palette still has room for whatever a loaded card brings in
 local CRAYONS = {
@@ -55,9 +71,16 @@ Editor.MAX_PALETTE = MAX_PALETTE
 Editor.PLAN_LIMIT = PLAN_LIMIT
 Editor.POOL_CAP = POOL_CAP
 Editor.CRAYONS = CRAYONS
+Editor.PADDING = PADDING
+Editor.MIN_WIDTH = MIN_WIDTH
+Editor.HEADER_WIDTH = HEADER_WIDTH
+Editor.FOOTER_WIDTH = FOOTER_WIDTH
+Editor.SWATCH_WIDTH = SWATCH_WIDTH
+Editor.SWATCH_PER_ROW = SWATCH_PER_ROW
 
 local frame, canvas, title, statusLine, planBox, planBackdrop, planLabel
 local sizeButtons, toolButtons, undoButton, clearButton, commitButton
+local headerEdge = 0
 local swatches = {}
 local textures = {}
 local poolSize = 0
@@ -66,8 +89,8 @@ local poolSize = 0
 -- pointed at a function that does not exist, which offline only a click can show
 local clickable = {}
 
-local function recordClickable(kind, button)
-	clickable[#clickable + 1] = { kind = kind, button = button }
+local function recordClickable(kind, button, x, width)
+	clickable[#clickable + 1] = { kind = kind, button = button, x = x, width = width }
 end
 
 local working, colors, selected, zoom, tool, history, edited
@@ -378,7 +401,7 @@ local function topBand()
 end
 
 local function bottomBand()
-	return SWATCH_GAP + swatchRows() * (SWATCH + SWATCH_GAP) + STATUS_ROW + PLAN_ROW
+	return SWATCH_GAP + swatchRows() * (SWATCH + SWATCH_GAP) + STATUS_ROW + BUTTON_ROW + PLAN_ROW
 end
 
 --------------------------------------------------------------------------------
@@ -411,7 +434,7 @@ local function layout()
 	if not frame or not working then
 		return
 	end
-	frame:SetSize(math.max(working.w * zoom + PADDING * 2, 380),
+	frame:SetSize(math.max(working.w * zoom + PADDING * 2, MIN_WIDTH),
 		topBand() + working.h * zoom + bottomBand() + PADDING * 2)
 	canvas:SetSize(working.w * zoom, working.h * zoom)
 end
@@ -593,7 +616,7 @@ local function build()
 	local at = 0
 	for i = 1, #SIZES do
 		local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-		button:SetSize(40, 22)
+		button:SetSize(SIZE_W, BUTTON_H)
 		button:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
 		button:SetText(tostring(SIZES[i]))
 		local size = SIZES[i]
@@ -604,50 +627,25 @@ local function build()
 			end
 		end)
 		sizeButtons[#sizeButtons + 1] = button
-		recordClickable("size " .. size, button)
-		at = at + 44
+		recordClickable("size " .. size, button, PADDING + at, SIZE_W)
+		at = at + SIZE_W + BUTTON_GAP
 	end
-	at = at + 10
+	at = at - BUTTON_GAP + GROUP_GAP
 
 	for i = 1, #TOOLS do
 		local name = TOOLS[i]
 		local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-		button:SetSize(48, 22)
+		button:SetSize(TOOL_W, BUTTON_H)
 		button:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
 		button:SetText(TOOL_LABEL[name])
 		button:SetScript("OnClick", function()
 			Editor.setTool(name)
 		end)
 		toolButtons[name] = button
-		recordClickable("tool " .. name, button)
-		at = at + 52
+		recordClickable("tool " .. name, button, PADDING + at, TOOL_W)
+		at = at + TOOL_W + BUTTON_GAP
 	end
-	at = at + 10
-
-	undoButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	undoButton:SetSize(52, 22)
-	undoButton:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
-	undoButton:SetText("Undo")
-	undoButton:SetScript("OnClick", function()
-		local ok, why = Editor.undo()
-		if not ok then
-			ns.Util.Print(tostring(why))
-		end
-	end)
-	recordClickable("undo", undoButton)
-	at = at + 56
-
-	clearButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	clearButton:SetSize(52, 22)
-	clearButton:SetPoint("TOPLEFT", PADDING + at, -(PADDING + HEADER))
-	clearButton:SetText("Clear")
-	clearButton:SetScript("OnClick", function()
-		local ok, why = Editor.clearCard()
-		if not ok then
-			ns.Util.Print(tostring(why))
-		end
-	end)
-	recordClickable("clear", clearButton)
+	headerEdge = PADDING + HEADER_WIDTH
 
 	-- the canvas is a Button, so a click on it can be located; the card's textures are its own
 	-- children and therefore sit under it
@@ -660,15 +658,42 @@ local function build()
 	canvas:SetScript("OnClick", onClick)
 	canvas:SetScript("OnMouseWheel", wheel)
 
+	-- the footer band, bottom up: the description row, then the buttons that change the card,
+	-- then the status line, so nothing sits on the picture and the toolbar does not have to hold
+	-- everything in one row
+	undoButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	undoButton:SetSize(EDIT_W, BUTTON_H)
+	undoButton:SetPoint("BOTTOMLEFT", PADDING, PADDING + PLAN_ROW)
+	undoButton:SetText("Undo")
+	undoButton:SetScript("OnClick", function()
+		local ok, why = Editor.undo()
+		if not ok then
+			ns.Util.Print(tostring(why))
+		end
+	end)
+	recordClickable("undo", undoButton, PADDING, EDIT_W)
+
+	clearButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	clearButton:SetSize(EDIT_W, BUTTON_H)
+	clearButton:SetPoint("BOTTOMLEFT", PADDING + EDIT_W + BUTTON_GAP, PADDING + PLAN_ROW)
+	clearButton:SetText("Clear")
+	clearButton:SetScript("OnClick", function()
+		local ok, why = Editor.clearCard()
+		if not ok then
+			ns.Util.Print(tostring(why))
+		end
+	end)
+	recordClickable("clear", clearButton, PADDING + EDIT_W + BUTTON_GAP, EDIT_W)
+
 	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	statusLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + PLAN_ROW + 4)
-	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + PLAN_ROW + 4)
+	statusLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + PLAN_ROW + BUTTON_ROW + 4)
+	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + PLAN_ROW + BUTTON_ROW + 4)
 	statusLine:SetJustifyH("LEFT")
 	statusLine:SetWordWrap(false)
 
 	commitButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	commitButton:SetSize(74, 22)
-	commitButton:SetPoint("BOTTOMRIGHT", -PADDING, PADDING)
+	commitButton:SetSize(SAVE_W, BUTTON_H)
+	commitButton:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + PLAN_ROW)
 	commitButton:SetText("Save")
 	commitButton:SetScript("OnClick", function()
 		local saved, why = Editor.commit()
@@ -680,6 +705,8 @@ local function build()
 
 	planLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	planLabel:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 6)
+	planLabel:SetJustifyH("LEFT")
+	planLabel:SetWordWrap(false)
 	planLabel:SetText("description")
 
 	planBackdrop = frame:CreateTexture(nil, "BACKGROUND")
@@ -687,10 +714,10 @@ local function build()
 
 	-- a templateless EditBox, because no template name has been probed for an edit box here:
 	-- the dark texture behind it is the frame. SetMaxLetters is pinned to the protocol ceiling,
-	-- which is what keeps a long paste from being accepted and then lost
+	-- which is what keeps a long line from being accepted and then lost
 	planBox = CreateFrame("EditBox", nil, frame)
-	planBox:SetPoint("BOTTOMLEFT", PADDING + 64, PADDING + 2)
-	planBox:SetPoint("BOTTOMRIGHT", commitButton, "BOTTOMLEFT", -6, 0)
+	planBox:SetPoint("BOTTOMLEFT", PADDING + PLAN_LABEL_W, PADDING + 2)
+	planBox:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 2)
 	planBox:SetHeight(18)
 	planBox:SetMaxLetters(PLAN_LIMIT)
 	planBox:SetAutoFocus(false)
@@ -700,6 +727,9 @@ local function build()
 		if not saved then
 			ns.Util.Print(tostring(why))
 		end
+	end)
+	planBox:SetScript("OnTextChanged", function()
+		Editor.planGauge()
 	end)
 	recordClickable("description enter", planBox)
 
@@ -762,11 +792,31 @@ function Editor.plan()
 	return planBox:GetText() or ""
 end
 
+-- the byte count of what is in the box, next to the label: the protocol ceiling is a **byte**
+-- ceiling, and the client's own letter limit counts characters, so a cyrillic or accented
+-- description can be inside the letter count and outside the byte one. This is what tells the
+-- user which of the two they are up against before they save.
+function Editor.planGauge()
+	if not planLabel then
+		return 0
+	end
+	local bytes = #(Editor.plan())
+	if bytes > PLAN_LIMIT then
+		planLabel:SetText(string.format("description %d/%d trimmed on save", bytes, PLAN_LIMIT))
+	else
+		planLabel:SetText(string.format("description %d/%d", bytes, PLAN_LIMIT))
+	end
+	return bytes
+end
+
+-- one line, one printable line in fact: the client's box cannot hold a newline, but a paste can
+-- carry one, and the description travels in a group of frames that are printed on one line each
 function Editor.setPlan(text)
 	if not planBox then
 		return false, "no description box yet"
 	end
-	planBox:SetText(tostring(text or ""))
+	planBox:SetText(ns.Util.oneLine(text, PLAN_LIMIT))
+	Editor.planGauge()
 	return true
 end
 
@@ -954,7 +1004,9 @@ function Editor.commit()
 	if not validated then
 		return nil, validateError
 	end
-	local text = Editor.plan()
+	-- what is in the box, normalized the way the wire needs it: one printable line, and cut to
+	-- the byte ceiling on a code point boundary rather than at 512 bytes wherever that lands
+	local text = ns.Util.oneLine(Editor.plan(), PLAN_LIMIT)
 	local saved, saveError = ns.Store.setProfile(working, text)
 	if not saved then
 		return nil, saveError
@@ -983,12 +1035,12 @@ function Editor.open(startOrSize)
 		-- a blank card starts with no description: seeding it from the stored one would put the
 		-- old plan on a card that is meant to be new, and the user would save it back unknowingly
 		if startOrSize == nil or type(startOrSize) == "table" then
-			planBox:SetText(ns.Store.description() or "")
+			Editor.setPlan(ns.Store.description())
 		else
-			planBox:SetText("")
+			Editor.setPlan("")
 		end
 	else
-		planBox:SetText(ns.Store.description() or "")
+		Editor.setPlan(ns.Store.description())
 	end
 	resetHistory()
 	tool = "pencil"
@@ -1040,6 +1092,34 @@ ns.RegisterCommand("edit", "paint your own PhotoFinger", function(input)
 	end
 end)
 
+-- every client method the editor needs, asked of the real widgets rather than assumed: a name
+-- this client does not answer is the one thing offline checks cannot see, and it is what raises
+-- under the user's mouse
+local WANTED = {
+	frame = { "SetPoint", "SetSize", "GetWidth", "GetHeight", "Show", "Hide", "IsShown",
+		"EnableMouse", "EnableMouseWheel", "RegisterForDrag", "SetMovable", "SetClampedToScreen",
+		"SetBackdrop", "SetFrameStrata", "SetToplevel", "Raise", "SetScript", "GetScript",
+		"CreateFontString", "CreateTexture", "SetFrameLevel", "GetFrameLevel", "ClearAllPoints" },
+	canvas = { "GetEffectiveScale", "GetLeft", "GetBottom", "GetRight", "GetTop",
+		"EnableMouse", "EnableMouseWheel", "RegisterForClicks", "SetScript", "CreateTexture",
+		"SetSize", "SetPoint" },
+	planBox = { "SetText", "GetText", "SetMaxLetters", "GetMaxLetters", "SetAutoFocus",
+		"SetFrameLevel", "SetPoint", "SetHeight", "SetScript" },
+}
+
+local function missingFrom(widget, names)
+	local missing = {}
+	if type(widget) ~= "table" then
+		return { "no widget" }
+	end
+	for _, name in ipairs(names) do
+		if type(widget[name]) ~= "function" then
+			missing[#missing + 1] = name
+		end
+	end
+	return missing
+end
+
 ns.RegisterCommand("editor", "report the editor window and the painting surface", function()
 	ns.Util.Printf("open %s, card %s, tool %s, colour %d of %d, zoom %d, undo %d, edited %s.",
 		tostring(Editor.isOpen()), tostring(working and ns.Image.describe(working) or nil),
@@ -1050,6 +1130,19 @@ ns.RegisterCommand("editor", "report the editor window and the painting surface"
 		tostring(ready or why),
 		type(offsetX) == "number" and string.format("%.1f, %.1f", offsetX, offsetY) or "none",
 		tostring(planBox ~= nil), planBox and planBox:GetMaxLetters() or 0)
+	ns.Util.Printf("window %d x %d, minimum width %d, header row %d, swatch row %d.",
+		frame and math.floor(frame:GetWidth()) or 0, frame and math.floor(frame:GetHeight()) or 0,
+		MIN_WIDTH, HEADER_WIDTH, SWATCH_WIDTH)
+	for kind, names in pairs(WANTED) do
+		local widget = kind == "frame" and frame or (kind == "canvas" and canvas or planBox)
+		local missing = missingFrom(widget, names)
+		if #missing > 0 then
+			ns.Util.Errorf("%s is missing: %s", kind, table.concat(missing, " "))
+		end
+	end
+	if not frame and not canvas and not planBox then
+		ns.Util.Print("no window yet; the method names are only asked of a real one.")
+	end
 end, true)
 
 --------------------------------------------------------------------------------
@@ -1066,11 +1159,7 @@ local function muted(body)
 	return result
 end
 
-function Editor.selfTest(check)
-	local savedDB = ns.Store.init()
-	local savedProfile = savedDB.profile
-	local report, note, complain = ns.Util.Printf, ns.Util.Print, ns.Util.Errorf
-
+function Editor.runChecks(check)
 	check("editor/there is no window before it is opened", Editor.isOpen() == false, "open")
 	local opened = Editor.open(false)
 	check("editor/a blank card opens the window", opened == true and Editor.isOpen() == true,
@@ -1245,15 +1334,20 @@ function Editor.selfTest(check)
 		and Editor.available(api, surface) == true,
 		"claimed to be ready without the parts")
 
-	-- the click path end to end: the check owns both the surface and the cursor, so the mapping
-	-- is driven for real without replacing a client global in the user's session
+	-- the click path end to end: the check owns both the surface and the cursor, because the real
+	-- canvas reports the real place the user dragged the window to, which is not a number a check
+	-- may assume, and replacing a client global would reach into the user's session
 	Editor.reset()
 	Editor.open(false)
 	Editor.setZoom(4)
 	Editor.setTool("pencil")
 	Editor.setColour(1)
 	local clickCanvas = Editor.canvas()
-	clickCanvas.left, clickCanvas.bottom, clickCanvas.scale = 100, 200, 1
+	local clickSurface = {
+		GetEffectiveScale = function() return 1 end,
+		GetLeft = function() return 100 end,
+		GetBottom = function() return 200 end,
+	}
 	local cursor = {
 		GetCursorPosition = function()
 			-- 6 right and 10 up from the canvas' bottom left corner, at zoom 4: column 2,
@@ -1263,13 +1357,18 @@ function Editor.selfTest(check)
 	}
 	check("editor/the canvas has a click handler",
 		type(clickCanvas:GetScript("OnClick")) == "function", "none")
+	check("editor/the canvas can report the geometry the click needs",
+		type(clickCanvas.GetEffectiveScale) == "function"
+		and type(clickCanvas.GetLeft) == "function"
+		and type(clickCanvas.GetBottom) == "function",
+		"the client did not answer one of GetEffectiveScale, GetLeft or GetBottom")
 	local paintedCell = (30 - 1) * 32 + 2
 	local before = ns.Image.indexAt(Editor.image(), paintedCell)
-	local painted, paintWhy = Editor.paintAt(clickCanvas, cursor)
+	local painted, paintWhy = Editor.paintAt(clickSurface, cursor)
 	check("editor/a click paints through the same maths",
 		painted == true and ns.Image.indexAt(Editor.image(), paintedCell) ~= before,
 		tostring(paintWhy))
-	local erased, eraseWhy = Editor.paintAt(clickCanvas, cursor, "RightButton")
+	local erased, eraseWhy = Editor.paintAt(clickSurface, cursor, "RightButton")
 	check("editor/right click erases through the same maths",
 		erased == true
 		and ns.Image.indexAt(Editor.image(), paintedCell) == ns.Image.TRANSPARENT,
@@ -1384,12 +1483,87 @@ function Editor.selfTest(check)
 		toolButtons and toolButtons.pencil ~= nil and toolButtons.fill ~= nil
 		and toolButtons.erase ~= nil, "missing")
 
+	-- the layout arithmetic the window is built from. A control that lands outside the frame is
+	-- exactly what the first in game look showed, and the shim does no layout, so the check has
+	-- to be our own numbers against the width the frame was given
+	local widest, widestKind = 0, ""
+	for _, entry in ipairs(clickable) do
+		if entry.x and entry.x + entry.width > widest then
+			widest, widestKind = entry.x + entry.width, entry.kind
+		end
+	end
+	check("editor/the frame is never narrower than its widest row",
+		Editor.MIN_WIDTH >= Editor.HEADER_WIDTH + 2 * PADDING
+		and Editor.MIN_WIDTH >= Editor.FOOTER_WIDTH + 2 * PADDING
+		and Editor.MIN_WIDTH >= Editor.SWATCH_WIDTH + 2 * PADDING,
+		"minimum " .. Editor.MIN_WIDTH)
+	check("editor/the header row ends exactly where the arithmetic says",
+		widest > 0 and headerEdge == PADDING + Editor.HEADER_WIDTH
+		and math.abs(widest - headerEdge) < 0.01,
+		tostring(widest) .. " against " .. tostring(headerEdge))
+	check("editor/no control the window placed reaches past the frame",
+		widest > 0 and frame ~= nil and widest <= frame:GetWidth() - PADDING + 0.01,
+		widestKind .. " ends at " .. tostring(widest) .. " in a frame "
+		.. tostring(frame and frame:GetWidth()))
+
+	local narrow = 0
+	for _, size in ipairs(SIZES) do
+		Editor.open(size)
+		if frame:GetWidth() < Editor.MIN_WIDTH - 0.01 then
+			narrow = narrow + 1
+		end
+	end
+	check("editor/the window is wide enough at every card size", narrow == 0,
+		narrow .. " sizes were too narrow")
+
+	-- the description: one printable line, a byte ceiling, and somebody else's alphabet intact
+	Editor.open(false)
+	Editor.setPlan("first\nsecond\tthird")
+	check("editor/a newline or a tab in the description becomes a space",
+		Editor.plan() == "first second third", "|" .. Editor.plan() .. "|")
+	Editor.setPlan(string.rep("x", 900))
+	check("editor/the description never holds more than the byte ceiling",
+		#Editor.plan() == Editor.PLAN_LIMIT, tostring(#Editor.plan()))
+	local foreign = "caf\195\169\195\169 \208\152\208\156 \240\159\144\128"
+	Editor.setPlan(foreign)
+	check("editor/a multi byte description is not mangled on the way in",
+		Editor.plan() == foreign, "|" .. Editor.plan() .. "|")
+	check("editor/a multi byte description survives the byte ceiling intact",
+		ns.Util.utf8Clean(Editor.plan()) == true, "cut a code point")
+	local cut = ns.Util.oneLine(string.rep("\208\152", 300), Editor.PLAN_LIMIT)
+	check("editor/the byte ceiling never cuts a code point in half",
+		ns.Util.utf8Clean(cut) == true and #cut <= Editor.PLAN_LIMIT
+		and #cut > Editor.PLAN_LIMIT - 3, tostring(#cut))
+	check("editor/the description gauge counts bytes",
+		Editor.planGauge() == #foreign, tostring(Editor.planGauge()))
+	local savedPlan = muted(Editor.commit)
+	check("editor/what is saved is what the box held",
+		type(savedPlan) == "string" and ns.Store.description() == foreign,
+		"|" .. tostring(ns.Store.description()) .. "|")
+end
+
+-- the checks run inside a pcall so the window, the card and the chat are put back even when one
+-- of them raises: the first in game run stopped mid suite and left the editor on screen, which
+-- is state damage the user notices, and a raise that escapes the suite is reported by the runner
+-- as a bare message with no chance to clean up
+function Editor.selfTest(check)
+	local savedDB = ns.Store.init()
+	local savedProfile = savedDB.profile
+	local report, note, complain = ns.Util.Printf, ns.Util.Print, ns.Util.Errorf
+
+	local ok, err = pcall(Editor.runChecks, check)
+	if not ok then
+		check("editor/the checks ran to the end", false, tostring(err))
+	end
+
 	Editor.close()
+	Editor.reset()
 	savedDB.profile = savedProfile
-	check("editor/the suite leaves the profile and the chat as it found them",
-		ns.Store.profile() == savedProfile and ns.Util.Printf == report
-		and ns.Util.Print == note and ns.Util.Errorf == complain,
-		"a stubbed print or a changed profile was left behind")
+	check("editor/the suite leaves no window, the card it found and the chat it found",
+		Editor.isOpen() == false and ns.Store.profile() == savedProfile
+		and ns.Util.Printf == report and ns.Util.Print == note
+		and ns.Util.Errorf == complain,
+		"the window, the profile or the chat was left changed")
 end
 
 ns.RegisterTests("editor", Editor.selfTest)
