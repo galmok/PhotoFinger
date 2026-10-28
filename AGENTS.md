@@ -222,7 +222,7 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **582 passed, 0 failed.** The first in game look found three things only the user could
+  Offline: **583 passed, 0 failed.** The first in game look found three things only the user could
   see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -274,6 +274,9 @@ Read it before continuing.
     stopping the suite. `/pf editor` gained a **button** widget in its `WANTED` report, so a missing
     method on a control is printed by name instead of being met by the user as a raise.
     `SetChecked`, `GetChecked` and the never-called `SetMultiLine` were taken out of the allowlist.
+  The suite also asks the whole `WANTED` question list against the real widgets **before** it
+  calls any of them, so a client that lacks a method reports one labelled failure naming every
+  missing name instead of dying part way through the rest of the checks.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` (documented, widely used, **not yet printed by a
   probe on 12.1.5**), and the `EditBox`, built without a template because no edit box template
@@ -1495,7 +1498,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `582 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `583 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1518,7 +1521,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(582 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(583 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
 wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
 window on screen; both are fixed - the window width is computed from the row arithmetic and pinned

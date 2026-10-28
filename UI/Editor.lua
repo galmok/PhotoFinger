@@ -1215,6 +1215,23 @@ function Editor.runChecks(check)
 	check("editor/the window has a canvas to paint on",
 		Editor.frame() ~= nil and Editor.canvas() ~= nil, "no canvas")
 
+	-- ask every method question before anything calls it: a name this client does not answer is
+	-- printed as a list here rather than met as a raise part way through the rest of the suite
+	local gaps = {}
+	for kind, wanted in pairs(WANTED) do
+		local widget = widgetFor(kind)
+		if type(widget) == "table" then
+			local absent = missingFrom(widget, wanted)
+			for _, name in ipairs(absent) do
+				gaps[#gaps + 1] = kind .. "." .. name
+			end
+		else
+			gaps[#gaps + 1] = kind .. ": no widget"
+		end
+	end
+	check("editor/the client answered every method the window uses", #gaps == 0,
+		table.concat(gaps, "  "))
+
 	local w, h = Editor.size()
 	check("editor/a blank card is 32x32", w == 32 and h == 32, w .. "x" .. h)
 	check("editor/a blank card is pal8", Editor.image().fmt == "pal8", Editor.image().fmt)
