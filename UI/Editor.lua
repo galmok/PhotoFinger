@@ -79,7 +79,7 @@ Editor.SWATCH_WIDTH = SWATCH_WIDTH
 Editor.SWATCH_PER_ROW = SWATCH_PER_ROW
 
 local frame, canvas, title, statusLine, planBox, planBackdrop, planLabel
-local sizeButtons, toolButtons, undoButton, clearButton, commitButton
+local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, commitButton
 local headerEdge = 0
 local swatches = {}
 local textures = {}
@@ -524,8 +524,15 @@ local function refreshButtons()
 	if not frame then
 		return
 	end
-	for name, button in pairs(toolButtons) do
-		button:SetChecked(name == tool)
+	for name in pairs(toolButtons) do
+		local mark = toolMarks[name]
+		if mark then
+			if name == tool then
+				mark:Show()
+			else
+				mark:Hide()
+			end
+		end
 	end
 	undoButton:SetEnabled(Editor.canUndo())
 	commitButton:SetEnabled(working ~= nil)
@@ -613,6 +620,7 @@ local function build()
 
 	sizeButtons = {}
 	toolButtons = {}
+	toolMarks = {}
 	local at = 0
 	for i = 1, #SIZES do
 		local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -642,6 +650,14 @@ local function build()
 			Editor.setTool(name)
 		end)
 		toolButtons[name] = button
+		-- the checked state of a plain Button is not something this client offers (SetChecked
+		-- raised in game), and the state has to be shown, so it is our own texture over the button:
+		-- a texture made by the button itself is confirmed to work, because the card is exactly that
+		local mark = button:CreateTexture(nil, "OVERLAY")
+		mark:SetColorTexture(1, 0.82, 0.25, 0.40)
+		mark:SetAllPoints(button)
+		mark:Hide()
+		toolMarks[name] = mark
 		recordClickable("tool " .. name, button, PADDING + at, TOOL_W)
 		at = at + TOOL_W + BUTTON_GAP
 	end
@@ -756,6 +772,26 @@ end
 
 function Editor.planBox()
 	return planBox
+end
+
+-- the letter ceiling the client put on the description box, or nil when the box does not answer
+-- the question. A method that has never been seen answering on this client is asked through here,
+-- so a gap becomes a named refusal rather than a raise that stops whatever called it
+function Editor.letterLimit()
+	if type(planBox) ~= "table" or type(planBox.GetMaxLetters) ~= "function" then
+		return nil
+	end
+	local ok, limit = pcall(function()
+		return planBox:GetMaxLetters()
+	end)
+	return ok and limit or nil
+end
+
+-- the tool buttons show which tool is active with our own mark, because a plain Button's checked
+-- state is not offered by this client; this is how a check proves the mark follows the tool
+function Editor.markShown(name)
+	local mark = toolMarks and toolMarks[name]
+	return mark ~= nil and mark:IsShown() == true
 end
 
 function Editor.image()
@@ -1105,13 +1141,23 @@ local WANTED = {
 		"SetSize", "SetPoint" },
 	planBox = { "SetText", "GetText", "SetMaxLetters", "GetMaxLetters", "SetAutoFocus",
 		"SetFrameLevel", "SetPoint", "SetHeight", "SetScript" },
+	button = { "SetSize", "SetPoint", "ClearAllPoints", "SetText", "SetScript", "SetEnabled",
+		"Show", "Hide", "IsShown", "CreateTexture" },
 }
+
+local function widgetFor(kind)
+	if kind == "frame" then
+		return frame
+	elseif kind == "canvas" then
+		return canvas
+	elseif kind == "planBox" then
+		return planBox
+	end
+	return toolButtons and toolButtons.pencil
+end
 
 local function missingFrom(widget, names)
 	local missing = {}
-	if type(widget) ~= "table" then
-		return { "no widget" }
-	end
 	for _, name in ipairs(names) do
 		if type(widget[name]) ~= "function" then
 			missing[#missing + 1] = name
@@ -1126,18 +1172,20 @@ ns.RegisterCommand("editor", "report the editor window and the painting surface"
 		tostring(tool), selected or 0, #colors, zoom or 0, #history, tostring(edited))
 	local ready, why = Editor.available()
 	local offsetX, offsetY = Editor.pointer()
-	ns.Util.Printf("painting %s, pointer %s, description box %s, letters %d.",
+	ns.Util.Printf("painting %s, pointer %s, description box %s, letters %s.",
 		tostring(ready or why),
 		type(offsetX) == "number" and string.format("%.1f, %.1f", offsetX, offsetY) or "none",
-		tostring(planBox ~= nil), planBox and planBox:GetMaxLetters() or 0)
+		tostring(planBox ~= nil), tostring(Editor.letterLimit()))
 	ns.Util.Printf("window %d x %d, minimum width %d, header row %d, swatch row %d.",
 		frame and math.floor(frame:GetWidth()) or 0, frame and math.floor(frame:GetHeight()) or 0,
 		MIN_WIDTH, HEADER_WIDTH, SWATCH_WIDTH)
 	for kind, names in pairs(WANTED) do
-		local widget = kind == "frame" and frame or (kind == "canvas" and canvas or planBox)
-		local missing = missingFrom(widget, names)
-		if #missing > 0 then
-			ns.Util.Errorf("%s is missing: %s", kind, table.concat(missing, " "))
+		local widget = widgetFor(kind)
+		if type(widget) == "table" then
+			local missing = missingFrom(widget, names)
+			if #missing > 0 then
+				ns.Util.Errorf("%s is missing: %s", kind, table.concat(missing, " "))
+			end
 		end
 	end
 	if not frame and not canvas and not planBox then
@@ -1251,15 +1299,21 @@ function Editor.runChecks(check)
 
 	check("editor/a tool name is validated",
 		Editor.setTool("pencil") == true and Editor.setTool("brush") == nil, "accepted a tool")
+	check("editor/the active tool is marked on its button",
+		Editor.setTool("fill") == true and Editor.markShown("fill")
+		and not Editor.markShown("pencil") and not Editor.markShown("erase")
+		and Editor.setTool("pencil") == true and Editor.markShown("pencil")
+		and not Editor.markShown("fill"), "the mark does not follow the tool")
 	check("editor/colour indexes are validated",
 		Editor.setColour(1) == true and Editor.setColour(0) == nil
 		and Editor.setColour(#Editor.palette() + 1) == nil, "accepted a colour that is not there")
 
 	check("editor/the description round trips",
 		Editor.setPlan("hello") == true and Editor.plan() == "hello", Editor.plan())
+	local limit = Editor.letterLimit()
 	check("editor/the description box is limited to the protocol ceiling",
-		Editor.planBox() ~= nil and Editor.planBox():GetMaxLetters() == Editor.PLAN_LIMIT,
-		tostring(Editor.planBox() and Editor.planBox():GetMaxLetters()))
+		limit == Editor.PLAN_LIMIT, limit == nil and "the client did not answer GetMaxLetters"
+		or tostring(limit))
 	Editor.setPlan("")
 
 	local chars, bytes = Editor.estimate()

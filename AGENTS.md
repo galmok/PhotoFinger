@@ -222,7 +222,7 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **581 passed, 0 failed.** The first in game look found two things only the user could
+  Offline: **582 passed, 0 failed.** The first in game look found three things only the user could
   see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -257,6 +257,23 @@ Read it before continuing.
     counter red past `Editor.PLAN_LIMIT`. The comm suite pins a Cyrillic + 4 byte emoji
     description: the cap lands on a code point boundary, no piece cuts one, no piece exceeds
     `MAX_PLAN_PIECE`, and a newline in a stored description arrives as a space.
+  - **A widget method the harness allowlisted without evidence raised in game.** The next run
+    printed one failure - `editor/the checks ran to the end: Interface/AddOns/PhotoFinger/UI/Editor.lua:528:
+    attempt to call a nil value` - and nothing on screen, which is the `pcall` wrapper doing its job:
+    the raise is now a named check rather than a window the user has to close. Line 528 was
+    `button:SetChecked(name == tool)`. The client's Lua 5.1 says only `a nil value`, with no method
+    name, so the line number is the whole clue. `SetChecked` had been added to the `Tools/shim.lua`
+    allowlist because "addons use it", but the addons installed here use it on **`CheckButton`**
+    frames (TomTom's `AutoCloseCheck`, LiteMount's `ShowAllButton` from `Groups.xml`, Sushi's
+    `Check` class), not on the plain `Button` + `UIPanelButtonTemplate` the editor builds. Tool
+    selection is now the add-on's own texture: `build()` puts a `button:CreateTexture(nil,
+    "OVERLAY")` tinted amber over each tool button, `refreshButtons` shows one and hides the rest,
+    and `Editor.markShown(name)` lets the suite pin it. `GetMaxLetters` - never seen answering
+    here - is now asked through `Editor.letterLimit()`, which gates on the method and returns nil
+    instead of raising, and the check says `the client did not answer GetMaxLetters` rather than
+    stopping the suite. `/pf editor` gained a **button** widget in its `WANTED` report, so a missing
+    method on a control is printed by name instead of being met by the user as a raise.
+    `SetChecked`, `GetChecked` and the never-called `SetMultiLine` were taken out of the allowlist.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` (documented, widely used, **not yet printed by a
   probe on 12.1.5**), and the `EditBox`, built without a template because no edit box template
@@ -376,7 +393,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
   `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
   `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
-  `planGauge()`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
+  `planGauge()` `letterLimit()` `markShown(name)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
   `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
   `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
   paints pal8
@@ -1291,6 +1308,18 @@ Each of these cost a run.
   list **only after confirming the client really has it** - the list is also what stops
   invented methods from coming back. Scripts live in a `scripts` table, not on the
   widget, so `frame.SomeScript` is nil here too and only `GetScript` reads one back.
+- **An allowlist entry is a claim about the client, and a wrong claim passes offline and raises in
+  game.** `SetChecked` was listed because installed addons call it - but they call it on
+  **`CheckButton`** frames (TomTom's `AutoCloseCheck`, LiteMount's `ShowAllButton` in
+  `Groups.xml`, Sushi's `Check` class), not on the plain `Button` + `UIPanelButtonTemplate` the
+  editor builds, and the editor's `button:SetChecked(...)` raised in game at `UI/Editor.lua:528`
+  while the whole suite passed here. Evidence must name the **widget type**, not just the method.
+  Draw our own state instead when the client has not been seen offering it (`Editor` now paints an
+  amber texture over the active tool button and `Editor.markShown` pins it), ask a name that has
+  never answered through a gate or a contained call (`Editor.letterLimit()` for `GetMaxLetters`),
+  and remember that the client's Lua 5.1 prints `attempt to call a nil value` with **no method
+  name**, so the line number is the only clue and `/pf editor`'s per-widget `WANTED` report is what
+  names the gap without a raise.
 - A **button whose handler names a function that does not exist** is invisible to every
   API-level check. The editor's Clear button called `Editor.clear()`, which was never defined;
   offline the whole suite passed and in game the user would have met a Lua error the first time
@@ -1386,7 +1415,10 @@ models the geometry and state methods the editor needs - `GetEffectiveScale`, `G
 `SHIM_CURSOR`, a harness field and not a client API. A check that needs a position hands
 `Editor.paintAt` or `Editor.pointer` a surface table it built itself
 (`{ GetEffectiveScale = ..., GetLeft = ..., GetBottom = ... }`), because the real canvas reports
-wherever the user dragged the window.
+wherever the user dragged the window. The allowlist is a claim about the client and not a wish:
+`SetChecked`, `GetChecked` and the never-called `SetMultiLine` were taken out of it after
+`SetChecked` raised in game on a plain `Button`, so a method may only be listed when it has been
+seen answering on this client or on the **same widget type** in an installed addon.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
@@ -1435,7 +1467,8 @@ pixel under the cursor must change; right click erases; the wheel zooms; the siz
 and keep what still fits; Undo, Clear and Save must work from the buttons (Save reports the
 checksum in chat, and `/pf view me` shows the same card). Type a description with accents, Cyrillic
 or an emoji and it must stay whole, fold a new line into a space, and stop at 512 **bytes** with the
-counter turning red past the limit. `/pf editor` (development) prints the card, the tool, the
+counter turning red past the limit. The active tool button carries an **amber tint** - the client does
+not give a plain `Button` a checked state, so that tint is the selection indicator. `/pf editor` (development) prints the card, the tool, the
 palette size, the window width against `MIN_WIDTH`, and **which client method a real widget did not
 answer**: if the click route is missing, the line names which of `GetCursorPosition`,
 `GetEffectiveScale`, `GetLeft` or `GetBottom` the client did not answer, and that is the probe the
@@ -1462,7 +1495,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `581 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `582 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1485,7 +1518,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(581 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(582 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
 wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
 window on screen; both are fixed - the window width is computed from the row arithmetic and pinned

@@ -220,8 +220,8 @@ local widgetMethods = {
 	SetScrollChild = true, GetScrollChildFrame = true,
 	SetVerticalScroll = true, GetVerticalScroll = true,
 	StartMoving = true, StopMovingOrSizing = true,
-	SetFrameLevel = true, GetFrameLevel = true, SetChecked = true, GetChecked = true,
-	SetMaxLetters = true, GetMaxLetters = true, SetAutoFocus = true, SetMultiLine = true,
+	SetFrameLevel = true, GetFrameLevel = true,
+	SetMaxLetters = true, GetMaxLetters = true, SetAutoFocus = true,
 	GetEffectiveScale = true, GetLeft = true, GetBottom = true, GetRight = true, GetTop = true,
 }
 
@@ -236,8 +236,6 @@ local accessors = {
 	GetVerticalScroll = { field = "verticalScroll", default = 0 },
 	SetFrameLevel = { field = "frameLevel", default = 1 },
 	GetFrameLevel = { field = "frameLevel", default = 1 },
-	SetChecked = { field = "checked", default = false },
-	GetChecked = { field = "checked", default = false },
 	SetMaxLetters = { field = "maxLetters", default = 0 },
 	GetMaxLetters = { field = "maxLetters", default = 0 },
 	GetEffectiveScale = { field = "scale", default = 1 },
