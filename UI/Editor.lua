@@ -2294,10 +2294,10 @@ function Editor.runChecks(check)
 	check("editor/a truecolor card opens as truecolor and keeps its format",
 		openedTrue == true and Editor.image().fmt == "rgb24" and #Editor.palette() == 0,
 		tostring(Editor.image() and Editor.image().fmt))
-	local refusedPaint, paintWhy = Editor.paint(1, 1)
+	local refusedPaint, pencilWhy = Editor.paint(1, 1)
 	check("editor/a truecolor card refuses the pencil and names the way in",
-		refusedPaint == nil and tostring(paintWhy):find("Reduce", 1, true) ~= nil,
-		tostring(paintWhy))
+		refusedPaint == nil and tostring(pencilWhy):find("Reduce", 1, true) ~= nil,
+		tostring(pencilWhy))
 	local refusedFill, fillWhy = Editor.paint(2, 2, "fill")
 	check("editor/a truecolor card refuses the fill bucket as well",
 		refusedFill == nil and tostring(fillWhy):find("Reduce", 1, true) ~= nil,
@@ -2371,15 +2371,15 @@ function Editor.runChecks(check)
 		and #Editor.palette() == 16,
 		tostring(widenedIndex) .. " (" .. tostring(widenWhy) .. ") format "
 		.. tostring(Editor.image().fmt) .. " palette " .. #Editor.palette())
-	local detail = select(2, Editor.infoText())
+	local ladderText = select(2, Editor.infoText())
 	local saysLadder = false
-	for _, line in ipairs(detail) do
+	for _, line in ipairs(ladderText) do
 		if tostring(line):find("Reduce colors", 1, true) then
 			saysLadder = true
 		end
 	end
 	check("editor/the status tooltip says what the next step down the ladder would cost",
-		saysLadder, table.concat(detail, " | "))
+		saysLadder, table.concat(ladderText, " | "))
 
 	check("editor/a size opens a blank card of that size",
 		Editor.open(64) == true and Editor.size() == 64, tostring(Editor.size()))

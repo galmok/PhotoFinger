@@ -1438,8 +1438,17 @@ Each of these cost a run.
   body that already holds `local size` from an earlier check) all fail the build, and every one of
   them is invisible to `luac -p`, to the harness and to the game. There is no luacheck here and no
   luarocks to install one, so the scan has to ask: **is this name declared twice inside the same
-  enclosing function, and is every declared name used?** - not merely "is it used somewhere in the
-  file". Rename the later one, or use `_` when the value is deliberately dropped.
+   enclosing function, and is every declared name used?** - not merely "is it used somewhere in the
+   file". Rename the later one, or use `_` when the value is deliberately dropped.
+  The scan has to be **mechanical**, because a declaration can hide in a comma list:
+  `local short, detail = Editor.infoText()` declares `detail` with no `local detail` anywhere in the
+  file, so grepping for the name next to `local` is why the same 421 warning came back four rounds
+  later on a different pair (`paintWhy` declared at 2120 and again at 2297, `detail` at 2148 and
+  again at 2374 - CI printed both, while `luac -p`, the harness and the game were silent). The scan is
+  `Tools/duplocal.awk`, run from the add-on folder, and the pairs it prints are judged by eye: a
+  duplicate across two functions is not a warning, a duplicate inside one body is.
+
+      awk -f Tools/duplocal.awk UI/Editor.lua | sort
 - **A client global that `.luacheckrc` does not name fails the build as `accessing undefined
   variable`.** That file lists by name every WoW global the add-on may touch, so
   `planBox:SetFontObject(GameFontHighlightSmall or GameFontHighlight)` printed two warnings while
@@ -1580,6 +1589,11 @@ Offline, from `Tools/`:
         PHOTOFINGER=.. lua run.lua
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua globals.lua
+    awk -f duplocal.awk ../UI/Editor.lua | sort
+
+`duplocal.awk` prints the names declared twice in a file, which is the luacheck 421/431 warning CI
+fails on and which no local tool otherwise catches; each pair is judged by whether both lines sit in
+the same function body. Run it over any module with a long selftest body.
 
 `Tools/shim.lua` fakes the WoW API and emulates the Lua 5.1 pattern-truncation-at-NUL
 bug, so pattern mistakes fail here too. It also raises from `RegisterEvent` for a name
