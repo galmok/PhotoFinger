@@ -889,11 +889,11 @@ local function build()
 	planBox:SetMaxLetters(PLAN_LIMIT)
 	planBox:SetAutoFocus(false)
 	planBox:SetFrameLevel(frame:GetFrameLevel() + 3)
-	if type(planBox.SetFocus) == "function" then
-		planBox:SetScript("OnClick", function()
-			planBox:SetFocus()
-		end)
-	end
+	-- no OnClick here: the client refuses the assignment outright
+	-- (`EditBox:SetScript(): Cannot assign script handler for 'onclick' (script type not supported
+	-- by this object)`), because an EditBox is not a Button. Click to focus is the widget's own
+	-- behaviour - LiteMount, AllTheThings and AceGUI never wire it either - and SetFocus is the
+	-- programmatic route, which Editor.focus() offers
 	if editRoute == "bare" and type(planBox.SetFontObject) == "function" then
 		-- a bare EditBox has no font of its own, and the two named fonts are read through _G
 		-- because .luacheckrc lists client globals by name: a client without them keeps the fallback
@@ -1165,6 +1165,19 @@ function Editor.setPlan(text)
 	end
 	planBox:SetText(ns.Util.oneLine(text, PLAN_LIMIT))
 	Editor.planGauge()
+	return true
+end
+
+-- the programmatic caret route, because the client will not let an EditBox carry an OnClick
+-- handler: a caller that wants the caret in the description box calls this instead
+function Editor.focus()
+	if type(planBox) ~= "table" or type(planBox.SetFocus) ~= "function" then
+		return false, "the client did not answer SetFocus"
+	end
+	local ok, err = pcall(planBox.SetFocus, planBox)
+	if not ok then
+		return false, tostring(err)
+	end
 	return true
 end
 
@@ -1658,6 +1671,22 @@ function Editor.runChecks(check)
 	check("editor/the description box is limited to the protocol ceiling",
 		limit == Editor.PLAN_LIMIT, limit == nil and "the client did not answer GetMaxLetters"
 		or tostring(limit))
+	-- the box is typed into and not clicked into: the client refuses an OnClick handler on an
+	-- EditBox, so the window may only set scripts that an EditBox answers, and the caret comes from
+	-- the widget itself or from SetFocus
+	local boxScripts = 0
+	for _, scriptName in ipairs({ "OnTextChanged", "OnEnterPressed" }) do
+		local ok, handler = pcall(function()
+			return planBox:GetScript(scriptName)
+		end)
+		if ok and type(handler) == "function" then
+			boxScripts = boxScripts + 1
+		end
+	end
+	check("editor/the description box carries the scripts an EditBox answers",
+		boxScripts == 2, boxScripts .. " of 2")
+	check("editor/the caret is placed by the add-on through SetFocus and not by a script",
+		Editor.focus() == true, "no focus route")
 	Editor.setPlan("")
 
 	local chars, bytes = Editor.estimate()
@@ -1945,13 +1974,24 @@ function Editor.runChecks(check)
 
 	-- every control the window made, clicked for real: a handler that names a function which does
 	-- not exist raises the moment the user presses it, and only a click finds that out before the
-	-- user does
+	-- user does. The script name is asked inside a pcall, because the client refuses names a widget
+	-- type does not support (an EditBox has no OnClick) and that refusal must not end the suite
 	local clicks, broken = 0, {}
+	local function firstHandler(widget, names)
+		for _, name in ipairs(names) do
+			local ok, handler = pcall(function()
+				return widget:GetScript(name)
+			end)
+			if ok and type(handler) == "function" then
+				return handler, name
+			end
+		end
+		return nil
+	end
 	muted(function()
 		for _, entry in ipairs(clickable) do
-			local handler = entry.button:GetScript("OnClick")
-				or entry.button:GetScript("OnEnterPressed")
-			if type(handler) ~= "function" then
+			local handler = firstHandler(entry.button, { "OnClick", "OnEnterPressed" })
+			if not handler then
 				broken[#broken + 1] = entry.kind .. " has no handler"
 			else
 				local ok, err = pcall(handler, entry.button, "LeftButton")

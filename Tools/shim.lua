@@ -247,6 +247,24 @@ local accessors = {
 	GetText = { field = "text", default = "" },
 }
 
+-- script names the client refuses per widget type, worded as the client words them. An EditBox is
+-- not a Button: 12.1.5 answered the assignment with "EditBox:SetScript(): Cannot assign script
+-- handler for 'onclick' (script type not supported by this object)", which raised inside the editor
+-- build while every offline check passed. Only names the client has actually refused are listed.
+local rejectedScripts = {
+	EditBox = {
+		OnClick = "Cannot assign script handler for 'onclick' "
+			.. "(script type not supported by this object).",
+	},
+}
+
+local function rejectScript(self, script)
+	local refused = rejectedScripts[self.kind]
+	if refused and refused[script] then
+		error(string.format("%s:SetScript(): %s", tostring(self.kind), refused[script]), 0)
+	end
+end
+
 local function newWidget(kind)
 	local widget = { shown = true, kind = kind, children = {} }
 	return setmetatable(widget, {
@@ -257,6 +275,7 @@ local function newWidget(kind)
 				-- not expose a script as a field, so frame.OnMouseWheel must be nil
 				-- here too and only GetScript can read a script back
 				return function(_, script, handler)
+					rejectScript(self, script)
 					self.scripts = self.scripts or {}
 					self.scripts[script] = handler
 				end
@@ -269,6 +288,7 @@ local function newWidget(kind)
 				-- GameTooltip raised exactly this for OnTooltipSetUnit at load time, so the
 				-- refusal is emulated rather than swallowed
 				return function(_, script, handler)
+					rejectScript(self, script)
 					if not (self.scripts and self.scripts[script]) then
 						error("Usage: local success = self:HookScript(scriptTypeName, "
 							.. "script [, bindingType])", 0)
@@ -338,7 +358,7 @@ local function newWidget(kind)
 end
 
 function CreateFrame(frameType, name, parent, template)
-	return newWidget("Frame")
+	return newWidget(frameType or "Frame")
 end
 
 -- the shared tooltip, modelled on what 12.1.5 reports: SetUnit and GetUnit are methods,

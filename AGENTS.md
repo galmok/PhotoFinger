@@ -222,7 +222,7 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **599 passed, 0 failed.** Two in game looks have been answered, and each found
+  Offline: **601 passed, 0 failed.** Two in game looks have been answered, and each found
   things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -289,7 +289,18 @@ Read it before continuing.
       inert. `InputBoxTemplate` is the name Sushi 3.2 (`classes/edits/Box.lua`) and AllTheThings
       build edit fields with on this client, `CreateFrame` **raises** for a name the client does not
       know, so the attempt is contained, and `Editor.editRoute()` reports which route the window
-      took (`/pf editor` prints it). `SetFocus` is gated on the method and wired to `OnClick`.
+      took (`/pf editor` prints it).
+    - **The click-to-focus wiring then raised in game.** The next run printed
+      `editor/the checks ran to the end: EditBox:SetScript(): Cannot assign script handler for
+      'onclick' (script type not supported by this object). Lua Taint: PhotoFinger.`: a **script
+      name belongs to a widget type**, and an `EditBox` is not a `Button`. LiteMount, AllTheThings
+      and AceGUI all call `editBox:SetFocus()` from code and none of them wires a click script,
+      because clicking into an `EditBox` is the widget's own behaviour. `Editor.focus()` is now the
+      add-on's programmatic route (`SetFocus` gated and contained) and no script is set on the box
+      beyond `OnTextChanged` and `OnEnterPressed`. `Tools/shim.lua` passes the frame type into the
+      widget and refuses `OnClick` on an `EditBox` with the client's own wording, and the probe
+      proved the refusal: re-adding the wiring prints the same failure offline (`479 passed, 1
+      failed`) where the clean tree prints `601 passed, 0 failed`.
     - **`Erase` looked like a black brush**, because an empty pixel draws nothing over the dark
       window. The card area now sits on a checkerboard (`paintChecker`), the convention for "nothing
       here", pooled separately from the run textures with the cells following the card, which keeps
@@ -428,7 +439,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
   `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
   `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
-  `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)`
+  `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)` `focus()`
   `addNextColour()` `infoText()` `editRoute()` `checkerCells()` `hoverOn(b, api, lines)`
   `hoverOff(api)` `toolTip(name)` `sizeTip(size)` `swatchTip(index)` `buttonTip(kind)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
   `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
@@ -1385,6 +1396,17 @@ Each of these cost a run.
   which is a claim that the client has it, and the same evidence rule as the shim allowlist applies -
   or read it through `_G.<name>` and skip the call when the client answers nil, which is what the
   bare `EditBox` font fallback in `UI/Editor.lua` now does.
+- **A script name is a claim about the widget type, not just about the client.** An `EditBox` is not
+  a `Button`, and 12.1.5 answered `planBox:SetScript("OnClick", fn)` with `EditBox:SetScript():
+  Cannot assign script handler for 'onclick' (script type not supported by this object)`, which
+  raised inside the editor build and ended the suite while every offline check had passed. The shim
+  used to accept any script name on any widget; it now takes the frame type from `CreateFrame` and
+  refuses names in a `rejectedScripts` table per widget kind, worded as the client words them, for
+  both `SetScript` and `HookScript`. Evidence for what an `EditBox` does answer comes from addons
+  that run here: `OnTextChanged`, `OnEnterPressed`, `OnEscapePressed`, `OnChar`, `OnCursorChanged`,
+  `OnEditFocusGained`/`Lost`, and `SetFocus()` called from code. A check that must read a script
+  back off a widget whose type support is unknown does it in a `pcall`, so a refusal is a finding
+  and not an aborted suite.
 - **A quad drawn as a selection marker is a claim about layering and about cleanup.** The editor's
   swatch marker sat on a layer **above** the colour face and was only ever `Show`n, so every swatch
   the user had clicked stayed a solid white box and the palette looked empty. Draw the marker
@@ -1544,7 +1566,9 @@ Save**, because the history belongs to the window. Hovering a tool, a size, a sw
 Add colour, Save or the status line must say what it does or what the rest of the status line holds;
 the erase line must read "empty", not "black". **Click into the description box and type**: the box
 has to take focus, show a caret and accept text, and `Editor.editRoute()` (printed by `/pf editor`)
-names whether the client gave us `InputBoxTemplate` or the bare fallback. Type a description with
+names whether the client gave us `InputBoxTemplate` or the bare fallback, and the box must be
+typed into without the add-on wiring a click handler, because the client refuses that assignment.
+Type a description with
 accents, Cyrillic or an emoji and it must stay whole, fold a new line into a space, and stop at 512
 **bytes** with the counter turning red past the limit. `/pf editor` (development) prints the card,
 the tool, the palette size, the window width against `MIN_WIDTH`, the description box route, and
@@ -1574,7 +1598,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `599 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `601 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1597,7 +1621,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(599 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(601 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
 wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
 window on screen; both are fixed - the window width is computed from the row arithmetic and pinned
