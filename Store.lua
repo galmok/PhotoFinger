@@ -223,28 +223,58 @@ ns.RegisterCommand("profile", "show the stored profile", function()
 	end
 end)
 
-ns.RegisterCommand("testcard", "store a generated test image as the profile [size]", function(input)
-	local size = tonumber(input) or 32
+-- the words a person types for a format, which are the words the editor prints: a truecolor profile
+-- has to be reachable from chat, because it is the only way to look at the color ladder without a
+-- second account or a paste that does not exist yet
+local TESTCARD_FORMAT = {
+	pal8 = "pal8", ["8-bit"] = "pal8",
+	pal4 = "pal4", ["4-bit"] = "pal4",
+	rgb24 = "rgb24", rgb = "rgb24", truecolor = "rgb24",
+}
+
+ns.RegisterCommand("testcard",
+	"store a generated test image as the profile [size] [pal8|pal4|truecolor]", function(input)
+	local size, fmt, unknown = 32, "pal8", nil
+	for token in tostring(input or ""):gmatch("%S+") do
+		local number = tonumber(token)
+		local named = TESTCARD_FORMAT[token:lower()]
+		if number then
+			size = number
+		elseif named then
+			fmt = named
+		else
+			unknown = token
+		end
+	end
+	if unknown then
+		ns.Util.Errorf("%s is not a size or a format: try pal8, pal4 or truecolor.", unknown)
+		return
+	end
 	if size < ns.Image.MIN_DIM or size > ns.Image.MAX_DIM then
 		ns.Util.Errorf("size must be between %d and %d.", ns.Image.MIN_DIM, ns.Image.MAX_DIM)
 		return
 	end
-	local img, err = ns.Image.testCard(size, size)
-	if not img then
+	local card, err = ns.Image.testCard(size, size)
+	if not card then
 		ns.Util.Errorf("%s", tostring(err))
 		return
 	end
-	local pal8, quantizeError = ns.Image.quantize(img, "pal8")
-	if not pal8 then
-		ns.Util.Errorf("%s", tostring(quantizeError))
-		return
+	if fmt ~= "rgb24" then
+		local stepped, stepError = ns.Image.quantize(card, fmt)
+		if not stepped then
+			ns.Util.Errorf("%s", tostring(stepError))
+			return
+		end
+		card = stepped
 	end
-	local profile, encodeError = Store.setProfile(pal8, "PhotoFinger test card " .. size .. "x" .. size)
+	local profile, encodeError = Store.setProfile(card,
+		"PhotoFinger test card " .. size .. "x" .. size)
 	if not profile then
 		ns.Util.Errorf("%s", tostring(encodeError))
 		return
 	end
-	ns.Util.Printf("stored %s, sum %s, %d bytes.", ns.Image.describe(pal8), profile.sum, #profile.image)
+	ns.Util.Printf("stored %s, sum %s, %d bytes.", ns.Image.describe(card), profile.sum,
+		#profile.image)
 end, true)
 
 ns.RegisterCommand("purge", "drop every received PhotoFinger from memory", function()
@@ -291,6 +321,50 @@ function Store.selfTest(check)
 		check("store rejects junk", Store.decode(junk) == nil, "accepted junk")
 
 		check("store rejects a missing profile", Store.decode(nil) == nil, "accepted nil")
+
+		-- the testcard command is the only way a truecolor or 4-bit profile gets into the add-on
+		-- without a second account, so the words a person types are checked against the format that
+		-- ends up stored. The chat functions are muted and put back by identity, because the user
+		-- reads whatever a suite prints
+		local testcard = ns.Commands.testcard
+		local said = {}
+		local plainPrintf, plainPrint, plainErrorf = ns.Util.Printf, ns.Util.Print, ns.Util.Errorf
+		local function drive(argument)
+			local saidBefore = #said
+			ns.Util.Printf = function(format, ...)
+				said[#said + 1] = string.format(format, ...)
+			end
+			ns.Util.Print = function(text)
+				said[#said + 1] = tostring(text)
+			end
+			ns.Util.Errorf = function(format, ...)
+				said[#said + 1] = "error: " .. string.format(format, ...)
+			end
+			local ran, why = pcall(testcard.handler, argument)
+			ns.Util.Printf, ns.Util.Print, ns.Util.Errorf = plainPrintf, plainPrint, plainErrorf
+			return ran, why, said[saidBefore + 1]
+		end
+
+		local ranFour, fourWhy = drive("16 4-bit")
+		local fourProfile = Store.profile()
+		check("store/the testcard command stores the format the words ask for",
+			ranFour and fourProfile ~= nil and fourProfile.fmt == "pal4",
+			tostring(fourProfile and fourProfile.fmt) .. " " .. tostring(fourWhy))
+		local ranTrue, trueWhy = drive("16 truecolor")
+		local trueProfile = Store.profile()
+		check("store/a truecolor profile can be stored, because the ladder starts there",
+			ranTrue and trueProfile ~= nil and trueProfile.fmt == "rgb24",
+			tostring(trueProfile and trueProfile.fmt) .. " " .. tostring(trueWhy))
+		local ranBad, _, badLine = drive("16 nonsense")
+		check("store/the testcard command names a word it does not know",
+			ranBad and tostring(badLine):find("not a size or a format", 1, true) ~= nil,
+			tostring(badLine))
+		local ranSize, _, sizeLine = drive("999")
+		check("store/the testcard command still refuses an illegal size",
+			ranSize and tostring(sizeLine):find("between", 1, true) ~= nil, tostring(sizeLine))
+		check("store/the testcard checks put the chat functions back",
+			ns.Util.Printf == plainPrintf and ns.Util.Print == plainPrint
+			and ns.Util.Errorf == plainErrorf, "a muted function was left installed")
 
 		_G.PhotoFingerDB = nil
 		local legacy = string.rep("\255\000\000", 32 * 32)

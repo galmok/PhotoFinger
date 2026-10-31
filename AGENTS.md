@@ -222,7 +222,7 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **652 passed, 0 failed.** Two in game looks have been answered and a
+  Offline: **657 passed, 0 failed.** Two in game looks have been answered and a
   third round of the same window is done offline; each look found things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -362,7 +362,12 @@ Read it before continuing.
     `Editor.clearCard` went through the same correction from the user's report that Clear and resize
     were pal8-shaped: the format layer owns the byte count, via `Image.emptyPixels(img)` and
     `Image.resize(img, w, h)` (crop or expand, keep what overlaps, transparent in the new space,
-    black for rgb24 because rgb24 has no empty).
+    black for rgb24 because rgb24 has no empty). The ladder has to be reachable from chat to be
+    looked at at all, so `/pf testcard` now takes a format word as well as a size:
+    `/pf testcard 32 truecolor`, `16 pal4` and `16 4-bit` all store what they say, an unknown word is
+    refused by name, and the store suite drives the registered handler (`ns.Commands.testcard.handler`)
+    with `Util.Printf`/`Print`/`Errorf` muted and put back **by identity**, because the user reads what
+    a suite prints.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
   user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
@@ -533,7 +538,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   so a check that places one on its own frame can never move or hide the button belonging to
   the user's inspect window. `/pf inspect` is the development diagnostic.
 
-Slash commands: `help` `version` `selftest` `profile` `testcard [size]` `purge` `who`
+Slash commands: `help` `version` `selftest` `profile` `testcard [size] [pal8|pal4|truecolor]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
 `menu [on|off]` `tooltip [on|off]` `inspect` `edit [16|32|64]` `advanced`. Of these, `inject`,
@@ -1493,6 +1498,12 @@ Each of these cost a run.
   lossless" is correct once that off-by-one is folded in, and a control that said "16 colors" would
   promise a 16th that the wire cannot carry. `FORMAT_CAP.pal4` is the only place the editor states it,
   and it drives the ladder, the widening trigger and the tooltip.
+- **A state the user cannot produce is a state the user cannot review.** The top of the ladder needs a
+  truecolor card, and the only route to one was a PF1 paste that does not exist yet, so the in game
+  look would have stopped at 8-bit and the refusal message would never have been read. `/pf testcard`
+  now takes a format word as well as a size, which is also what lets a check assert it: a development
+  command is how a state gets on the screen, and writing one costs less than asking the user to type
+  Lua at a prompt they are not using.
 - **Code outside the format layer must not write pixel bytes.** Clear and resize both wrote one byte
   per pixel, which is pal8-shaped: on a 4-bit card Clear would have produced 256 bytes for 256 pixels
   instead of 128 and corrupted every nibble pair. The format layer owns the byte count now
@@ -1687,7 +1698,7 @@ The selftest opens and closes the editor, clicks every control it created and pu
 so it leaves nothing on screen and does not print a save line - and it must leave nothing on screen
 **even when one of its own checks raises**.
 For the color ladder: a card opens in the **format it has** - the 8-bit card `/pf testcard 32` stores
-paints straight away, and a truecolor card (a PF1 paste, or an `rgb24` image handed to `/pf edit`)
+paints straight away, and a truecolor card (`/pf testcard 32 truecolor`, or a PF1 paste once the import exists)
 opens with the pencil, the fill and Clear **refused** and a line that names **Reduce colors** as the
 way in. The footer **Reduce** button steps `truecolor -> 8-bit -> 4-bit`; the chat line names the
 colors in use, the colors that came out, how many the format can hold, and whether nothing was lost;
@@ -1717,7 +1728,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `652 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `657 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1740,7 +1751,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(652 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(657 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`; the third round made the swatch row **one row** that pages with
 `<` and `>`, turned *Add colour* into a bare `+`, and made Save store the card with **only the colors
 it uses** (`Image.defragment`). The **fourth round** is the color ladder the user asked for: opening a
