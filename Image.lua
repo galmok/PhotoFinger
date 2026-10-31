@@ -549,6 +549,138 @@ function Image.defragment(img)
 	return rebuilt, dropped
 end
 
+-- a card emptied is every pixel transparent. The byte count depends on the format, so this belongs
+-- to the format layer: an editor that wrote one byte per pixel would corrupt a 4-bit card
+function Image.emptyPixels(img)
+	local code = FORMAT_CODE[img.fmt]
+	if not code then
+		return nil, "unknown format " .. tostring(img.fmt)
+	end
+	return string.rep("\000", Image.expectedPixelBytes(img.w, img.h, code))
+end
+
+-- crop and expand without changing the format. The pixels that still fit carry across; new pixels
+-- are transparent, which a truecolor image cannot express, so those come out black and the caller
+-- has to know that about rgb24
+function Image.resize(img, w, h)
+	local validated, validateError = Image.validate(img)
+	if not validated then
+		return nil, validateError
+	end
+	local fresh, newError = Image.new(w, h, img.fmt)
+	if not fresh then
+		return nil, newError
+	end
+	local code = FORMAT_CODE[img.fmt]
+	if code ~= 1 then
+		fresh.palette = img.palette
+	end
+
+	local total = fresh.w * fresh.h
+
+	-- the color of a target pixel, taken from the old card where the two overlap and transparent
+	-- where the new card is bigger than the old one
+	local function carried(ordinal)
+		if ordinal > total then
+			return Image.TRANSPARENT
+		end
+		local x = (ordinal - 1) % fresh.w + 1
+		local y = math.floor((ordinal - 1) / fresh.w) + 1
+		if x > img.w or y > img.h then
+			return Image.TRANSPARENT
+		end
+		return Image.indexAt(img, (y - 1) * img.w + x)
+	end
+
+	local out = {}
+	if code == 1 then
+		for y = 1, fresh.h do
+			for x = 1, fresh.w do
+				if x <= img.w and y <= img.h then
+					local offset = ((y - 1) * img.w + (x - 1)) * 3
+					out[#out + 1] = string.sub(img.pixels, offset + 1, offset + 3)
+				else
+					out[#out + 1] = "\000\000\000"
+				end
+			end
+		end
+	elseif code == 2 then
+		for ordinal = 1, total do
+			out[ordinal] = string.char(carried(ordinal))
+		end
+	else
+		for position = 1, math.ceil(total / 2) do
+			local high = carried(position * 2 - 1)
+			local low = 0
+			if position * 2 <= total then
+				low = carried(position * 2)
+			end
+			out[position] = string.char(high * 16 + low)
+		end
+	end
+
+	local resized, resizeError = Image.validate({
+		w = fresh.w, h = fresh.h, fmt = img.fmt,
+		pixels = table.concat(out),
+		palette = fresh.palette,
+	})
+	if not resized then
+		return nil, resizeError
+	end
+	return resized
+end
+
+-- change the storage without touching a color: the palette carries across unchanged and the indexes
+-- keep their numbers, so widening 4-bit to 8-bit is exact, and closing 8-bit to 4-bit is exact as
+-- long as the palette fits. A card holding more colors than the target format can is not this
+-- operation's problem: that needs quantize, which is the lossy step and belongs to the caller
+function Image.reformat(img, fmt)
+	local validated, validateError = Image.validate(img)
+	if not validated then
+		return nil, validateError
+	end
+	local from = FORMAT_CODE[img.fmt]
+	local to = FORMAT_CODE[fmt]
+	if from == 1 or to == 1 then
+		return nil, "only paletted formats can be reformatted"
+	end
+	if from == to then
+		return Image.copy(img), 0
+	end
+	local size = Image.paletteSize(img)
+	if size > MAX_COLORS[to] then
+		return nil, "the palette holds " .. size .. " colors, " .. fmt .. " holds "
+			.. MAX_COLORS[to]
+	end
+
+	local total = img.w * img.h
+	local out = {}
+	if to == 2 then
+		for i = 1, total do
+			out[i] = string.char(Image.indexAt(img, i))
+		end
+	else
+		for position = 1, math.ceil(total / 2) do
+			local high = Image.indexAt(img, position * 2 - 1)
+			local low = 0
+			if position * 2 <= total then
+				low = Image.indexAt(img, position * 2)
+			end
+			out[position] = string.char(high * 16 + low)
+		end
+	end
+
+	local rebuilt, rebuildError = Image.validate({
+		w = img.w, h = img.h, fmt = fmt,
+		pixels = table.concat(out),
+		palette = img.palette,
+	})
+	if not rebuilt then
+		return nil, rebuildError
+	end
+	return rebuilt, 0
+end
+
 function Image.serialized(img)
 	local validated, validateError = Image.validate(img)
 	if not validated then
@@ -1055,6 +1187,111 @@ function Image.selfTest(check)
 	check("image/defragment hands a truecolor image back unchanged",
 		trueColour ~= nil and trueDropped == 0 and trueColour.fmt == "rgb24", tostring(trueDropped))
 	check("image/defragment refuses what it was not given", Image.defragment(nil) == nil, "accepted")
+
+	-- an emptied card is every pixel transparent, and the byte count is the format's business: a
+	-- caller that wrote one byte per pixel would corrupt a 4-bit card
+	local empty8 = Image.emptyPixels(Image.new(4, 1, "pal8"))
+	local empty4 = Image.emptyPixels(Image.new(4, 1, "pal4"))
+	local emptyTrue = Image.emptyPixels(Image.new(2, 2, "rgb24"))
+	check("image/emptyPixels matches the byte count to the format",
+		empty8 ~= nil and #empty8 == 4 and empty4 ~= nil and #empty4 == 2
+		and emptyTrue ~= nil and #emptyTrue == 12,
+		tostring(empty8 and #empty8) .. " " .. tostring(empty4 and #empty4) .. " "
+		.. tostring(emptyTrue and #emptyTrue))
+	check("image/emptyPixels refuses an unknown format",
+		Image.emptyPixels({ w = 1, h = 1, fmt = "nope", pixels = "" }) == nil, "accepted")
+
+	local grow = Image.new(2, 2, "pal8")
+	Image.setPalette(grow, { { 10, 0, 0 }, { 0, 20, 0 }, { 0, 0, 30 } })
+	Image.setIndex(grow, 1, 1)
+	Image.setIndex(grow, 2, 2)
+	Image.setIndex(grow, 3, 3)
+	local expanded = Image.resize(grow, 4, 4)
+	check("image/resize grows without losing a pixel",
+		expanded ~= nil and expanded.fmt == "pal8" and #expanded.pixels == 16
+		and Image.indexAt(expanded, 1) == 1 and Image.indexAt(expanded, 2) == 2
+		and Image.indexAt(expanded, 5) == 3 and Image.indexAt(expanded, 6) == Image.TRANSPARENT,
+		tostring(expanded and Image.indexAt(expanded, 5)))
+	check("image/resize fills new space with transparency",
+		expanded ~= nil and Image.indexAt(expanded, 16) == Image.TRANSPARENT
+		and Image.colorAt(expanded, 16) == nil
+		and Image.indexAt(expanded, 3) == Image.TRANSPARENT, "not transparent")
+	local cropped = Image.resize(grow, 1, 1)
+	check("image/resize crops to the pixels that fit",
+		cropped ~= nil and cropped.w == 1 and cropped.h == 1
+		and Image.indexAt(cropped, 1) == 1, tostring(cropped and Image.indexAt(cropped, 1)))
+	local wide4 = Image.new(4, 1, "pal4")
+	local wide4Palette = {}
+	for entry = 1, 15 do
+		wide4Palette[entry] = { entry * 4, entry * 8, 0 }
+	end
+	Image.setPalette(wide4, wide4Palette)
+	Image.setIndex(wide4, 4, 7)
+	local grown4 = Image.resize(wide4, 8, 2)
+	check("image/resize keeps a 4-bit card 4-bit",
+		grown4 ~= nil and grown4.fmt == "pal4" and #grown4.pixels == 8
+		and Image.paletteSize(grown4) == 15, tostring(grown4 and #grown4.pixels))
+	local keptColor = grown4 and select(1, Image.colorAt(grown4, 4))
+	local sourceColor = select(1, Image.colorAt(wide4, 4))
+	check("image/resize carries a 4-bit color across unchanged",
+		keptColor ~= nil and keptColor == sourceColor,
+		tostring(keptColor) .. " against " .. tostring(sourceColor))
+	local edge = Image.new(1, 1, "rgb24")
+	Image.setPixel(edge, 1, 200, 100, 50)
+	local widened = Image.resize(edge, 2, 1)
+	check("image/resize a truecolor card gains black at the new edge, because rgb24 has no empty",
+		widened ~= nil and widened.fmt == "rgb24" and #widened.pixels == 6
+		and select(1, Image.colorAt(widened, 1)) == 200
+		and select(1, Image.colorAt(widened, 2)) == 0, tostring(widened and #widened.pixels))
+	check("image/resize refuses impossible dimensions", Image.resize(grow, 999, 4) == nil,
+		"accepted")
+
+	-- reformat changes only the storage: the palette and every index carry across, so the step down
+	-- the ladder the editor offers cannot change a color the user can see
+	local rfCard = Image.new(4, 1, "pal8")
+	local rfPalette = {}
+	for entry = 1, 12 do
+		rfPalette[entry] = { entry * 15, 255 - entry * 15, entry * 3 }
+	end
+	Image.setPalette(rfCard, rfPalette)
+	Image.setIndex(rfCard, 1, 12)
+	Image.setIndex(rfCard, 4, 5)
+	local rfClosed = Image.reformat(rfCard, "pal4")
+	check("image/reformat closes 8-bit to 4-bit without touching a color",
+		rfClosed ~= nil and rfClosed.fmt == "pal4" and #rfClosed.pixels == 2
+		and Image.paletteSize(rfClosed) == 12 and Image.indexAt(rfClosed, 1) == 12
+		and Image.indexAt(rfClosed, 4) == 5,
+		tostring(rfClosed and Image.indexAt(rfClosed, 1)) .. " "
+		.. tostring(rfClosed and #rfClosed.pixels))
+	local rfWidened = rfClosed and Image.reformat(rfClosed, "pal8")
+	check("image/reformat widens 4-bit to 8-bit and keeps every palette entry",
+		rfWidened ~= nil and rfWidened.fmt == "pal8" and #rfWidened.pixels == 4
+		and Image.paletteSize(rfWidened) == 12 and Image.indexAt(rfWidened, 1) == 12
+		and Image.indexAt(rfWidened, 4) == 5,
+		tostring(rfWidened and Image.paletteSize(rfWidened)) .. " "
+		.. tostring(rfWidened and #rfWidened.pixels))
+	local rfSame = rfClosed ~= nil and rfWidened ~= nil
+	if rfSame then
+		for pixel = 1, 4 do
+			if tostring(Image.colorAt(rfCard, pixel)) ~= tostring(Image.colorAt(rfWidened, pixel)) then
+				rfSame = false
+			end
+		end
+	end
+	check("image/reformat and its inverse hand back the same picture", rfSame, "a color moved")
+	local rfBig = Image.new(2, 1, "pal8")
+	local rfBigPalette = {}
+	for entry = 1, 20 do
+		rfBigPalette[entry] = { entry, entry * 2, entry * 3 }
+	end
+	Image.setPalette(rfBig, rfBigPalette)
+	local rfTooMany, rfTooManyWhy = Image.reformat(rfBig, "pal4")
+	check("image/reformat refuses when the palette does not fit the smaller format",
+		rfTooMany == nil and tostring(rfTooManyWhy):find("20", 1, true) ~= nil,
+		tostring(rfTooManyWhy))
+	local rfNoPalette, rfNoPaletteWhy = Image.reformat(Image.new(2, 2, "rgb24"), "pal8")
+	check("image/reformat refuses to invent a palette for a truecolor card",
+		rfNoPalette == nil and rfNoPaletteWhy ~= nil, tostring(rfNoPaletteWhy))
 
 	local flat = Image.new(32, 32, "rgb24")
 	flat.pixels = string.rep("\010\020\030", 32 * 32)

@@ -222,9 +222,8 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **624 passed, 0 failed.** Two in game looks have been answered and a
+  Offline: **652 passed, 0 failed.** Two in game looks have been answered and a
   third round of the same window is done offline; each look found things only the user could see:
-  things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
     arithmetic - `Editor.HEADER_WIDTH` (three size buttons + three tool buttons),
@@ -338,10 +337,37 @@ Read it before continuing.
     rgb24 back unchanged; `commit` saves that card and names the drop count in chat, while the
     window keeps the swatches the user queued up, because the swatch row is the workspace and not
     the picture.
+  - **Fourth round: the color ladder the user asked for, and no Photoshop in Lua.** The user's rule
+    is that the built-in window is for touch-ups and that advanced editing belongs to a local page
+    later, so the editor does not paint truecolor and does not convert a card behind the user's back.
+    `open(source)` now **keeps the format the card arrived in** - the only automatic conversion left
+    is a palette larger than `MAX_PALETTE`, which the swatch row cannot show. A truecolor card is
+    therefore opened read-only for the tools: `paintCell` and `clearCard` refuse through
+    `paintable()` with the reason *"the card is truecolor: press Reduce colors to choose the colors
+    and start painting"*, and a refusal pushes **nothing** onto the undo history. The footer gained a
+    **Reduce** button (`REDUCE_W` 54, inside the same row arithmetic as everything else, so
+    `MIN_WIDTH` covers it) stepping `truecolor -> 8-bit -> 4-bit` via `Editor.reduceFormat()`; it goes
+    dead at 4-bit because that is the bottom of the ladder, and the status tooltip names the next
+    step and what it would cost (`Editor.ladderStep()` returns the target, the colors in use, the
+    room the target format has and whether it fits; `Editor.formatName` turns `rgb24`/`pal8`/`pal4`
+    into *truecolor*/*8-bit*/*4-bit* for the user's eye). 4-bit holds **15** palette entries, not 16,
+    because index 0 is the transparent one - `FORMAT_CAP.pal4` is the single place that says so, and
+    the user's "under 16 colors is lossless" is right once that off-by-one is folded in. A card that
+    needs a 16th color is **widened to 8-bit on its own** (`widenFormat`, called from
+    `indexForColour`) rather than refused, because widening cannot lose anything. Steps that only
+    change storage go through the new **`Image.reformat(img, fmt)`**, which carries the palette and
+    the indexes across untouched and refuses when the palette does not fit the smaller format or when
+    either side is rgb24; `reduceFormat` defragments first and reformats when the colors in use fit,
+    and only reaches for `Image.quantize` - the lossy step - when they do not. `Editor.resize` and
+    `Editor.clearCard` went through the same correction from the user's report that Clear and resize
+    were pal8-shaped: the format layer owns the byte count, via `Image.emptyPixels(img)` and
+    `Image.resize(img, w, h)` (crop or expand, keep what overlaps, transparent in the new space,
+    black for rgb24 because rgb24 has no empty).
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
   user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
-  - and the multiline `EditBox` paste behaviour, which the template should now make possible. The PF1
+  - and the multiline `EditBox` paste behaviour, which the template should now make possible. The
+  ladder buttons and their tooltips are **not seen in game yet** either. The PF1
   **paste import** is the next increment in the same window.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
@@ -436,11 +462,15 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `quantize(img, fmt, maxColors)` `setPixel` `setIndex` `setPalette` `colorAt` `indexAt`
   `paletteColor` `paletteSize`
   `checksum` `checksumHex` `describe` `testCard` `formats` `expectedPixelBytes`,
-  `toImportText(img)` `fromImportText(text, limit)` `importCost(img)` `defragment(img)`, plus
-  `IMPORT_MAGIC`/`IMPORT_WRAP`/`IMPORT_LIMIT`, `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
-  The optional `maxColors` clamps median cut below the format ceiling - the editor needs the
-  palette to fit its swatch row - and the shortcut that returns a copy for
-  `fmt == img.fmt` is skipped when that clamp would actually reduce the palette.
+   `toImportText(img)` `fromImportText(text, limit)` `importCost(img)` `defragment(img)`,
+   `reformat(img, fmt)`, `emptyPixels(img)` `resize(img, w, h)`, plus
+   `IMPORT_MAGIC`/`IMPORT_WRAP`/`IMPORT_LIMIT`, `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
+   The optional `maxColors` clamps median cut below the format ceiling - the editor needs the
+   palette to fit its swatch row - and the shortcut that returns a copy for
+   `fmt == img.fmt` is skipped when that clamp would actually reduce the palette.
+   `reformat` changes only the storage (palette and indexes carried across untouched) and refuses
+   when the palette does not fit the smaller format or either side is rgb24; `quantize` is the lossy
+   step and stays separate from it.
 - `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
   `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge` `forget` `order`,
   and `Store.received` (memory only, keyed by lowercased name). Entries carry their own
@@ -459,11 +489,14 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
   `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)` `focus()`
   `addNextColour()` `pageSwatches(delta)` `swatchWindow()` `infoText()` `editRoute()` `checkerCells()` `hoverOn(b, api, lines)`
-  `hoverOff(api)` `toolTip(name)` `sizeTip(size)` `swatchTip(index)` `buttonTip(kind)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
-  `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
-  `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
-  paints pal8
-  only (index 0 transparent) on a fixed crayon box, renders through `ns.Viewer.runs` and its own
+   `hoverOff(api)` `toolTip(name)` `sizeTip(size)` `swatchTip(index)` `buttonTip(kind)`
+   `reduceFormat()` `ladderStep()` `formatName(fmt)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
+   `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
+   `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
+   paints any **paletted** card
+   (index 0 transparent) on a fixed crayon box and refuses a truecolor one until the user steps it
+   down the ladder with **Reduce** (`truecolor -> 8-bit -> 4-bit`, widening 4-bit back to 8-bit when
+   a 16th color is needed), renders through `ns.Viewer.runs` and its own
   texture pool, and `commit` returns the checksum hex it stored. `paintAt` is the click route:
   it takes the surface and the table that answers `GetCursorPosition`, so the checks drive a
   cursor they own instead of replacing a client global. Every control the window creates is
@@ -1433,10 +1466,39 @@ Each of these cost a run.
   widest recorded control still ends inside `frame:GetWidth() - PADDING`.
 - **A palette entry no pixel lands on is dead weight in a stored card.** It costs header bytes, it
   changes the checksum for a color nobody sees, and a peer is handed swatches of a picture that never
-  shows them. `Image.defragment` drops those entries and closes the indexes up, in the order the
-  survivors appear so the operation is deterministic; pal4 has to be repacked nibble by nibble
-  (high nibble first) and rgb24 has no palette to close up. The editing window is the exception: its
-  swatch row keeps the colors the user queued up, because that row is a workspace and not a picture.
+   shows them. `Image.defragment` drops those entries and closes the indexes up, in the order the
+   survivors appear so the operation is deterministic; pal4 has to be repacked nibble by nibble
+   (high nibble first) and rgb24 has no palette to close up. The editing window is the exception: its
+   swatch row keeps the colors the user queued up, because that row is a workspace and not a picture.
+- **A step that changes only storage must not be implemented as a color decision.** The first
+  `widenFormat` called `Image.quantize(working, "pal8")`, which is the lossy median cut: widening an
+  emptied 15-color 4-bit card came back with a **1-entry palette**, because quantize builds the palette
+  from the pixels and there were none, and the user's queued swatches were gone. 4-bit to 8-bit (and
+  8-bit to 4-bit while the palette fits) is exact and belongs in `Image.reformat(img, fmt)`, which
+  carries the palette and the indexes across untouched and refuses when the palette does not fit the
+  smaller format or either side is rgb24. `quantize` stays the lossy step, and the caller decides which
+  one to call - `Editor.reduceFormat` defragments and reformats when the colors in use fit and only
+  quantizes when they do not.
+- **A format ceiling has to live in one place, and pal4's is 15, not 16.** Index 0 is the transparent
+  entry in both paletted formats, so 4-bit holds 15 palette colors: the user's "under 16 colors is
+  lossless" is correct once that off-by-one is folded in, and a control that said "16 colors" would
+  promise a 16th that the wire cannot carry. `FORMAT_CAP.pal4` is the only place the editor states it,
+  and it drives the ladder, the widening trigger and the tooltip.
+- **Code outside the format layer must not write pixel bytes.** Clear and resize both wrote one byte
+  per pixel, which is pal8-shaped: on a 4-bit card Clear would have produced 256 bytes for 256 pixels
+  instead of 128 and corrupted every nibble pair. The format layer owns the byte count now
+  (`Image.emptyPixels(img)`, `Image.resize(img, w, h)`), and the checks pin the byte count on a 4-bit
+  card rather than only the visible pixels - a corrupt card can still *look* right for the first few
+  indexes.
+- **A refused edit must push nothing onto the history, and one history entry is one edit.** The
+  truecolor refusal runs before `remember`, so the suite can assert `canUndo()` is false after a
+  refused paint and a refused Clear. The same arithmetic is why an undo check has to count the edits
+  it performed: after a Reduce step and a paint, **two** undos are needed to reach the truecolor card
+  again, and a check that asks for one lands on the 8-bit card and reads as a broken undo.
+- **A mutation that updates part of the window leaves the rest lying.** `addColour` refreshed the
+  swatch row and the buttons only, so after the 16th color widened a 4-bit card the status tooltip
+  still said *4-bit is already the smallest format* while the card was 8-bit. Any state change goes
+  through the one `Editor.refresh()` path; a check asserted the tooltip text, not the palette length.
 - **A quad drawn as a selection marker is a claim about layering and about cleanup.** The editor's
   swatch marker sat on a layer **above** the colour face and was only ever `Show`n, so every swatch
   the user had clicked stayed a solid white box and the palette looked empty. Draw the marker
@@ -1610,6 +1672,17 @@ which of `GetCursorPosition`, `GetEffectiveScale`, `GetLeft` or `GetBottom` the 
 The selftest opens and closes the editor, clicks every control it created and puts the profile back,
 so it leaves nothing on screen and does not print a save line - and it must leave nothing on screen
 **even when one of its own checks raises**.
+For the color ladder: a card opens in the **format it has** - the 8-bit card `/pf testcard 32` stores
+paints straight away, and a truecolor card (a PF1 paste, or an `rgb24` image handed to `/pf edit`)
+opens with the pencil, the fill and Clear **refused** and a line that names **Reduce colors** as the
+way in. The footer **Reduce** button steps `truecolor -> 8-bit -> 4-bit`; the chat line names the
+colors in use, the colors that came out, how many the format can hold, and whether nothing was lost;
+hovering the button and hovering the status line say the same thing before it is pressed. 4-bit is the
+bottom: the button goes dead rather than doing nothing, and the tooltip says *4-bit is already the
+smallest format*. Pressing **`+`** on a 4-bit card whose 15 colors are all in use must **widen the
+card to 8-bit** and add the 16th color, keeping every swatch the user had queued - not quantize them
+away. Undo has to take a ladder step back, and a paint made after that step means **two** undos to
+reach the truecolor card again.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -1630,7 +1703,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `624 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `652 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1653,12 +1726,20 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(624 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
-Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
-wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
-window on screen; both are fixed - the window width is computed from the row arithmetic and pinned
-by checks, and the suite is a `pcall` wrapper that always closes the window and puts the profile and
-the chat back. Its **second** in game look has to settle the click-to-pixel mapping
-(`GetCursorPosition` plus `GetEffectiveScale`/`GetLeft`/`GetBottom`, never printed by a probe yet),
-the templateless `EditBox`, and whether one click now paints the pixel under the cursor. After that
-look comes the PF1 **paste import** in the same window, then `Tools/pfedit.html`, then phase 5.
+(652 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+Save through `Store.setProfile`; the third round made the swatch row **one row** that pages with
+`<` and `>`, turned *Add colour* into a bare `+`, and made Save store the card with **only the colors
+it uses** (`Image.defragment`). The **fourth round** is the color ladder the user asked for: opening a
+card **keeps its format** (a truecolor import is not quietly turned into 8-bit), a truecolor card
+refuses the pencil and names the way in, a footer **Reduce** button steps `truecolor -> 8-bit ->
+4-bit`, a 4-bit card **widens** to 8-bit when it needs a 16th color, and the steps that change only
+storage go through `Image.reformat`, which merges nothing. That round is **not yet seen in game**: the
+look has to settle the ladder buttons, and still open there are the click-to-pixel probe print
+(`GetCursorPosition` with `GetEffectiveScale`/`GetLeft`/`GetBottom` - the pencil paints where the user
+clicks, but no probe has printed them), the `InputBoxTemplate` route and whether one click paints the
+pixel under the cursor. Also unresolved and waiting on the user: the **color picker** question (a
+`ColorPickerFrame` table exists, `ColorPickerShow`/`ColorPickerHide`/`ColorPickerFrameTemplate` are
+nil, so the entry point is unknown and the crayon box stays until a probe names it) and the
+**multi-line description** question (the wire is one line by design, so hard newlines need either a
+display-only fold or an escape convention). After those come the PF1 **paste import** in the same
+window, then `Tools/pfedit.html`, then phase 5.

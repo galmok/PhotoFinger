@@ -22,6 +22,12 @@ local SIZES = { 16, 32, 64 }
 local MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM = 1, 8, 4
 local POOL_CAP = (ns.Viewer and ns.Viewer.POOL_CAP) or 4096
 local MAX_PALETTE = 32
+-- the ladder the user steps a card down: truecolor to 8-bit, 8-bit to 4-bit, each step a median cut
+-- the user asked for rather than one the editor does quietly. 4-bit holds 15 palette entries because
+-- index 0 is the transparent one, so a card at or under that count keeps every color it has
+local LADDER = { rgb24 = "pal8", pal8 = "pal4" }
+local FORMAT_CAP = { pal8 = 255, pal4 = 15 }
+local FORMAT_WORD = { rgb24 = "truecolor", pal8 = "8-bit", pal4 = "4-bit" }
 local UNDO_DEPTH = 24
 local PLAN_LIMIT = 512 -- the protocol's own .plan ceiling
 local CHUNK = 244     -- the wire's payload after the 11 byte D frame header
@@ -40,7 +46,7 @@ local PLAN_ROW = 26
 local BUTTON_ROW = 24
 local STATUS_ROW = 14
 
-local SIZE_W, TOOL_W, EDIT_W, ADD_W, SAVE_W = 40, 52, 54, 30, 74
+local SIZE_W, TOOL_W, EDIT_W, ADD_W, REDUCE_W, SAVE_W = 40, 52, 54, 30, 54, 74
 local BUTTON_H = 22
 local BUTTON_GAP, GROUP_GAP = 4, 12
 local PLAN_LABEL_W = 64
@@ -61,7 +67,8 @@ local TOOL_TIP = {
 local HEADER_WIDTH = (#SIZES * SIZE_W + (#SIZES - 1) * BUTTON_GAP)
 	+ GROUP_GAP
 	+ (#TOOLS * TOOL_W + (#TOOLS - 1) * BUTTON_GAP)
-local FOOTER_WIDTH = EDIT_W + BUTTON_GAP + EDIT_W + BUTTON_GAP + ADD_W + GROUP_GAP + SAVE_W
+local FOOTER_WIDTH = EDIT_W + BUTTON_GAP + EDIT_W + BUTTON_GAP + ADD_W + BUTTON_GAP + REDUCE_W
+	+ GROUP_GAP + SAVE_W
 local SWATCH_WIDTH = (SWATCH_PER_ROW + 2) * (SWATCH + SWATCH_GAP)
 local MIN_WIDTH = math.max(HEADER_WIDTH, FOOTER_WIDTH, SWATCH_WIDTH) + PADDING * 2
 
@@ -92,7 +99,7 @@ Editor.SWATCH_PER_ROW = SWATCH_PER_ROW
 local frame, canvas, title, statusLine, infoButton, planBox, planBackdrop, planLabel
 local editRoute
 local infoShort, infoDetail = "", {}
-local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, addButton, commitButton
+local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, addButton, reduceButton, commitButton
 local pageBack, pageForward
 local headerEdge = 0
 local swatches = {}
@@ -140,6 +147,70 @@ local function colorsOf(img)
 	return list
 end
 
+-- a 4-bit card widened to 8-bit keeps every color and every pixel: the palette entries are the same,
+-- only the way they are stored gets wider. No history snapshot is pushed here, because the widening
+-- is part of the edit that needed it and undo should land on the widened card, not on a format the
+-- user has left behind
+local function widenFormat()
+	if not working or working.fmt ~= "pal4" then
+		return true
+	end
+	local wider, widenError = ns.Image.reformat(working, "pal8")
+	if not wider then
+		return nil, widenError
+	end
+	working = wider
+	colors = colorsOf(wider)
+	if selected > #colors then
+		selected = math.max(1, #colors)
+	end
+	return true
+end
+
+-- how many distinct colors the pixels actually show, which is the number a format step has to fit
+local function usedColors(img)
+	local seen, count = {}, 0
+	for i = 1, ns.Image.pixelCount(img) do
+		local r, g, b = ns.Image.colorAt(img, i)
+		if r then
+			local key = r * 65536 + g * 256 + b
+			if not seen[key] then
+				seen[key] = true
+				count = count + 1
+			end
+		end
+	end
+	return count
+end
+
+-- the tools paint palette indexes, so a truecolor card has to be reduced to a palette first. Which
+-- colors to keep is a lossy decision and belongs to the user, behind the Reduce colors button
+local function paintable()
+	if working and working.fmt == "rgb24" then
+		return nil, "the card is truecolor: press Reduce colors to choose the colors and start painting"
+	end
+	return true
+end
+
+function Editor.formatName(fmt)
+	return FORMAT_WORD[fmt] or tostring(fmt)
+end
+
+-- what the next step down the ladder would be, and whether it would be lossless: the status line
+-- tooltip says it, and the Reduce button is the same answer
+function Editor.ladderStep()
+	if not working then
+		return nil, "there is nothing being edited"
+	end
+	local target = LADDER[working.fmt]
+	if not target then
+		return nil, "4-bit is already the smallest format"
+	end
+	local inUse = usedColors(working)
+	local room = target == "pal4" and FORMAT_CAP.pal4 or MAX_PALETTE
+	return target, inUse, room, inUse <= room
+end
+
 local function indexForColour(color)
 	for i = 1, #colors do
 		local entry = colors[i]
@@ -149,6 +220,14 @@ local function indexForColour(color)
 	end
 	if #colors >= MAX_PALETTE then
 		return nil, "the palette is full at " .. MAX_PALETTE .. " colors"
+	end
+	if working.fmt == "pal4" and #colors >= FORMAT_CAP.pal4 then
+		-- a 4-bit card cannot hold a 16th color, and widening it loses nothing, so the card goes up
+		-- the ladder on its own instead of refusing the color the user just picked
+		local widened, widenError = widenFormat()
+		if not widened then
+			return nil, widenError
+		end
 	end
 	colors[#colors + 1] = { color[1], color[2], color[3] }
 	local ok, err = applyPalette()
@@ -213,18 +292,21 @@ local function startFrom(startOrSize)
 		if not validated then
 			return nil, validateError
 		end
-		local pal8, quantizeError = ns.Image.quantize(source, "pal8", MAX_PALETTE)
-		if not pal8 then
-			return nil, quantizeError
+		-- the card keeps the format it arrived in. Turning a truecolor import into 8-bit is a lossy
+		-- decision and belongs behind the Reduce colors button, not in the act of opening the card;
+		-- the one conversion done here is an oversized palette, which the swatch row cannot show
+		local carried = ns.Image.copy(source)
+		if ns.Image.paletteSize(carried) > MAX_PALETTE then
+			local tightened, tightenError = ns.Image.quantize(carried, "pal8", MAX_PALETTE)
+			if not tightened then
+				return nil, tightenError
+			end
+			carried = tightened
 		end
-		local img, err = blank(pal8.w, pal8.h, colorsOf(pal8))
-		if not img then
-			return nil, err
-		end
-		-- the indices carry straight across: the palette above is the same list in the same
-		-- order quantize produced
-		working.pixels = pal8.pixels
-		selected = math.min(1, #colors)
+		working = carried
+		colors = colorsOf(working)
+		selected = #colors > 0 and 1 or 0
+		edited = false
 		return working
 	end
 
@@ -288,6 +370,10 @@ local function floodFill(x, y, target, replacement)
 end
 
 local function paintCell(x, y, which)
+	local can, why = paintable()
+	if not can then
+		return nil, why
+	end
 	local here = indexAtCell(x, y)
 	if not here then
 		return nil, "outside the card"
@@ -657,6 +743,8 @@ local function refreshButtons()
 	end
 	undoButton:SetEnabled(Editor.canUndo())
 	commitButton:SetEnabled(working ~= nil)
+	-- the ladder runs out at 4-bit, so the button goes dead rather than pretending to do something
+	reduceButton:SetEnabled(Editor.ladderStep() ~= nil)
 end
 
 function Editor.refresh()
@@ -694,6 +782,15 @@ function Editor.refresh()
 			tostring(chars or 0), tostring(bytes or 0),
 			tostring(math.ceil((bytes or 0) / CHUNK)), CHUNK),
 	}
+	local stepTarget, stepInUse, stepRoom, stepFits = Editor.ladderStep()
+	if stepTarget then
+		infoDetail[#infoDetail + 1] = string.format(
+			"Reduce colors: %s to %s, %d colors in use fit in %d%s",
+			Editor.formatName(working.fmt), Editor.formatName(stepTarget), stepInUse, stepRoom,
+			stepFits and ", so nothing would be lost" or ", so colors would be merged")
+	else
+		infoDetail[#infoDetail + 1] = stepInUse
+	end
 	if ns.advanced() then
 		infoDetail[#infoDetail + 1] = string.format("%d runs, %d textures of a pool of %d",
 			count, poolSize, POOL_CAP)
@@ -875,6 +972,29 @@ local function build()
 		return Editor.buttonTip("add")
 	end)
 	recordClickable("add color", addButton, PADDING + EDIT_W * 2 + BUTTON_GAP * 2, ADD_W)
+
+	-- one step down the color ladder: truecolor to 8-bit, 8-bit to 4-bit. It is a button and not an
+	-- automatic conversion, because which colors to throw away is the user's decision
+	reduceButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	reduceButton:SetSize(REDUCE_W, BUTTON_H)
+	reduceButton:SetPoint("BOTTOMLEFT",
+		PADDING + EDIT_W * 2 + BUTTON_GAP * 2 + ADD_W + BUTTON_GAP, PADDING + PLAN_ROW)
+	reduceButton:SetText("Reduce")
+	reduceButton:SetScript("OnClick", function()
+		local target, before, after, kept, room = Editor.reduceFormat()
+		if not target then
+			ns.Util.Print(tostring(before))
+		else
+			ns.Util.Printf("the card is %s now: %d colors in use came out as %d of the %d this format"
+				.. " can hold%s.", Editor.formatName(target), before, after, room or after,
+				kept and ", so nothing was lost" or ", so the picture was simplified")
+		end
+	end)
+	attachHover(reduceButton, function()
+		return Editor.buttonTip("reduce")
+	end)
+	recordClickable("reduce colors", reduceButton,
+		PADDING + EDIT_W * 2 + BUTTON_GAP * 2 + ADD_W + BUTTON_GAP, REDUCE_W)
 
 	-- the two arrows page the single swatch row. They are created here and placed with the row,
 	-- because the row hangs under the card and the card size changes
@@ -1083,6 +1203,8 @@ local BUTTON_TIP = {
 	save = "store this card as your PhotoFinger, which is what a peer then receives",
 	earlier = "show the earlier colors in the palette",
 	later = "show the later colors in the palette",
+	reduce = "one step down the color ladder: truecolor to 8-bit, 8-bit to 4-bit; 4-bit holds 15"
+		.. " colors, and a card under that count loses nothing",
 }
 
 function Editor.buttonTip(kind)
@@ -1323,8 +1445,9 @@ function Editor.addColour(r, g, b)
 	if not index then
 		return nil, err
 	end
-	layoutSwatches()
-	refreshButtons()
+	-- a full refresh, not just the swatch row: the status line names the palette size and what the
+	-- next ladder step would cost, and both change when a color is added
+	Editor.refresh()
 	return index, #colors
 end
 
@@ -1332,12 +1455,18 @@ function Editor.clearCard()
 	if not working then
 		return nil, "there is nothing being edited"
 	end
-	remember()
-	local bytes = {}
-	for i = 1, working.w * working.h do
-		bytes[i] = "\000"
+	local can, why = paintable()
+	if not can then
+		return nil, why
 	end
-	working.pixels = table.concat(bytes)
+	remember()
+	-- the byte count depends on the format: one byte per pixel would corrupt a 4-bit card
+	local empty, emptyError = ns.Image.emptyPixels(working)
+	if not empty then
+		table.remove(history)
+		return nil, emptyError
+	end
+	working.pixels = empty
 	Editor.refresh()
 	return true
 end
@@ -1376,27 +1505,50 @@ function Editor.resize(w, h)
 	if type(w) ~= "number" or type(h) ~= "number" then
 		return nil, "sizes must be numbers"
 	end
-	local img, err = ns.Image.new(w, h, "pal8")
-	if not img then
-		return nil, err
+	-- the format layer resizes, because the pixel packing depends on the format: an editor that
+	-- wrote one byte per pixel would quietly turn a 4-bit card into an 8-bit one
+	local resized, resizeError = ns.Image.resize(working, math.floor(w), math.floor(h))
+	if not resized then
+		return nil, resizeError
 	end
 	remember()
-	local oldW, oldH = working.w, working.h
-	img.palette = working.palette
-	local bytes = {}
-	for y = 1, h do
-		for x = 1, w do
-			local index = 0
-			if x <= oldW and y <= oldH then
-				index = ns.Image.indexAt(working, (y - 1) * oldW + x)
-			end
-			bytes[#bytes + 1] = string.char(index)
-		end
-	end
-	working = img
-	working.pixels = table.concat(bytes)
+	working = resized
 	Editor.refresh()
 	return true
+end
+
+-- step the card down the ladder the user asked for: truecolor to 8-bit, 8-bit to 4-bit. The step is
+-- a median cut, so it is lossy in general and exact when the colors in use already fit: 8-bit holds
+-- 32 here because that is what the swatch row can show, and 4-bit holds 15 because index 0 is the
+-- transparent one. Returns the new format, the colors in use before, the colors now, and whether
+-- nothing was lost
+function Editor.reduceFormat()
+	local target, inUse, room, fits = Editor.ladderStep()
+	if not target then
+		return nil, inUse
+	end
+	local reduced, reduceError
+	if fits then
+		-- the colors in use already fit, so this step is a storage change and not a color decision:
+		-- drop what no pixel lands on and reformat, which merges nothing
+		local tidy = ns.Image.defragment(working)
+		reduced, reduceError = ns.Image.reformat(tidy or working, target)
+	end
+	if not reduced then
+		local limit = target == "pal4" and FORMAT_CAP.pal4 or MAX_PALETTE
+		reduced, reduceError = ns.Image.quantize(working, target, limit)
+	end
+	if not reduced then
+		return nil, reduceError
+	end
+	remember()
+	working = reduced
+	colors = colorsOf(working)
+	if selected > #colors then
+		selected = math.max(1, #colors)
+	end
+	Editor.refresh()
+	return target, inUse, #colors, fits, room
 end
 
 function Editor.paint(x, y, which)
@@ -2056,7 +2208,7 @@ function Editor.runChecks(check)
 			tipGaps[#tipGaps + 1] = "tool " .. toolName
 		end
 	end
-	for _, tipKind in ipairs({ "undo", "clear", "add", "save" }) do
+	for _, tipKind in ipairs({ "undo", "clear", "add", "reduce", "save" }) do
 		if not Editor.buttonTip(tipKind) then
 			tipGaps[#tipGaps + 1] = tipKind
 		end
@@ -2070,6 +2222,7 @@ function Editor.runChecks(check)
 		type(toolButtons.pencil:GetScript("OnEnter")) == "function"
 		and type(toolButtons.pencil:GetScript("OnLeave")) == "function"
 		and type(addButton:GetScript("OnEnter")) == "function"
+		and type(reduceButton:GetScript("OnEnter")) == "function"
 		and type(commitButton:GetScript("OnEnter")) == "function"
 		and type(infoButton:GetScript("OnEnter")) == "function"
 		and (swatches[1] == nil or type(swatches[1]:GetScript("OnEnter")) == "function"),
@@ -2127,6 +2280,106 @@ function Editor.runChecks(check)
 		"a color moved when the unused entries were dropped")
 	check("editor/Save keeps the swatch row the user is working with",
 		#Editor.palette() == smallPalette + 1, #Editor.palette())
+
+	-- the color ladder the user asked for: truecolor to 8-bit to 4-bit, one step per press, and the
+	-- editor never converts a card on its own
+	local trueCard = ns.Image.new(4, 4, "rgb24")
+	local box = { { 10, 20, 30 }, { 200, 30, 20 }, { 30, 200, 40 }, { 40, 50, 200 },
+		{ 220, 210, 40 }, { 90, 90, 90 } }
+	for pixel = 1, 16 do
+		local pick = box[((pixel - 1) % 6) + 1]
+		ns.Image.setPixel(trueCard, pixel, pick[1], pick[2], pick[3])
+	end
+	local openedTrue = Editor.open(trueCard)
+	check("editor/a truecolor card opens as truecolor and keeps its format",
+		openedTrue == true and Editor.image().fmt == "rgb24" and #Editor.palette() == 0,
+		tostring(Editor.image() and Editor.image().fmt))
+	local refusedPaint, paintWhy = Editor.paint(1, 1)
+	check("editor/a truecolor card refuses the pencil and names the way in",
+		refusedPaint == nil and tostring(paintWhy):find("Reduce", 1, true) ~= nil,
+		tostring(paintWhy))
+	local refusedFill, fillWhy = Editor.paint(2, 2, "fill")
+	check("editor/a truecolor card refuses the fill bucket as well",
+		refusedFill == nil and tostring(fillWhy):find("Reduce", 1, true) ~= nil,
+		tostring(fillWhy))
+	check("editor/a truecolor card refuses Clear and pushes nothing onto the history",
+		Editor.clearCard() == nil and Editor.canUndo() == false, "dirtied the history")
+	local ladTarget, ladBefore, ladAfter, ladFits, ladRoom = Editor.reduceFormat()
+	check("editor/Reduce colors turns truecolor into 8-bit",
+		ladTarget == "pal8" and Editor.image().fmt == "pal8" and ladBefore == 6
+		and ladAfter == 6 and ladFits == true and ladRoom == Editor.MAX_PALETTE,
+		tostring(ladTarget) .. " " .. tostring(ladBefore) .. " into " .. tostring(ladAfter))
+	check("editor/a reduced truecolor card can be painted",
+		Editor.paint(1, 1, "erase") == true
+		and ns.Image.indexAt(Editor.image(), 1) == ns.Image.TRANSPARENT, "still refused")
+	local undoPaint, undoStep = Editor.undo(), Editor.undo()
+	check("editor/undo takes the paint back and then the ladder step with it",
+		undoPaint == true and undoStep == true and Editor.image().fmt == "rgb24",
+		tostring(Editor.image() and Editor.image().fmt))
+
+	local keptColors, afterColors = {}, {}
+	Editor.open(trueCard)
+	Editor.reduceFormat()
+	for pixel = 1, 16 do
+		keptColors[pixel] = tostring(ns.Image.colorAt(Editor.image(), pixel))
+	end
+	local to4, inUse4, after4, fits4 = Editor.reduceFormat()
+	for pixel = 1, 16 do
+		afterColors[pixel] = tostring(ns.Image.colorAt(Editor.image(), pixel))
+	end
+	local unchanged = to4 == "pal4" and Editor.image().fmt == "pal4" and fits4 == true
+	for pixel = 1, 16 do
+		if keptColors[pixel] ~= afterColors[pixel] then
+			unchanged = false
+		end
+	end
+	check("editor/8-bit to 4-bit is exact while the colors in use fit in 15",
+		unchanged and inUse4 == 6 and after4 == 6,
+		tostring(to4) .. " " .. tostring(inUse4) .. " into " .. tostring(after4))
+
+	local manyCard = ns.Image.new(16, 16, "pal8")
+	local manyPalette = {}
+	for entry = 1, 20 do
+		manyPalette[entry] = { entry * 10, 255 - entry * 10, entry * 5 }
+	end
+	ns.Image.setPalette(manyCard, manyPalette)
+	for pixel = 1, 256 do
+		ns.Image.setIndex(manyCard, pixel, (pixel % 20) + 1)
+	end
+	Editor.open(manyCard)
+	local toMany, inUseMany, afterMany, fitsMany = Editor.reduceFormat()
+	check("editor/8-bit to 4-bit merges colors when the card has more than 15",
+		toMany == "pal4" and inUseMany == 20 and afterMany == 15 and fitsMany == false
+		and ns.Image.paletteSize(Editor.image()) == 15,
+		tostring(inUseMany) .. " into " .. tostring(afterMany))
+	local cleared4 = Editor.clearCard()
+	local clearedValid = ns.Image.validate(Editor.image())
+	check("editor/Clear on a 4-bit card writes 4-bit pixels and not one byte per pixel",
+		cleared4 == true and clearedValid ~= nil
+		and #Editor.image().pixels == 128 and ns.Image.colorAt(Editor.image(), 1) == nil,
+		tostring(#Editor.image().pixels) .. " bytes, valid " .. tostring(clearedValid ~= nil))
+	local resized4 = Editor.resize(8, 8)
+	check("editor/a resize keeps the format it was given",
+		resized4 == true and Editor.image().fmt == "pal4" and #Editor.image().pixels == 32,
+		tostring(Editor.image().fmt) .. " " .. tostring(#Editor.image().pixels))
+	local bottom, bottomWhy = Editor.reduceFormat()
+	check("editor/the ladder runs out at 4-bit and says so",
+		bottom == nil and tostring(bottomWhy):find("4-bit", 1, true) ~= nil, tostring(bottomWhy))
+	local widenedIndex, widenWhy = Editor.addColour(250, 250, 250)
+	check("editor/a 4-bit card widens to 8-bit when it needs a 16th color",
+		type(widenedIndex) == "number" and Editor.image().fmt == "pal8"
+		and #Editor.palette() == 16,
+		tostring(widenedIndex) .. " (" .. tostring(widenWhy) .. ") format "
+		.. tostring(Editor.image().fmt) .. " palette " .. #Editor.palette())
+	local detail = select(2, Editor.infoText())
+	local saysLadder = false
+	for _, line in ipairs(detail) do
+		if tostring(line):find("Reduce colors", 1, true) then
+			saysLadder = true
+		end
+	end
+	check("editor/the status tooltip says what the next step down the ladder would cost",
+		saysLadder, table.concat(detail, " | "))
 
 	check("editor/a size opens a blank card of that size",
 		Editor.open(64) == true and Editor.size() == 64, tostring(Editor.size()))
