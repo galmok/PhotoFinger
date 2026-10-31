@@ -12,9 +12,9 @@ ns.Editor = Editor
 -- pal8 and not pal4: one index per pixel keeps painting trivial, and the wire quantizes to pal4
 -- by itself when it matters.
 --
--- There is no colour picker here on purpose. Every picker route - ColorPickerFrame, ColorSelect,
+-- There is no color picker here on purpose. Every picker route - ColorPickerFrame, ColorSelect,
 -- any C_* namespace - is a name this client has not been probed for, and an add-on that calls a
--- nil function fails at the moment the user clicks. The crayon box is a constant, colours a
+-- nil function fails at the moment the user clicks. The crayon box is a constant, colors a
 -- loaded card already uses stay in its palette, and addColour is the seam a probed picker would
 -- plug into later.
 
@@ -32,12 +32,16 @@ local TOOLBAR = 24
 local SWATCH = 18
 local SWATCH_GAP = 2
 local SWATCH_PER_ROW = 12
+-- the swatch row is one row and the palette pages through it with two arrow buttons that occupy a
+-- grid cell each: a second row used to grow downwards into the status line and the buttons, which
+-- is what made the palette look like it was scribbling over the window's own information
+local SWATCH_ARROW = SWATCH
 local PLAN_ROW = 26
 local BUTTON_ROW = 24
 local STATUS_ROW = 14
 
+local SIZE_W, TOOL_W, EDIT_W, ADD_W, SAVE_W = 40, 52, 54, 30, 74
 local BUTTON_H = 22
-local SIZE_W, TOOL_W, EDIT_W, ADD_W, SAVE_W = 40, 52, 54, 56, 74
 local BUTTON_GAP, GROUP_GAP = 4, 12
 local PLAN_LABEL_W = 64
 
@@ -46,8 +50,8 @@ local TOOL_LABEL = { pencil = "Pencil", fill = "Fill", erase = "Erase" }
 -- the three tools differ in what they do to the pixel under the cursor, and Erase in particular is
 -- easy to mistake for a black brush, so the buttons say what a click would do
 local TOOL_TIP = {
-	pencil = "paint the selected colour",
-	fill = "replace the colour under the cursor wherever it touches",
+	pencil = "paint the selected color",
+	fill = "replace the color under the cursor wherever it touches",
 	erase = "clear the pixel to empty, which is what a card sends as nothing",
 }
 
@@ -58,10 +62,10 @@ local HEADER_WIDTH = (#SIZES * SIZE_W + (#SIZES - 1) * BUTTON_GAP)
 	+ GROUP_GAP
 	+ (#TOOLS * TOOL_W + (#TOOLS - 1) * BUTTON_GAP)
 local FOOTER_WIDTH = EDIT_W + BUTTON_GAP + EDIT_W + BUTTON_GAP + ADD_W + GROUP_GAP + SAVE_W
-local SWATCH_WIDTH = SWATCH_PER_ROW * (SWATCH + SWATCH_GAP)
+local SWATCH_WIDTH = (SWATCH_PER_ROW + 2) * (SWATCH + SWATCH_GAP)
 local MIN_WIDTH = math.max(HEADER_WIDTH, FOOTER_WIDTH, SWATCH_WIDTH) + PADDING * 2
 
--- 24 colours, so the palette still has room for whatever a loaded card brings in
+-- 24 colors, so the palette still has room for whatever a loaded card brings in
 local CRAYONS = {
 	{ 0, 0, 0 }, { 64, 64, 64 }, { 128, 128, 128 }, { 192, 192, 192 },
 	{ 255, 255, 255 }, { 120, 84, 56 }, { 180, 130, 90 }, { 240, 200, 160 },
@@ -89,8 +93,10 @@ local frame, canvas, title, statusLine, infoButton, planBox, planBackdrop, planL
 local editRoute
 local infoShort, infoDetail = "", {}
 local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, addButton, commitButton
+local pageBack, pageForward
 local headerEdge = 0
 local swatches = {}
+local swatchPage = 0
 local textures = {}
 local poolSize = 0
 
@@ -107,7 +113,7 @@ local working, colors, selected, zoom, tool, history, edited
 --------------------------------------------------------------------------------
 -- palette plumbing
 --
--- The image carries the palette, and every colour lookup reads it from there, so the two are
+-- The image carries the palette, and every color lookup reads it from there, so the two are
 -- kept in step in one place rather than at every edit.
 
 local function packPalette(list)
@@ -123,7 +129,7 @@ local function applyPalette()
 	return ns.Image.setPalette(working, packPalette(colors))
 end
 
-local function coloursOf(img)
+local function colorsOf(img)
 	local list = {}
 	for i = 1, ns.Image.paletteSize(img) do
 		local r, g, b = ns.Image.paletteColor(img, i)
@@ -142,7 +148,7 @@ local function indexForColour(color)
 		end
 	end
 	if #colors >= MAX_PALETTE then
-		return nil, "the palette is full at " .. MAX_PALETTE .. " colours"
+		return nil, "the palette is full at " .. MAX_PALETTE .. " colors"
 	end
 	colors[#colors + 1] = { color[1], color[2], color[3] }
 	local ok, err = applyPalette()
@@ -211,7 +217,7 @@ local function startFrom(startOrSize)
 		if not pal8 then
 			return nil, quantizeError
 		end
-		local img, err = blank(pal8.w, pal8.h, coloursOf(pal8))
+		local img, err = blank(pal8.w, pal8.h, colorsOf(pal8))
 		if not img then
 			return nil, err
 		end
@@ -249,7 +255,7 @@ local function indexAtCell(x, y)
 	return ns.Image.indexAt(working, pixelIndex(x, y))
 end
 
--- four connected, so a fill stops at the first pixel that is not the old colour
+-- four connected, so a fill stops at the first pixel that is not the old color
 local function floodFill(x, y, target, replacement)
 	local stack = { { x, y } }
 	local seen = {}
@@ -294,7 +300,7 @@ local function paintCell(x, y, which)
 	if which ~= "erase" then
 		local color = colors[selected]
 		if not color then
-			return nil, "no colour selected"
+			return nil, "no color selected"
 		end
 		local index, colourError = indexForColour(color)
 		if not index then
@@ -305,7 +311,7 @@ local function paintCell(x, y, which)
 
 	if which == "fill" then
 		if here == replacement then
-			return nil, "that area is already that colour"
+			return nil, "that area is already that color"
 		end
 		-- the snapshot goes on the stack before the change: a snapshot taken afterwards is the
 		-- state undo is supposed to leave behind, and undo would restore the edit instead
@@ -317,7 +323,7 @@ local function paintCell(x, y, which)
 		end
 	else
 		if here == replacement then
-			return nil, "that pixel is already that colour"
+			return nil, "that pixel is already that color"
 		end
 		remember()
 		local ok, err = ns.Image.setIndex(working, pixelIndex(x, y), replacement)
@@ -400,9 +406,18 @@ end
 -- the toolbar hangs under the header and the swatches under the canvas, so no control can ever
 -- land on the picture: the band rule the Viewer learned
 
+-- one row, whatever the palette holds: a palette of 32 used to be laid out as three rows that grew
+-- down over the status line and the footer, so the row is fixed and the palette pages instead
 local function swatchRows()
-	local rows = math.ceil(math.max(#colors, 1) / SWATCH_PER_ROW)
-	return rows
+	return 1
+end
+
+local function swatchPages()
+	return math.max(1, math.ceil(math.max(#colors, 1) / SWATCH_PER_ROW))
+end
+
+local function swatchFirst()
+	return swatchPage * SWATCH_PER_ROW + 1
 end
 
 local function topBand()
@@ -534,7 +549,7 @@ local function attachHover(b, linesFor)
 	end)
 end
 
--- the swatch face is the colour itself and the marker under it is the selection: the marker is a
+-- the swatch face is the color itself and the marker under it is the selection: the marker is a
 -- full size quad on a layer under the face, so what shows is a ring, and it has to be hidden for
 -- every swatch that is not selected or the last few the user clicked stay solid
 local function paintFace(button, color, isSelected)
@@ -561,36 +576,68 @@ local function paintFace(button, color, isSelected)
 	end
 end
 
+-- the pool is keyed by grid slot and not by palette index, because a palette that pages reuses the
+-- same buttons for different colors: the handler and the tooltip therefore read button.index, which
+-- layoutSwatches writes every time the window is painted
 local function layoutSwatches()
 	if not frame then
 		return
 	end
+	local total = #colors
+	if swatchPage > swatchPages() - 1 then
+		swatchPage = swatchPages() - 1
+	end
+	if swatchPage < 0 then
+		swatchPage = 0
+	end
+	local first = swatchFirst()
 	local below = PADDING + topBand() + (working and working.h * zoom or 0) + SWATCH_GAP
-	for i = 1, math.max(#colors, 0) do
-		local button = swatches[i]
+	local pages = swatchPages()
+
+	if pageBack and pageForward then
+		if pages > 1 then
+			pageBack:Show()
+			pageForward:Show()
+			pageBack:ClearAllPoints()
+			pageBack:SetPoint("TOPLEFT", PADDING, -(below))
+			pageForward:ClearAllPoints()
+			pageForward:SetPoint("TOPLEFT",
+				PADDING + (SWATCH_PER_ROW + 1) * (SWATCH + SWATCH_GAP), -(below))
+			pageBack:SetEnabled(swatchPage > 0)
+			pageForward:SetEnabled(first + SWATCH_PER_ROW - 1 < total)
+		else
+			-- nothing to page, so no dead buttons on the row
+			pageBack:Hide()
+			pageForward:Hide()
+		end
+	end
+
+	for slot = 1, SWATCH_PER_ROW do
+		local paletteIndex = first + slot - 1
+		local button = swatches[slot]
 		if not button then
 			button = CreateFrame("Button", nil, frame)
 			button:SetSize(SWATCH, SWATCH)
-			swatches[i] = button
-			local index = i
+			swatches[slot] = button
 			button:SetScript("OnClick", function()
-				Editor.setColour(index)
+				Editor.setColour(button.index)
 			end)
 			attachHover(button, function()
-				return Editor.swatchTip(index)
+				return Editor.swatchTip(button.index)
 			end)
-			recordClickable("swatch " .. i, button)
+			recordClickable("swatch " .. slot, button,
+				PADDING + slot * (SWATCH + SWATCH_GAP), SWATCH)
 		end
-		local row = math.floor((i - 1) / SWATCH_PER_ROW)
-		local column = (i - 1) % SWATCH_PER_ROW
-		button:ClearAllPoints()
-		button:SetPoint("TOPLEFT", PADDING + column * (SWATCH + SWATCH_GAP),
-			-(below + row * (SWATCH + SWATCH_GAP)))
-		button:Show()
-		paintFace(button, colors[i], i == selected)
-	end
-	for i = #colors + 1, #swatches do
-		swatches[i]:Hide()
+		if paletteIndex <= total then
+			button.index = paletteIndex
+			button:ClearAllPoints()
+			button:SetPoint("TOPLEFT", PADDING + slot * (SWATCH + SWATCH_GAP), -(below))
+			button:Show()
+			paintFace(button, colors[paletteIndex], paletteIndex == selected)
+		else
+			button.index = nil
+			button:Hide()
+		end
 	end
 end
 
@@ -625,7 +672,7 @@ function Editor.refresh()
 		infoShort = string.format("%s does not fit the texture pool", ns.Image.describe(working))
 		infoDetail = {
 			infoShort,
-			string.format("%d colours in the palette", #colors),
+			string.format("%d colors in the palette", #colors),
 			string.format("the card needs %d textures, the pool holds %d", count, POOL_CAP),
 		}
 		statusLine:SetText(infoShort)
@@ -637,11 +684,11 @@ function Editor.refresh()
 	-- the line has to be readable at a glance, so it says what the card is and what a paste costs;
 	-- everything else waits in the tooltip, and the numbers only useful while developing stay
 	-- behind advanced mode there as they do everywhere else
-	infoShort = string.format("%s  %d colours  %dx zoom  about %s characters to paste",
+	infoShort = string.format("%s  %d colors  %dx zoom  about %s characters to paste",
 		ns.Image.describe(working), #colors, zoom, tostring(chars or 0))
 	infoDetail = {
 		infoShort,
-		string.format("%d x %d on screen, %d colours in the palette", working.w, working.h,
+		string.format("%d x %d on screen, %d colors in the palette", working.w, working.h,
 			#colors),
 		string.format("paste cost %s characters, %s bytes, %s frames of %d bytes",
 			tostring(chars or 0), tostring(bytes or 0),
@@ -808,25 +855,51 @@ local function build()
 	end)
 	recordClickable("clear", clearButton, PADDING + EDIT_W + BUTTON_GAP, EDIT_W)
 
-	-- the palette comes from the card, so a user who wants a colour the card never used has to be
-	-- able to ask for one: this takes the next crayon from the box that is not in the palette yet,
-	-- which is the seam a real colour picker would use later
+	-- the palette comes from the card, so a user who wants a color the card never used has to be
+	-- able to ask for one: this takes the next crayon from the box that is not in the palette yet.
+	-- The button is a bare "+", because the footer row has no room for a word and the client's own
+	-- tooltips say what it does
 	addButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	addButton:SetSize(ADD_W, BUTTON_H)
 	addButton:SetPoint("BOTTOMLEFT", PADDING + EDIT_W * 2 + BUTTON_GAP * 2, PADDING + PLAN_ROW)
-	addButton:SetText("Add colour")
+	addButton:SetText("+")
 	addButton:SetScript("OnClick", function()
 		local index, why = Editor.addNextColour()
 		if not index then
 			ns.Util.Print(tostring(why))
 		else
-			ns.Util.Printf("colour %d added: now %d in the palette.", index, #Editor.palette())
+			ns.Util.Printf("color %d added: now %d in the palette.", index, #Editor.palette())
 		end
 	end)
 	attachHover(addButton, function()
 		return Editor.buttonTip("add")
 	end)
-	recordClickable("add colour", addButton, PADDING + EDIT_W * 2 + BUTTON_GAP * 2, ADD_W)
+	recordClickable("add color", addButton, PADDING + EDIT_W * 2 + BUTTON_GAP * 2, ADD_W)
+
+	-- the two arrows page the single swatch row. They are created here and placed with the row,
+	-- because the row hangs under the card and the card size changes
+	pageBack = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	pageBack:SetSize(SWATCH_ARROW, SWATCH)
+	pageBack:SetText("<")
+	pageBack:SetScript("OnClick", function()
+		Editor.pageSwatches(-1)
+	end)
+	attachHover(pageBack, function()
+		return Editor.buttonTip("earlier")
+	end)
+	recordClickable("earlier colors", pageBack, PADDING, SWATCH_ARROW)
+
+	pageForward = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	pageForward:SetSize(SWATCH_ARROW, SWATCH)
+	pageForward:SetText(">")
+	pageForward:SetScript("OnClick", function()
+		Editor.pageSwatches(1)
+	end)
+	attachHover(pageForward, function()
+		return Editor.buttonTip("later")
+	end)
+	recordClickable("later colors", pageForward,
+		PADDING + (SWATCH_PER_ROW + 1) * (SWATCH + SWATCH_GAP), SWATCH_ARROW)
 
 	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	statusLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + PLAN_ROW + BUTTON_ROW + 4)
@@ -974,10 +1047,10 @@ function Editor.markShown(name)
 	return mark ~= nil and mark:IsShown() == true
 end
 
--- the same question for the colour row: a swatch that was selected and is no longer must not keep
+-- the same question for the color row: a swatch that was selected and is no longer must not keep
 -- its marker, which is what turned the row into a line of white boxes in game
 -- what a control would do, said on hover so the user does not have to guess: the three tools look
--- identical and the Add colour button is the only way to reach a colour the card never used. Each
+-- identical and the Add color button is the only way to reach a color the card never used. Each
 -- returns an array of tooltip lines, and the checks read the same tables the window hands over
 function Editor.toolTip(name)
 	local text = TOOL_TIP[name]
@@ -998,16 +1071,18 @@ function Editor.swatchTip(index)
 		return nil
 	end
 	return {
-		string.format("colour %d: %d, %d, %d", index, color[1], color[2], color[3]),
-		"click to draw with this colour",
+		string.format("color %d: %d, %d, %d", index, color[1], color[2], color[3]),
+		"click to draw with this color",
 	}
 end
 
 local BUTTON_TIP = {
 	undo = "take back the last change, up to 24 of them",
 	clear = "paint every pixel empty, which undo can bring back",
-	add = "add the next colour from the box that this card does not have yet",
+	add = "add the next color from the box that this card does not have yet",
 	save = "store this card as your PhotoFinger, which is what a peer then receives",
+	earlier = "show the earlier colors in the palette",
+	later = "show the later colors in the palette",
 }
 
 function Editor.buttonTip(kind)
@@ -1018,20 +1093,52 @@ function Editor.buttonTip(kind)
 	return { text }
 end
 
+-- the swatch pool is keyed by slot, so the check asks which slot is showing that palette index
+-- rather than assuming slot and index are the same number - they are not once the row pages
 function Editor.swatchMarkShown(index)
-	local button = swatches and swatches[index]
-	return button ~= nil and button.mark ~= nil and button.mark:IsShown() == true
+	for slot = 1, #swatches do
+		local button = swatches[slot]
+		if button.index == index then
+			return button.mark ~= nil and button.mark:IsShown() == true
+		end
+	end
+	return nil, "that color is not on the visible row"
 end
 
--- the next colour the card does not have yet, taken from the crayon box in the order the box lists
--- them. This is the seam a colour picker would use later, and it refuses honestly when the box is
--- empty of new colours or the palette is full
+-- first, last, total, pages: what the single swatch row is showing right now
+function Editor.swatchWindow()
+	local total = #colors
+	local pages = swatchPages()
+	local first = swatchFirst()
+	return first, math.min(total, first + SWATCH_PER_ROW - 1), total, pages
+end
+
+-- page the row by a number of pages, clamped at both ends, and refuse rather than pretend: the
+-- arrow buttons are disabled at the ends, and this is the same route they take
+function Editor.pageSwatches(delta)
+	local step = type(delta) == "number" and math.floor(delta) or nil
+	if not step or step == 0 then
+		return nil, "how far to page?"
+	end
+	local pages = swatchPages()
+	local target = math.min(pages - 1, math.max(0, swatchPage + step))
+	if target == swatchPage then
+		return nil, target == 0 and "these are the first colors" or "these are the last colors"
+	end
+	swatchPage = target
+	Editor.refresh()
+	return swatchPage + 1, pages
+end
+
+-- the next color the card does not have yet, taken from the crayon box in the order the box lists
+-- them. This is the seam a color picker would use later, and it refuses honestly when the box is
+-- empty of new colors or the palette is full
 function Editor.addNextColour()
 	if not working then
-		return nil, "there is no card to add a colour to"
+		return nil, "there is no card to add a color to"
 	end
 	if #colors >= MAX_PALETTE then
-		return nil, "the palette already holds " .. MAX_PALETTE .. " colours"
+		return nil, "the palette already holds " .. MAX_PALETTE .. " colors"
 	end
 	for _, crayon in ipairs(CRAYONS) do
 		local haveIt = false
@@ -1049,7 +1156,7 @@ function Editor.addNextColour()
 			return nil, why
 		end
 	end
-	return nil, "every colour in the box is already in the palette"
+	return nil, "every color in the box is already in the palette"
 end
 
 -- what the status line says and what the tooltip adds: the checks read this instead of the
@@ -1198,7 +1305,7 @@ end
 
 function Editor.setColour(index)
 	if type(index) ~= "number" or index < 1 or index > #colors then
-		return nil, "no colour " .. tostring(index)
+		return nil, "no color " .. tostring(index)
 	end
 	selected = index
 	layoutSwatches()
@@ -1206,11 +1313,11 @@ function Editor.setColour(index)
 	return true
 end
 
--- the seam a probed colour picker would plug into later
+-- the seam a probed color picker would plug into later
 function Editor.addColour(r, g, b)
 	r, g, b = math.floor(r or -1), math.floor(g or -1), math.floor(b or -1)
 	if r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255 then
-		return nil, "colour components must be 0 to 255"
+		return nil, "color components must be 0 to 255"
 	end
 	local index, err = indexForColour({ r, g, b })
 	if not index then
@@ -1240,7 +1347,7 @@ function Editor.undo()
 		return nil, "nothing to undo"
 	end
 	working = table.remove(history)
-	local palette = coloursOf(working)
+	local palette = colorsOf(working)
 	if #palette > 0 then
 		colors = palette
 		local ok, err = applyPalette()
@@ -1368,7 +1475,16 @@ function Editor.commit()
 	-- what is in the box, normalized the way the wire needs it: one printable line, and cut to
 	-- the byte ceiling on a code point boundary rather than at 512 bytes wherever that lands
 	local text = ns.Util.oneLine(Editor.plan(), PLAN_LIMIT)
-	local saved, saveError = ns.Store.setProfile(working, text)
+	-- a color the user added but never painted with is not part of the picture: it costs header
+	-- bytes, it changes the checksum for a color nobody sees, and a peer would be handed swatches
+	-- of a card that never shows them. The window keeps its swatches, because those are the
+	-- workspace and not the picture
+	local stored, droppedOrError = ns.Image.defragment(working)
+	if not stored then
+		return nil, droppedOrError
+	end
+	local dropped = droppedOrError or 0
+	local saved, saveError = ns.Store.setProfile(stored, text)
 	if not saved then
 		return nil, saveError
 	end
@@ -1376,9 +1492,10 @@ function Editor.commit()
 	-- and then decides the last stroke was wrong can still take it back. The history belongs to the
 	-- window, not to the save, and reset() and open() clear it
 	edited = false
-	local sum = ns.Image.checksumHex(working)
-	ns.Util.Printf("your PhotoFinger is saved: %s, %s, about %d characters to paste.",
-		ns.Image.describe(working), sum, Editor.estimate() or 0)
+	local sum = ns.Image.checksumHex(stored)
+	ns.Util.Printf("your PhotoFinger is saved: %s, %s, about %d characters to paste%s.",
+		ns.Image.describe(stored), sum, Editor.estimate(stored) or 0,
+		dropped > 0 and string.format(" (%d unused colors dropped)", dropped) or "")
 	Editor.refresh()
 	-- the checksum is what a person compares against a paste or a peer's card, so it is the
 	-- one useful thing to hand back; the profile table is the store's business
@@ -1409,6 +1526,7 @@ function Editor.open(startOrSize)
 	resetHistory()
 	tool = "pencil"
 	zoom = working.h > 32 and 3 or DEFAULT_ZOOM
+	swatchPage = 0
 
 	Editor.refresh()
 	frame:Show()
@@ -1428,6 +1546,7 @@ end
 function Editor.reset()
 	working, colors = nil, {}
 	selected, zoom, tool = 1, DEFAULT_ZOOM, "pencil"
+	swatchPage = 0
 	resetHistory()
 	return true
 end
@@ -1495,7 +1614,7 @@ local function missingFrom(widget, names)
 end
 
 ns.RegisterCommand("editor", "report the editor window and the painting surface", function()
-	ns.Util.Printf("open %s, card %s, tool %s, colour %d of %d, zoom %d, undo %d, edited %s.",
+	ns.Util.Printf("open %s, card %s, tool %s, color %d of %d, zoom %d, undo %d, edited %s.",
 		tostring(Editor.isOpen()), tostring(working and ns.Image.describe(working) or nil),
 		tostring(tool), selected or 0, #colors, zoom or 0, #history, tostring(edited))
 	local ready, why = Editor.available()
@@ -1574,12 +1693,12 @@ function Editor.runChecks(check)
 		Editor.tool() == "pencil", tostring(Editor.tool()))
 	check("editor/the zoom is inside its own range",
 		Editor.zoom() >= Editor.MIN_ZOOM and Editor.zoom() <= Editor.MAX_ZOOM, Editor.zoom())
-	check("editor/a colour is selected", type(Editor.colour()) == "table", "none")
+	check("editor/a color is selected", type(Editor.colour()) == "table", "none")
 	check("editor/the description starts empty", Editor.plan() == "", Editor.plan())
 
 	local _, index = Editor.colour()
 	check("editor/pencil paints one pixel", Editor.paint(3, 4) == true, "refused")
-	check("editor/the pixel carries the selected colour",
+	check("editor/the pixel carries the selected color",
 		ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 3) == index,
 		tostring(ns.Image.indexAt(Editor.image(), (4 - 1) * 32 + 3)))
 	check("editor/painting one pixel does not spread",
@@ -1604,14 +1723,14 @@ function Editor.runChecks(check)
 		and ns.Image.indexAt(Editor.image(), 32 * 32) == index, "not filled")
 	Editor.paint(2, 2, "erase")
 	check("editor/erase puts one pixel back",
-		ns.Image.indexAt(Editor.image(), 34) == ns.Image.TRANSPARENT, "kept the colour")
-	check("editor/fill stops at a pixel of another colour",
+		ns.Image.indexAt(Editor.image(), 34) == ns.Image.TRANSPARENT, "kept the color")
+	check("editor/fill stops at a pixel of another color",
 		ns.Image.indexAt(Editor.image(), 35) == index, "ran past the erase")
 	local filledTwice = Editor.paint(1, 1, "fill")
-	check("editor/filling an area that is already that colour is refused",
+	check("editor/filling an area that is already that color is refused",
 		filledTwice == nil, "filled again")
 	local paintedTwice = Editor.paint(3, 3, "pencil")
-	check("editor/painting a pixel that is already that colour is refused",
+	check("editor/painting a pixel that is already that color is refused",
 		paintedTwice == nil, "painted again")
 
 	for i = 1, 40 do
@@ -1627,16 +1746,16 @@ function Editor.runChecks(check)
 	check("editor/the undo stack is capped", undid > 0 and undid <= 24, undid .. " undos")
 
 	local added, size = Editor.addColour(12, 240, 24)
-	check("editor/a colour can be added", type(added) == "number", tostring(added))
-	check("editor/adding a colour that is already there does not grow the palette",
+	check("editor/a color can be added", type(added) == "number", tostring(added))
+	check("editor/adding a color that is already there does not grow the palette",
 		size == #Editor.palette(), size .. " against " .. #Editor.palette())
-	check("editor/a colour component out of range is refused",
+	check("editor/a color component out of range is refused",
 		Editor.addColour(256, 0, 0) == nil and Editor.addColour(0, -1, 0) == nil, "took it")
 	while #Editor.palette() < Editor.MAX_PALETTE do
 		Editor.addColour(1, #Editor.palette(), 7)
 	end
 	local full, fullWhy = Editor.addColour(200, 30, 30)
-	check("editor/a full palette refuses another colour", full == nil, tostring(full))
+	check("editor/a full palette refuses another color", full == nil, tostring(full))
 	check("editor/a full palette says so",
 		tostring(fullWhy):find("full", 1, true) ~= nil, tostring(fullWhy))
 	check("editor/the palette never exceeds the format", #Editor.palette() <= 255,
@@ -1649,21 +1768,67 @@ function Editor.runChecks(check)
 		and not Editor.markShown("pencil") and not Editor.markShown("erase")
 		and Editor.setTool("pencil") == true and Editor.markShown("pencil")
 		and not Editor.markShown("fill"), "the mark does not follow the tool")
-	check("editor/only the selected colour keeps its swatch marker",
+	check("editor/only the selected color keeps its swatch marker",
 		Editor.setColour(2) == true and Editor.swatchMarkShown(2)
 		and Editor.setColour(5) == true and Editor.swatchMarkShown(5)
 		and not Editor.swatchMarkShown(2) and Editor.setColour(1) == true
 		and Editor.swatchMarkShown(1) and not Editor.swatchMarkShown(5),
 		"a marker stayed up after the selection moved on")
+
+	-- the crayon box is 24 colors and the row shows 12, so this is the palette that used to grow a
+	-- second row down over the status line and the footer buttons: the row is fixed and the palette
+	-- pages through it with an arrow at each end
+	local rowFirst, rowLast, rowTotal, rowPages = Editor.swatchWindow()
+	check("editor/a palette wider than the row pages instead of growing over the window",
+		rowTotal > Editor.SWATCH_PER_ROW and rowPages > 1 and rowFirst == 1
+		and rowLast == Editor.SWATCH_PER_ROW,
+		rowFirst .. "-" .. rowLast .. " of " .. rowTotal .. " over " .. rowPages .. " pages")
+	local onRow, builtRow = 0, #swatches
+	for slot = 1, #swatches do
+		if swatches[slot]:IsShown() then
+			onRow = onRow + 1
+		end
+	end
+	check("editor/the swatch row is one row whatever the palette holds",
+		builtRow == Editor.SWATCH_PER_ROW and onRow <= Editor.SWATCH_PER_ROW,
+		onRow .. " shown of " .. builtRow .. " built")
+	check("editor/the row has an arrow at each end when there is something to page",
+		pageBack ~= nil and pageForward ~= nil and pageBack:IsShown() == true
+		and pageForward:IsShown() == true, "the arrows are missing")
+	local early, earlyWhy = Editor.pageSwatches(-1)
+	check("editor/the row refuses to page before the first colors",
+		early == nil and tostring(earlyWhy):find("first", 1, true) ~= nil, tostring(earlyWhy))
+	local second, secondPages = Editor.pageSwatches(1)
+	local pagedFirst = Editor.swatchWindow()
+	check("editor/the row pages forward",
+		second == 2 and secondPages == rowPages and pagedFirst == Editor.SWATCH_PER_ROW + 1,
+		tostring(second) .. " of " .. tostring(secondPages) .. ", first " .. tostring(pagedFirst))
+	local jumped = Editor.pageSwatches(rowPages)
+	local lateFirst, lateLast, lateTotal, latePage = Editor.swatchWindow()
+	check("editor/paging past the end lands on the last page",
+		type(jumped) == "number" and lateLast == lateTotal and latePage == rowPages,
+		tostring(jumped) .. " " .. tostring(lateFirst) .. "-" .. tostring(lateLast)
+		.. " of " .. tostring(lateTotal) .. " on " .. tostring(latePage) .. " pages")
+	local late, lateWhy = Editor.pageSwatches(1)
+	check("editor/the row refuses to page after the last colors",
+		late == nil and tostring(lateWhy):find("last", 1, true) ~= nil, tostring(lateWhy))
+	check("editor/a color on another page is reported as off the row",
+		Editor.swatchMarkShown(1) == nil, tostring(Editor.swatchMarkShown(1)))
+	check("editor/a color on the visible page answers its marker",
+		type(Editor.swatchMarkShown(lateFirst)) == "boolean",
+		tostring(Editor.swatchMarkShown(lateFirst)))
+	local backFirst = Editor.pageSwatches(-rowPages)
+	check("editor/paging back lands on the first page of colors",
+		backFirst ~= nil and Editor.swatchWindow() == 1, tostring(backFirst))
 	local boxFull, boxWhy = Editor.addNextColour()
 	check("editor/a card that already holds every crayon says so", boxFull == nil,
 		"added " .. tostring(boxFull))
 	check("editor/a full palette refuses the next crayon by name",
-		tostring(boxWhy):find("32 colours", 1, true) ~= nil
-		or tostring(boxWhy):find("every colour", 1, true) ~= nil, tostring(boxWhy))
-	check("editor/colour indexes are validated",
+		tostring(boxWhy):find("32 colors", 1, true) ~= nil
+		or tostring(boxWhy):find("every color", 1, true) ~= nil, tostring(boxWhy))
+	check("editor/color indexes are validated",
 		Editor.setColour(1) == true and Editor.setColour(0) == nil
-		and Editor.setColour(#Editor.palette() + 1) == nil, "accepted a colour that is not there")
+		and Editor.setColour(#Editor.palette() + 1) == nil, "accepted a color that is not there")
 
 	check("editor/the description round trips",
 		Editor.setPlan("hello") == true and Editor.plan() == "hello", Editor.plan())
@@ -1705,9 +1870,11 @@ function Editor.runChecks(check)
 	local saved = muted(Editor.commit)
 	check("editor/Save writes the profile", type(saved) == "string", tostring(saved))
 	local stored = ns.Store.profileImage()
+	local windowCard, windowUnused = ns.Image.defragment(Editor.image())
 	check("editor/the stored card is the card that was painted",
-		stored ~= nil and ns.Image.checksumHex(stored) == ns.Image.checksumHex(Editor.image()),
-		"a different card")
+		stored ~= nil and windowCard ~= nil
+		and ns.Image.checksumHex(stored) == ns.Image.checksumHex(windowCard),
+		"a different card, unused in the window " .. tostring(windowUnused))
 	check("editor/saving clears the edited flag", Editor.dirty() == false, "still edited")
 	check("editor/saving keeps the undo history, because the window owns it",
 		Editor.canUndo() == true,
@@ -1880,8 +2047,8 @@ function Editor.runChecks(check)
 		Editor.hoverOn(Editor.infoButton(), {}) == false and Editor.hoverOff({}) == false,
 		"used one anyway")
 
-	-- every control has to say what its click would do: the tools look identical and the Add colour
-	-- button is the only way to a colour the card never used, so a user asking what something is for
+	-- every control has to say what its click would do: the tools look identical and the Add color
+	-- button is the only way to a color the card never used, so a user asking what something is for
 	-- is asking the tooltip
 	local tipGaps = {}
 	for _, toolName in ipairs(TOOLS) do
@@ -1924,17 +2091,42 @@ function Editor.runChecks(check)
 		"a different card")
 	check("editor/an opened card brings its own palette", #Editor.palette() > 0, #Editor.palette())
 
-	-- the Add colour button is how a user reaches a colour the card never used, so the question is
+	-- the Add color button is how a user reaches a color the card never used, so the question is
 	-- asked against a card with a deliberately small palette: a blank card already holds the whole
 	-- crayon box and refuses, which is the other check
 	local smallCard = Editor.open(ns.Image.quantize(ns.Image.testCard(32, 32), "pal8", 8))
 	local smallPalette = #Editor.palette()
 	local roomIndex, roomCount = Editor.addNextColour()
-	check("editor/a card with room can take a colour it never used",
+	check("editor/a card with room can take a color it never used",
 		smallCard == true and smallPalette < Editor.MAX_PALETTE
 		and type(roomIndex) == "number" and roomCount == smallPalette + 1
 		and #Editor.palette() == smallPalette + 1,
-		smallPalette .. " colours, added " .. tostring(roomIndex) .. " (" .. tostring(roomCount) .. ")")
+		smallPalette .. " colors, added " .. tostring(roomIndex) .. " (" .. tostring(roomCount) .. ")")
+
+	-- the color just added is never painted with, so it must not be stored: the card is saved with
+	-- the colors its pixels actually use, while the window keeps the swatch the user queued up
+	local paintedFirst = Editor.paint(1, 1, "pencil")
+	local droppedSum = muted(Editor.commit)
+	local savedCard = ns.Store.profileImage()
+	check("editor/Save drops the colors the card does not use",
+		paintedFirst == true and type(droppedSum) == "string" and savedCard ~= nil
+		and ns.Image.paletteSize(savedCard) < #Editor.palette(),
+		"stored " .. tostring(savedCard and ns.Image.paletteSize(savedCard))
+		.. " against " .. #Editor.palette() .. " in the window")
+	local samePicture = savedCard ~= nil
+		and ns.Image.pixelCount(savedCard) == ns.Image.pixelCount(Editor.image())
+	if samePicture then
+		for pixel = 1, ns.Image.pixelCount(savedCard) do
+			if tostring(ns.Image.colorAt(savedCard, pixel))
+				~= tostring(ns.Image.colorAt(Editor.image(), pixel)) then
+				samePicture = false
+			end
+		end
+	end
+	check("editor/closing up the palette does not move a painted color", samePicture,
+		"a color moved when the unused entries were dropped")
+	check("editor/Save keeps the swatch row the user is working with",
+		#Editor.palette() == smallPalette + 1, #Editor.palette())
 
 	check("editor/a size opens a blank card of that size",
 		Editor.open(64) == true and Editor.size() == 64, tostring(Editor.size()))

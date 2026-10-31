@@ -114,7 +114,7 @@ end
 
 function Image.setIndex(img, i, index)
 	if img.fmt == "rgb24" then
-		return nil, "use setPixel for a truecolour image"
+		return nil, "use setPixel for a truecolor image"
 	end
 	if index < 0 or index > MAX_COLORS[FORMAT_CODE[img.fmt]] then
 		return nil, "index " .. index .. " is out of range for " .. img.fmt
@@ -142,7 +142,7 @@ end
 function Image.setPalette(img, colors)
 	local code = FORMAT_CODE[img.fmt]
 	if not code or code == 1 then
-		return nil, "a truecolour image has no palette"
+		return nil, "a truecolor image has no palette"
 	end
 
 	local packed
@@ -186,7 +186,7 @@ function Image.validate(img)
 
 	if code == 1 then
 		if img.palette then
-			return nil, "a truecolour image must not carry a palette"
+			return nil, "a truecolor image must not carry a palette"
 		end
 		return img
 	end
@@ -323,7 +323,7 @@ local function medianCut(colors, limit)
 				break
 			end
 		end
-		-- a dominant colour can drag the median onto the last entry, which would leave
+		-- a dominant color can drag the median onto the last entry, which would leave
 		-- the right half empty and stall the split loop
 		if split >= #target then
 			split = #target - 1
@@ -396,7 +396,7 @@ function Image.quantize(img, fmt, maxColors)
 	local limit = MAX_COLORS[code]
 	if maxColors ~= nil then
 		if type(maxColors) ~= "number" or maxColors < 1 then
-			return nil, "the colour limit must be a positive number"
+			return nil, "the color limit must be a positive number"
 		end
 		limit = math.min(limit, math.floor(maxColors))
 	end
@@ -429,7 +429,7 @@ function Image.quantize(img, fmt, maxColors)
 	end
 
 	-- only palette entries a pixel actually lands on are kept, and their order is
-	-- the order the unique colours were first seen, which is deterministic
+	-- the order the unique colors were first seen, which is deterministic
 	local paletteOut, entryIndex, wireFor = {}, {}, {}
 	for i = 1, #unique do
 		local color = unique[i]
@@ -477,6 +477,76 @@ function Image.quantize(img, fmt, maxColors)
 		pixels = table.concat(out),
 		palette = table.concat(paletteBytes),
 	})
+end
+
+-- A palette entry no pixel lands on is dead weight: it costs bytes in the header, it costs a swatch
+-- in the editor, and it changes the checksum for no visual reason. Unused entries are dropped and
+-- the indexes are closed up in the order the survivors appear, so a card that paints with three of
+-- its twelve colors stores three. Index 0 stays transparent and is never in the palette.
+function Image.defragment(img)
+	local validated, validateError = Image.validate(img)
+	if not validated then
+		return nil, validateError
+	end
+	local code = FORMAT_CODE[img.fmt]
+	if code == 1 then
+		return Image.copy(img), 0
+	end
+
+	local total = Image.pixelCount(img)
+	local used = {}
+	for i = 1, total do
+		used[Image.indexAt(img, i)] = true
+	end
+
+	local kept, dropped = 0, 0
+	local map = {}
+	local paletteOut = {}
+	for index = 1, Image.paletteSize(img) do
+		if used[index] then
+			kept = kept + 1
+			map[index] = kept
+			local r, g, b = Image.paletteColor(img, index)
+			paletteOut[#paletteOut + 1] = string.char(r, g, b)
+		else
+			dropped = dropped + 1
+			map[index] = Image.TRANSPARENT
+		end
+	end
+
+	local out = {}
+	if code == 2 then
+		for i = 1, total do
+			local index = Image.indexAt(img, i)
+			out[i] = string.char(index == 0 and Image.TRANSPARENT or map[index])
+		end
+	else
+		local bytes = math.ceil(total / 2)
+		for position = 1, bytes do
+			local high, low = 0, 0
+			local first = Image.indexAt(img, position * 2 - 1)
+			if first ~= 0 then
+				high = map[first]
+			end
+			if position * 2 <= total then
+				local second = Image.indexAt(img, position * 2)
+				if second ~= 0 then
+					low = map[second]
+				end
+			end
+			out[position] = string.char(high * 16 + low)
+		end
+	end
+
+	local rebuilt, rebuildError = Image.validate({
+		w = img.w, h = img.h, fmt = img.fmt,
+		pixels = table.concat(out),
+		palette = table.concat(paletteOut),
+	})
+	if not rebuilt then
+		return nil, rebuildError
+	end
+	return rebuilt, dropped
 end
 
 function Image.serialized(img)
@@ -732,7 +802,7 @@ function Image.fromImportText(text, limit)
 		return nil, "the data is " .. Image.describe(img) .. ", the header said otherwise"
 	end
 	if number.pal ~= nil and number.pal ~= Image.paletteSize(img) then
-		return nil, "the data uses " .. Image.paletteSize(img) .. " colours, the header said "
+		return nil, "the data uses " .. Image.paletteSize(img) .. " colors, the header said "
 			.. number.pal
 	end
 	return img
@@ -865,8 +935,8 @@ function Image.selfTest(check)
 	Image.setPalette(transparent, { { 9, 9, 9 } })
 	Image.setIndex(transparent, 1, Image.TRANSPARENT)
 	Image.setIndex(transparent, 2, 1)
-	check("image/transparent pixel has no colour", Image.colorAt(transparent, 1) == nil, "returned a colour")
-	check("image/opaque pixel keeps its colour", Image.colorAt(transparent, 2) == 9, "wrong red")
+	check("image/transparent pixel has no color", Image.colorAt(transparent, 1) == nil, "returned a color")
+	check("image/opaque pixel keeps its color", Image.colorAt(transparent, 2) == 9, "wrong red")
 
 	local dangling = { w = 1, h = 1, fmt = "pal8", pixels = "\004", palette = "\001\002\003" }
 	check("image/validate rejects an index past the palette", Image.validate(dangling) == nil, "accepted")
@@ -888,7 +958,7 @@ function Image.selfTest(check)
 	local pal8, pal8Error = Image.quantize(card, "pal8")
 	check("image/quantize to pal8", pal8 ~= nil, pal8Error)
 	if pal8 then
-		check("image/pal8 palette is pruned to the colours in use",
+		check("image/pal8 palette is pruned to the colors in use",
 			Image.paletteSize(pal8) == 6, Image.paletteSize(pal8))
 		check("image/pal8 quantize is deterministic",
 			Image.serialize(pal8) == Image.serialize(Image.quantize(card, "pal8")), "bytes differ")
@@ -926,22 +996,82 @@ function Image.selfTest(check)
 	check("image/quantize to the same format is a copy",
 		Image.serialize(Image.quantize(card, "rgb24")) == Image.serialize(card), "bytes differ")
 
+	-- a palette entry no pixel lands on must not travel: it costs header bytes, a swatch in the
+	-- editor and a checksum change for a color the picture never shows
+	local sparse = Image.new(4, 1, "pal8")
+	Image.setPalette(sparse, { { 250, 10, 10 }, { 10, 250, 10 }, { 10, 10, 250 }, { 250, 250, 10 } })
+	Image.setIndex(sparse, 1, Image.TRANSPARENT)
+	Image.setIndex(sparse, 2, 3)
+	Image.setIndex(sparse, 3, 3)
+	Image.setIndex(sparse, 4, 1)
+	local tidy, droppedCount = Image.defragment(sparse)
+	check("image/defragment drops the palette entries no pixel uses",
+		tidy ~= nil and Image.paletteSize(tidy) == 2,
+		tostring(tidy and Image.paletteSize(tidy)))
+	check("image/defragment says how many entries it dropped", droppedCount == 2,
+		tostring(droppedCount))
+	if tidy then
+		check("image/defragment closes the indexes up in palette order",
+			Image.indexAt(tidy, 1) == Image.TRANSPARENT
+			and Image.indexAt(tidy, 2) == 2 and Image.indexAt(tidy, 3) == 2
+			and Image.indexAt(tidy, 4) == 1,
+			Image.indexAt(tidy, 2) .. "," .. Image.indexAt(tidy, 3) .. "," .. Image.indexAt(tidy, 4))
+		local picture = true
+		for i = 1, 4 do
+			if tostring(Image.colorAt(sparse, i)) ~= tostring(Image.colorAt(tidy, i)) then
+				picture = false
+			end
+		end
+		check("image/defragment leaves the picture identical", picture, "a color moved")
+		check("image/defragment stores fewer bytes for the same picture",
+			#Image.serialize(tidy) < #Image.serialize(sparse),
+			#Image.serialize(tidy) .. " against " .. #Image.serialize(sparse))
+		local tight, tightDropped = Image.defragment(tidy)
+		check("image/defragment leaves a palette that is already tight alone",
+			Image.serialize(tight) == Image.serialize(tidy) and tightDropped == 0,
+			tostring(tightDropped))
+	end
+	local wide = Image.new(4, 1, "pal4")
+	local widePalette = {}
+	for entry = 1, 15 do
+		widePalette[entry] = { entry * 8, 0, 0 }
+	end
+	Image.setPalette(wide, widePalette)
+	Image.setIndex(wide, 1, Image.TRANSPARENT)
+	Image.setIndex(wide, 2, 9)
+	Image.setIndex(wide, 3, 9)
+	Image.setIndex(wide, 4, 2)
+	local tidyWide, wideDropped = Image.defragment(wide)
+	check("image/defragment repacks pal4 nibbles",
+		tidyWide ~= nil and Image.paletteSize(tidyWide) == 2 and wideDropped == 13
+		and #tidyWide.pixels == 2, tostring(tidyWide and Image.paletteSize(tidyWide)))
+	if tidyWide then
+		check("image/defragment keeps pal4 transparency and nibble order",
+			Image.indexAt(tidyWide, 1) == Image.TRANSPARENT
+			and Image.indexAt(tidyWide, 2) == 2 and Image.indexAt(tidyWide, 4) == 1,
+			Image.indexAt(tidyWide, 2) .. " " .. Image.indexAt(tidyWide, 4))
+	end
+	local trueColour, trueDropped = Image.defragment(Image.new(2, 2, "rgb24"))
+	check("image/defragment hands a truecolor image back unchanged",
+		trueColour ~= nil and trueDropped == 0 and trueColour.fmt == "rgb24", tostring(trueDropped))
+	check("image/defragment refuses what it was not given", Image.defragment(nil) == nil, "accepted")
+
 	local flat = Image.new(32, 32, "rgb24")
 	flat.pixels = string.rep("\010\020\030", 32 * 32)
 	local flatPal8 = Image.quantize(flat, "pal8")
-	check("image/flat image gets a single colour palette",
+	check("image/flat image gets a single color palette",
 		flatPal8 ~= nil and Image.paletteSize(flatPal8) == 1,
 		flatPal8 and Image.paletteSize(flatPal8) or "quantize failed")
 
-	-- a colour cap is the editor's need: a card loaded for editing has to fit the swatch row,
+	-- a color cap is the editor's need: a card loaded for editing has to fit the swatch row,
 	-- and the shortcut that returns a copy must not swallow the cap
 	local busy = Image.quantize(Image.testCard(64, 64), "pal8")
 	local capped = Image.quantize(Image.testCard(64, 64), "pal8", 12)
-	check("image/a colour cap is honoured on a truecolour source",
+	check("image/a color cap is honoured on a truecolour source",
 		capped ~= nil and Image.paletteSize(capped) > 1 and Image.paletteSize(capped) <= 12,
 		capped and Image.paletteSize(capped) or "quantize failed")
 	local recapped = Image.quantize(busy, "pal8", 4)
-	check("image/a colour cap is honoured on an already paletted card",
+	check("image/a color cap is honoured on an already paletted card",
 		recapped ~= nil and Image.paletteSize(recapped) <= 4,
 		recapped and Image.paletteSize(recapped) or "quantize failed")
 	local uncapped = Image.quantize(busy, "pal8")
@@ -955,7 +1085,7 @@ function Image.selfTest(check)
 	local cappedCard = Image.quantize(Image.testCard(64, 64), "pal8", 6)
 	check("image/a capped card keeps its transparent pixels transparent",
 		cappedCard ~= nil and Image.validate(cappedCard) ~= nil, "invalid image")
-	check("image/a nonsense colour cap is refused",
+	check("image/a nonsense color cap is refused",
 		Image.quantize(busy, "pal8", 0) == nil
 		and Image.quantize(busy, "pal8", "many") == nil, "took the cap")
 	check("image/a capped card round trips",
@@ -1066,7 +1196,7 @@ function Image.selfTest(check)
 			{ "fmt=%d", "fmt=9", "an unknown format code" },
 			{ "len=%d+", "len=99999", "a declared length over the ceiling" },
 			{ "sum=%x+", "sum=00000000", "a checksum that was not earned" },
-			{ "pal=%d+", "pal=999", "a colour count that was not earned" },
+			{ "pal=%d+", "pal=999", "a color count that was not earned" },
 		}
 		for _, edit in ipairs(edits) do
 			local tampered = header:gsub(edit[1], edit[2])

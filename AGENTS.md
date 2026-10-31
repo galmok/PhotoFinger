@@ -222,7 +222,8 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **601 passed, 0 failed.** Two in game looks have been answered, and each found
+  Offline: **624 passed, 0 failed.** Two in game looks have been answered and a
+  third round of the same window is done offline; each look found things only the user could see:
   things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -320,6 +321,23 @@ Read it before continuing.
       the paste cost; the run/texture counts, the checksum and the undo depth moved into the tooltip
       over it, and the development-only numbers stay behind `advanced` there as they do everywhere
       else. The suite pins `advanced`, checks both variants and puts it back.
+  - **Third round: the palette stopped scribbling over the window, and the card is saved with the
+    colors it uses.** The swatch row used to be laid out as `ceil(#colors / SWATCH_PER_ROW)` rows
+    growing **down** from under the card, so a 32 color palette drew over the status line and the
+    footer controls - the user read it as z-order trouble. The row is now **one row** of
+    `SWATCH_PER_ROW` cells with a `<` and a `>` button occupying a grid cell each (`SWATCH_ARROW`),
+    and `SWATCH_WIDTH = (SWATCH_PER_ROW + 2) * (SWATCH + SWATCH_GAP)`. The pool is keyed by **slot**
+    and `layoutSwatches` writes `button.index` on every paint, which is what lets the same twelve
+    buttons show different colors page by page (`Editor.pageSwatches(delta)`, `Editor.swatchWindow()`;
+    `swatchMarkShown` searches the slots, because slot and palette index are no longer the same
+    number). `swatchRows()` returns 1 whatever the palette holds, so no control can be pushed into
+    another control's band. **Add color** is a bare `+` button (`ADD_W` 30): the footer has no room
+    for a word and WoW itself spells it *color*, which is now the spelling of every user visible
+    string in `UI/Editor.lua` and `Image.lua`. `Image.defragment(img)` drops the palette entries no
+    pixel lands on and closes the indexes up in palette order, repacking pal4 nibbles and handing
+    rgb24 back unchanged; `commit` saves that card and names the drop count in chat, while the
+    window keeps the swatches the user queued up, because the swatch row is the workspace and not
+    the picture.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
   user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
@@ -418,7 +436,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `quantize(img, fmt, maxColors)` `setPixel` `setIndex` `setPalette` `colorAt` `indexAt`
   `paletteColor` `paletteSize`
   `checksum` `checksumHex` `describe` `testCard` `formats` `expectedPixelBytes`,
-  `toImportText(img)` `fromImportText(text, limit)` `importCost(img)`, plus
+  `toImportText(img)` `fromImportText(text, limit)` `importCost(img)` `defragment(img)`, plus
   `IMPORT_MAGIC`/`IMPORT_WRAP`/`IMPORT_LIMIT`, `MIN_DIM`/`MAX_DIM`/`TRANSPARENT`.
   The optional `maxColors` clamps median cut below the format ceiling - the editor needs the
   palette to fit its swatch row - and the shortcut that returns a copy for
@@ -440,7 +458,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
   `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
   `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)` `focus()`
-  `addNextColour()` `infoText()` `editRoute()` `checkerCells()` `hoverOn(b, api, lines)`
+  `addNextColour()` `pageSwatches(delta)` `swatchWindow()` `infoText()` `editRoute()` `checkerCells()` `hoverOn(b, api, lines)`
   `hoverOff(api)` `toolTip(name)` `sizeTip(size)` `swatchTip(index)` `buttonTip(kind)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
   `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
   `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
@@ -1407,6 +1425,18 @@ Each of these cost a run.
   `OnEditFocusGained`/`Lost`, and `SetFocus()` called from code. A check that must read a script
   back off a widget whose type support is unknown does it in a `pcall`, so a refusal is a finding
   and not an aborted suite.
+- **A row that grows is a claim about the window it sits in.** The editor laid the palette out as
+  `ceil(#colors / SWATCH_PER_ROW)` rows growing down from under the card, so a 32 color palette drew
+  over the status line and the footer buttons and the user read it as z-order fighting. A list inside
+  a fixed window either pages or the window grows, and either way the arithmetic has to be asserted:
+  `swatchRows()` returns 1, the number of swatches on screen is at most `SWATCH_PER_ROW`, and the
+  widest recorded control still ends inside `frame:GetWidth() - PADDING`.
+- **A palette entry no pixel lands on is dead weight in a stored card.** It costs header bytes, it
+  changes the checksum for a color nobody sees, and a peer is handed swatches of a picture that never
+  shows them. `Image.defragment` drops those entries and closes the indexes up, in the order the
+  survivors appear so the operation is deterministic; pal4 has to be repacked nibble by nibble
+  (high nibble first) and rgb24 has no palette to close up. The editing window is the exception: its
+  swatch row keeps the colors the user queued up, because that row is a workspace and not a picture.
 - **A quad drawn as a selection marker is a claim about layering and about cleanup.** The editor's
   swatch marker sat on a layer **above** the colour face and was only ever `Show`n, so every swatch
   the user had clicked stayed a solid white box and the palette looked empty. Draw the marker
@@ -1557,12 +1587,14 @@ button's anchor gets settled, as it did for the other two windows.
 For the editor: `/pf edit` (or `/pf edit 64`) opens the painter. Expect a header band, the card on a
 **checkerboard** (empty means empty, not black), a swatch row under it in which **every swatch shows
 its own colour** and only the selected one carries the amber ring, and a footer band with Undo,
-Clear, **Add colour**, the description box, the cost line and Save - **no control on the picture and
-no control outside the window**. Click the card and the pixel under the cursor must change; right
+Clear, **`+`** (add color), the description box, the cost line and Save - **no control on the picture
+and no control outside the window**. The swatch row is **one row** and a palette larger than that row
+pages through it with **`<`** and **`>`**, which are hidden when there is nothing to page. Click the card and the pixel under the cursor must change; right
 click and the Erase tool must clear it to the checkerboard; the wheel zooms; the size buttons resize
 and keep what still fits; Undo, Clear, Add colour and Save must work from the buttons (Save reports
 the checksum in chat, and `/pf view me` shows the same card) - and **Undo must still work after
-Save**, because the history belongs to the window. Hovering a tool, a size, a swatch, Undo, Clear,
+Save**, because the history belongs to the window. Save reports the card it actually stored: a color
+that was added but never painted with is **dropped**, and the chat line says how many were. Hovering a tool, a size, a swatch, Undo, Clear,
 Add colour, Save or the status line must say what it does or what the rest of the status line holds;
 the erase line must read "empty", not "black". **Click into the description box and type**: the box
 has to take focus, show a caret and accept text, and `Editor.editRoute()` (printed by `/pf editor`)
@@ -1598,7 +1630,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `601 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `624 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1621,7 +1653,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(601 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(624 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
 wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
 window on screen; both are fixed - the window width is computed from the row arithmetic and pinned
