@@ -37,12 +37,19 @@ local BUTTON_ROW = 24
 local STATUS_ROW = 14
 
 local BUTTON_H = 22
-local SIZE_W, TOOL_W, EDIT_W, SAVE_W = 40, 52, 54, 74
+local SIZE_W, TOOL_W, EDIT_W, ADD_W, SAVE_W = 40, 52, 54, 56, 74
 local BUTTON_GAP, GROUP_GAP = 4, 12
 local PLAN_LABEL_W = 64
 
 local TOOLS = { "pencil", "fill", "erase" }
 local TOOL_LABEL = { pencil = "Pencil", fill = "Fill", erase = "Erase" }
+-- the three tools differ in what they do to the pixel under the cursor, and Erase in particular is
+-- easy to mistake for a black brush, so the buttons say what a click would do
+local TOOL_TIP = {
+	pencil = "paint the selected colour",
+	fill = "replace the colour under the cursor wherever it touches",
+	erase = "clear the pixel to empty, which is what a card sends as nothing",
+}
 
 -- The rows are laid out from these same numbers, and the window is at least as wide as the
 -- widest row, so a control cannot land outside the frame the way Clear did when the toolbar was
@@ -50,7 +57,7 @@ local TOOL_LABEL = { pencil = "Pencil", fill = "Fill", erase = "Erase" }
 local HEADER_WIDTH = (#SIZES * SIZE_W + (#SIZES - 1) * BUTTON_GAP)
 	+ GROUP_GAP
 	+ (#TOOLS * TOOL_W + (#TOOLS - 1) * BUTTON_GAP)
-local FOOTER_WIDTH = EDIT_W + BUTTON_GAP + EDIT_W + GROUP_GAP + SAVE_W
+local FOOTER_WIDTH = EDIT_W + BUTTON_GAP + EDIT_W + BUTTON_GAP + ADD_W + GROUP_GAP + SAVE_W
 local SWATCH_WIDTH = SWATCH_PER_ROW * (SWATCH + SWATCH_GAP)
 local MIN_WIDTH = math.max(HEADER_WIDTH, FOOTER_WIDTH, SWATCH_WIDTH) + PADDING * 2
 
@@ -78,8 +85,10 @@ Editor.FOOTER_WIDTH = FOOTER_WIDTH
 Editor.SWATCH_WIDTH = SWATCH_WIDTH
 Editor.SWATCH_PER_ROW = SWATCH_PER_ROW
 
-local frame, canvas, title, statusLine, planBox, planBackdrop, planLabel
-local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, commitButton
+local frame, canvas, title, statusLine, infoButton, planBox, planBackdrop, planLabel
+local editRoute
+local infoShort, infoDetail = "", {}
+local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, addButton, commitButton
 local headerEdge = 0
 local swatches = {}
 local textures = {}
@@ -430,6 +439,50 @@ local function releaseFrom(index)
 	end
 end
 
+-- an empty pixel draws nothing, so on this window it reads as a black brush stroke, which is what
+-- the Erase tool was mistaken for. The card area therefore sits on a checkerboard, the convention
+-- for "nothing here". The cells follow the card rather than the zoom, which keeps the cost at
+-- CHECK CELLS squared quads whatever the picture or the zoom is, and they are pooled separately
+-- from the run textures because they are the surface, not the picture
+local CHECK_CELLS = 8
+local checker = {}
+
+local function checkerTexture(index)
+	local quad = checker[index]
+	if not quad then
+		quad = canvas:CreateTexture(nil, "BACKGROUND")
+		checker[index] = quad
+	end
+	return quad
+end
+
+local function paintChecker()
+	if not canvas or not working then
+		return
+	end
+	local cell = math.max(1, math.ceil(math.max(working.w, working.h) / CHECK_CELLS))
+	local columns = math.ceil(working.w / cell)
+	local rows = math.ceil(working.h / cell)
+	local used = 0
+	for row = 0, rows - 1 do
+		for column = 0, columns - 1 do
+			used = used + 1
+			local quad = checkerTexture(used)
+			local width = math.min(cell, working.w - column * cell) * zoom
+			local height = math.min(cell, working.h - row * cell) * zoom
+			local tone = ((column + row) % 2 == 0) and 0.30 or 0.16
+			quad:ClearAllPoints()
+			quad:SetColorTexture(tone, tone, tone, 0.9)
+			quad:SetSize(width, height)
+			quad:SetPoint("TOPLEFT", canvas, "TOPLEFT", column * cell * zoom, -row * cell * zoom)
+			quad:Show()
+		end
+	end
+	for i = used + 1, #checker do
+		checker[i]:Hide()
+	end
+end
+
 local function layout()
 	if not frame or not working then
 		return
@@ -466,18 +519,34 @@ local function paintCanvas()
 	return true, count
 end
 
+-- hover text for the controls: the lines are read when the mouse arrives, so a tooltip cannot go
+-- stale about the palette or the card size between paints. This is declared before the first
+-- builder that uses it, because a local used above its declaration resolves to nil in game
+local function attachHover(b, linesFor)
+	b:SetScript("OnEnter", function()
+		local lines = linesFor()
+		if lines then
+			Editor.hoverOn(b, nil, lines)
+		end
+	end)
+	b:SetScript("OnLeave", function()
+		Editor.hoverOff()
+	end)
+end
+
+-- the swatch face is the colour itself and the marker under it is the selection: the marker is a
+-- full size quad on a layer under the face, so what shows is a ring, and it has to be hidden for
+-- every swatch that is not selected or the last few the user clicked stay solid
 local function paintFace(button, color, isSelected)
 	if not button.face then
-		button.face = button:CreateTexture(nil, "BACKGROUND")
+		button.mark = button:CreateTexture(nil, "BACKGROUND")
+		button.mark:SetPoint("TOPLEFT", 0, 0)
+		button.mark:SetPoint("BOTTOMRIGHT", 0, 0)
+		button.mark:SetColorTexture(1, 0.82, 0.25, 1)
+		button.mark:Hide()
+		button.face = button:CreateTexture(nil, "ARTWORK")
 		button.face:SetPoint("TOPLEFT", 2, -2)
 		button.face:SetPoint("BOTTOMRIGHT", -2, 2)
-	end
-	if not button.border then
-		button.border = button:CreateTexture(nil, "BORDER")
-		button.border:SetPoint("TOPLEFT", 1, -1)
-		button.border:SetPoint("BOTTOMRIGHT", -1, 1)
-		button.border:SetColorTexture(1, 1, 1, 1)
-		button.border:Hide()
 	end
 	if color then
 		button.face:SetColorTexture(color[1] / 255, color[2] / 255, color[3] / 255, 1)
@@ -486,7 +555,9 @@ local function paintFace(button, color, isSelected)
 		button.face:Hide()
 	end
 	if isSelected then
-		button.border:Show()
+		button.mark:Show()
+	else
+		button.mark:Hide()
 	end
 end
 
@@ -504,6 +575,9 @@ local function layoutSwatches()
 			local index = i
 			button:SetScript("OnClick", function()
 				Editor.setColour(index)
+			end)
+			attachHover(button, function()
+				return Editor.swatchTip(index)
 			end)
 			recordClickable("swatch " .. i, button)
 		end
@@ -544,26 +618,42 @@ function Editor.refresh()
 	end
 	layout()
 	layoutSwatches()
+	paintChecker()
 
 	local ok, count = paintCanvas()
 	if not ok then
-		statusLine:SetText(string.format("%s needs %d textures, the pool holds %d",
-			ns.Image.describe(working), count, POOL_CAP))
+		infoShort = string.format("%s does not fit the texture pool", ns.Image.describe(working))
+		infoDetail = {
+			infoShort,
+			string.format("%d colours in the palette", #colors),
+			string.format("the card needs %d textures, the pool holds %d", count, POOL_CAP),
+		}
+		statusLine:SetText(infoShort)
 		refreshButtons()
 		return
 	end
 
 	local chars, bytes = Editor.estimate()
+	-- the line has to be readable at a glance, so it says what the card is and what a paste costs;
+	-- everything else waits in the tooltip, and the numbers only useful while developing stay
+	-- behind advanced mode there as they do everywhere else
+	infoShort = string.format("%s  %d colours  %dx zoom  about %s characters to paste",
+		ns.Image.describe(working), #colors, zoom, tostring(chars or 0))
+	infoDetail = {
+		infoShort,
+		string.format("%d x %d on screen, %d colours in the palette", working.w, working.h,
+			#colors),
+		string.format("paste cost %s characters, %s bytes, %s frames of %d bytes",
+			tostring(chars or 0), tostring(bytes or 0),
+			tostring(math.ceil((bytes or 0) / CHUNK)), CHUNK),
+	}
 	if ns.advanced() then
-		statusLine:SetText(string.format(
-			"%s  %d colours  %dx zoom  %d runs  %d chars  %d B  %d chunks",
-			ns.Image.describe(working), #colors, zoom, count, chars or 0, bytes or 0,
-			math.ceil((bytes or 0) / CHUNK)))
-	else
-		statusLine:SetText(string.format(
-			"%s  %d colours  %dx zoom  about %d characters to paste",
-			ns.Image.describe(working), #colors, zoom, chars or 0))
+		infoDetail[#infoDetail + 1] = string.format("%d runs, %d textures of a pool of %d",
+			count, poolSize, POOL_CAP)
+		infoDetail[#infoDetail + 1] = string.format("checksum %s, undo history %d deep",
+			ns.Image.checksumHex(working), #history)
 	end
+	statusLine:SetText(infoShort)
 	title:SetText(edited and "PhotoFinger (edited)" or "PhotoFinger")
 	refreshButtons()
 end
@@ -581,6 +671,11 @@ local function onClick(self, button)
 		ns.Util.Print(tostring(why))
 	end
 end
+
+-- hover text for the controls: the lines are read when the mouse arrives, so a tooltip cannot go
+-- stale about the palette or the card size between paints
+-- hover text for the controls is attached by attachHover, declared above the first builder that
+-- uses it
 
 local function build()
 	if frame then
@@ -635,6 +730,9 @@ local function build()
 			end
 		end)
 		sizeButtons[#sizeButtons + 1] = button
+		attachHover(button, function()
+			return Editor.sizeTip(size)
+		end)
 		recordClickable("size " .. size, button, PADDING + at, SIZE_W)
 		at = at + SIZE_W + BUTTON_GAP
 	end
@@ -658,6 +756,9 @@ local function build()
 		mark:SetAllPoints(button)
 		mark:Hide()
 		toolMarks[name] = mark
+		attachHover(button, function()
+			return Editor.toolTip(name)
+		end)
 		recordClickable("tool " .. name, button, PADDING + at, TOOL_W)
 		at = at + TOOL_W + BUTTON_GAP
 	end
@@ -687,6 +788,9 @@ local function build()
 			ns.Util.Print(tostring(why))
 		end
 	end)
+	attachHover(undoButton, function()
+		return Editor.buttonTip("undo")
+	end)
 	recordClickable("undo", undoButton, PADDING, EDIT_W)
 
 	clearButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -699,13 +803,50 @@ local function build()
 			ns.Util.Print(tostring(why))
 		end
 	end)
+	attachHover(clearButton, function()
+		return Editor.buttonTip("clear")
+	end)
 	recordClickable("clear", clearButton, PADDING + EDIT_W + BUTTON_GAP, EDIT_W)
+
+	-- the palette comes from the card, so a user who wants a colour the card never used has to be
+	-- able to ask for one: this takes the next crayon from the box that is not in the palette yet,
+	-- which is the seam a real colour picker would use later
+	addButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	addButton:SetSize(ADD_W, BUTTON_H)
+	addButton:SetPoint("BOTTOMLEFT", PADDING + EDIT_W * 2 + BUTTON_GAP * 2, PADDING + PLAN_ROW)
+	addButton:SetText("Add colour")
+	addButton:SetScript("OnClick", function()
+		local index, why = Editor.addNextColour()
+		if not index then
+			ns.Util.Print(tostring(why))
+		else
+			ns.Util.Printf("colour %d added: now %d in the palette.", index, #Editor.palette())
+		end
+	end)
+	attachHover(addButton, function()
+		return Editor.buttonTip("add")
+	end)
+	recordClickable("add colour", addButton, PADDING + EDIT_W * 2 + BUTTON_GAP * 2, ADD_W)
 
 	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	statusLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + PLAN_ROW + BUTTON_ROW + 4)
 	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + PLAN_ROW + BUTTON_ROW + 4)
 	statusLine:SetJustifyH("LEFT")
 	statusLine:SetWordWrap(false)
+
+	-- a FontString takes no scripts, so the strip over it is what the mouse lands on and the
+	-- details the shortened line no longer carries are shown there
+	infoButton = CreateFrame("Button", nil, frame)
+	infoButton:SetAllPoints(statusLine)
+	infoButton:EnableMouse(true)
+	infoButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	infoButton:SetScript("OnClick", function()
+		Editor.hoverOff()
+	end)
+	attachHover(infoButton, function()
+		return select(2, Editor.infoText())
+	end)
+	recordClickable("info", infoButton)
 
 	commitButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	commitButton:SetSize(SAVE_W, BUTTON_H)
@@ -716,6 +857,9 @@ local function build()
 		if not saved then
 			ns.Util.Errorf("%s", tostring(why))
 		end
+	end)
+	attachHover(commitButton, function()
+		return Editor.buttonTip("save")
 	end)
 	recordClickable("save", commitButton)
 
@@ -728,16 +872,31 @@ local function build()
 	planBackdrop = frame:CreateTexture(nil, "BACKGROUND")
 	planBackdrop:SetColorTexture(0, 0, 0, 0.5)
 
-	-- a templateless EditBox, because no template name has been probed for an edit box here:
-	-- the dark texture behind it is the frame. SetMaxLetters is pinned to the protocol ceiling,
-	-- which is what keeps a long line from being accepted and then lost
-	planBox = CreateFrame("EditBox", nil, frame)
+	-- a template is what gives an EditBox a font, a caret and click-to-focus: a templateless box
+	-- draws nothing and cannot be clicked into, which is what the first in game look found.
+	-- InputBoxTemplate is the name Sushi 3.2 (PetTracker) and AllTheThings build edit fields with
+	-- on this client, and CreateFrame **raises** for a name the client does not know, so the
+	-- attempt is contained and the fallback is reported rather than assumed
+	local made, box = pcall(CreateFrame, "EditBox", nil, frame, "InputBoxTemplate")
+	if made and type(box) == "table" then
+		planBox, editRoute = box, "InputBoxTemplate"
+	else
+		planBox, editRoute = CreateFrame("EditBox", nil, frame), "bare"
+	end
 	planBox:SetPoint("BOTTOMLEFT", PADDING + PLAN_LABEL_W, PADDING + 2)
 	planBox:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 2)
 	planBox:SetHeight(18)
 	planBox:SetMaxLetters(PLAN_LIMIT)
 	planBox:SetAutoFocus(false)
 	planBox:SetFrameLevel(frame:GetFrameLevel() + 3)
+	if type(planBox.SetFocus) == "function" then
+		planBox:SetScript("OnClick", function()
+			planBox:SetFocus()
+		end)
+	end
+	if editRoute == "bare" and type(planBox.SetFontObject) == "function" then
+		planBox:SetFontObject(GameFontHighlightSmall or GameFontHighlight)
+	end
 	planBox:SetScript("OnEnterPressed", function()
 		local saved, why = Editor.commit()
 		if not saved then
@@ -770,6 +929,22 @@ function Editor.canvas()
 	return canvas
 end
 
+function Editor.infoButton()
+	return infoButton
+end
+
+-- the transparency surface: how many checker cells are on screen and how many have been created.
+-- The count is what proves the surface covers the card without turning into one quad per pixel
+function Editor.checkerCells()
+	local shown = 0
+	for _, quad in ipairs(checker) do
+		if quad:IsShown() then
+			shown = shown + 1
+		end
+	end
+	return shown, #checker
+end
+
 function Editor.planBox()
 	return planBox
 end
@@ -792,6 +967,138 @@ end
 function Editor.markShown(name)
 	local mark = toolMarks and toolMarks[name]
 	return mark ~= nil and mark:IsShown() == true
+end
+
+-- the same question for the colour row: a swatch that was selected and is no longer must not keep
+-- its marker, which is what turned the row into a line of white boxes in game
+-- what a control would do, said on hover so the user does not have to guess: the three tools look
+-- identical and the Add colour button is the only way to reach a colour the card never used. Each
+-- returns an array of tooltip lines, and the checks read the same tables the window hands over
+function Editor.toolTip(name)
+	local text = TOOL_TIP[name]
+	if not text then
+		return nil
+	end
+	return { TOOL_LABEL[name] .. ": " .. text }
+end
+
+function Editor.sizeTip(size)
+	return { string.format("resize the card to %d x %d, keeping the pixels that still fit",
+		size, size) }
+end
+
+function Editor.swatchTip(index)
+	local color = colors[index]
+	if not color then
+		return nil
+	end
+	return {
+		string.format("colour %d: %d, %d, %d", index, color[1], color[2], color[3]),
+		"click to draw with this colour",
+	}
+end
+
+local BUTTON_TIP = {
+	undo = "take back the last change, up to 24 of them",
+	clear = "paint every pixel empty, which undo can bring back",
+	add = "add the next colour from the box that this card does not have yet",
+	save = "store this card as your PhotoFinger, which is what a peer then receives",
+}
+
+function Editor.buttonTip(kind)
+	local text = BUTTON_TIP[kind]
+	if not text then
+		return nil
+	end
+	return { text }
+end
+
+function Editor.swatchMarkShown(index)
+	local button = swatches and swatches[index]
+	return button ~= nil and button.mark ~= nil and button.mark:IsShown() == true
+end
+
+-- the next colour the card does not have yet, taken from the crayon box in the order the box lists
+-- them. This is the seam a colour picker would use later, and it refuses honestly when the box is
+-- empty of new colours or the palette is full
+function Editor.addNextColour()
+	if not working then
+		return nil, "there is no card to add a colour to"
+	end
+	if #colors >= MAX_PALETTE then
+		return nil, "the palette already holds " .. MAX_PALETTE .. " colours"
+	end
+	for _, crayon in ipairs(CRAYONS) do
+		local haveIt = false
+		for _, have in ipairs(colors) do
+			if have[1] == crayon[1] and have[2] == crayon[2] and have[3] == crayon[3] then
+				haveIt = true
+				break
+			end
+		end
+		if not haveIt then
+			local index, why = Editor.addColour(crayon[1], crayon[2], crayon[3])
+			if index then
+				return index, why
+			end
+			return nil, why
+		end
+	end
+	return nil, "every colour in the box is already in the palette"
+end
+
+-- what the status line says and what the tooltip adds: the checks read this instead of the
+-- FontString, because the client lays the text out and a check must not depend on that
+function Editor.infoText()
+	return infoShort, infoDetail
+end
+
+-- which route the description box took: the template is what gives it a font, a caret and
+-- click-to-focus, and a client without the name falls back to a bare box
+function Editor.editRoute()
+	return editRoute
+end
+
+-- the details are held in a tooltip, so every call is contained: a hover nicety must never be the
+-- thing that raises while the user is pointing at their own window
+function Editor.hoverOn(b, api, lines)
+	local tip
+	if api then
+		tip = api.GameTooltip
+	else
+		tip = _G.GameTooltip
+	end
+	local held = lines or infoDetail
+	if type(b) ~= "table" or type(tip) ~= "table" or type(tip.SetOwner) ~= "function"
+		or type(tip.AddLine) ~= "function" or type(tip.Show) ~= "function"
+		or type(held) ~= "table" or #held == 0 then
+		return false
+	end
+	local ok, err = pcall(function()
+		tip:SetOwner(b, "ANCHOR_NONE")
+		tip:SetPoint("BOTTOMLEFT", b, "TOPLEFT")
+		for _, line in ipairs(held) do
+			tip:AddLine(line, 1, 1, 1, false)
+		end
+		tip:Show()
+	end)
+	if not ok then
+		return false, err
+	end
+	return true
+end
+
+function Editor.hoverOff(api)
+	local tip
+	if api then
+		tip = api.GameTooltip
+	else
+		tip = _G.GameTooltip
+	end
+	if type(tip) ~= "table" or type(tip.Hide) ~= "function" then
+		return false
+	end
+	return pcall(tip.Hide, tip) == true
 end
 
 function Editor.image()
@@ -1047,7 +1354,10 @@ function Editor.commit()
 	if not saved then
 		return nil, saveError
 	end
-	resetHistory()
+	-- saving does not end the editing session: the undo history survives Save, so a user who saves
+	-- and then decides the last stroke was wrong can still take it back. The history belongs to the
+	-- window, not to the save, and reset() and open() clear it
+	edited = false
 	local sum = ns.Image.checksumHex(working)
 	ns.Util.Printf("your PhotoFinger is saved: %s, %s, about %d characters to paste.",
 		ns.Image.describe(working), sum, Editor.estimate() or 0)
@@ -1140,7 +1450,7 @@ local WANTED = {
 		"EnableMouse", "EnableMouseWheel", "RegisterForClicks", "SetScript", "CreateTexture",
 		"SetSize", "SetPoint" },
 	planBox = { "SetText", "GetText", "SetMaxLetters", "GetMaxLetters", "SetAutoFocus",
-		"SetFrameLevel", "SetPoint", "SetHeight", "SetScript" },
+		"SetFocus", "SetFrameLevel", "SetPoint", "SetHeight", "SetScript" },
 	button = { "SetSize", "SetPoint", "ClearAllPoints", "SetText", "SetScript", "SetEnabled",
 		"Show", "Hide", "IsShown", "CreateTexture" },
 }
@@ -1172,10 +1482,10 @@ ns.RegisterCommand("editor", "report the editor window and the painting surface"
 		tostring(tool), selected or 0, #colors, zoom or 0, #history, tostring(edited))
 	local ready, why = Editor.available()
 	local offsetX, offsetY = Editor.pointer()
-	ns.Util.Printf("painting %s, pointer %s, description box %s, letters %s.",
+	ns.Util.Printf("painting %s, pointer %s, description box %s via %s, letters %s.",
 		tostring(ready or why),
 		type(offsetX) == "number" and string.format("%.1f, %.1f", offsetX, offsetY) or "none",
-		tostring(planBox ~= nil), tostring(Editor.letterLimit()))
+		tostring(planBox ~= nil), tostring(Editor.editRoute()), tostring(Editor.letterLimit()))
 	ns.Util.Printf("window %d x %d, minimum width %d, header row %d, swatch row %d.",
 		frame and math.floor(frame:GetWidth()) or 0, frame and math.floor(frame:GetHeight()) or 0,
 		MIN_WIDTH, HEADER_WIDTH, SWATCH_WIDTH)
@@ -1321,6 +1631,18 @@ function Editor.runChecks(check)
 		and not Editor.markShown("pencil") and not Editor.markShown("erase")
 		and Editor.setTool("pencil") == true and Editor.markShown("pencil")
 		and not Editor.markShown("fill"), "the mark does not follow the tool")
+	check("editor/only the selected colour keeps its swatch marker",
+		Editor.setColour(2) == true and Editor.swatchMarkShown(2)
+		and Editor.setColour(5) == true and Editor.swatchMarkShown(5)
+		and not Editor.swatchMarkShown(2) and Editor.setColour(1) == true
+		and Editor.swatchMarkShown(1) and not Editor.swatchMarkShown(5),
+		"a marker stayed up after the selection moved on")
+	local boxFull, boxWhy = Editor.addNextColour()
+	check("editor/a card that already holds every crayon says so", boxFull == nil,
+		"added " .. tostring(boxFull))
+	check("editor/a full palette refuses the next crayon by name",
+		tostring(boxWhy):find("32 colours", 1, true) ~= nil
+		or tostring(boxWhy):find("every colour", 1, true) ~= nil, tostring(boxWhy))
 	check("editor/colour indexes are validated",
 		Editor.setColour(1) == true and Editor.setColour(0) == nil
 		and Editor.setColour(#Editor.palette() + 1) == nil, "accepted a colour that is not there")
@@ -1342,6 +1664,10 @@ function Editor.runChecks(check)
 		bytes == 4 + 3 * #Editor.palette() + 32 * 32, tostring(bytes))
 	check("editor/no card means no cost", Editor.estimate(nil) ~= nil, "counted nothing")
 
+	-- the undo drain further up emptied the history, so paint once more: otherwise this check
+	-- cannot tell "Save kept the history" from "there was never anything to keep"
+	Editor.setTool("pencil")
+	local stroke = Editor.paint(5, 5)
 	local saved = muted(Editor.commit)
 	check("editor/Save writes the profile", type(saved) == "string", tostring(saved))
 	local stored = ns.Store.profileImage()
@@ -1349,6 +1675,9 @@ function Editor.runChecks(check)
 		stored ~= nil and ns.Image.checksumHex(stored) == ns.Image.checksumHex(Editor.image()),
 		"a different card")
 	check("editor/saving clears the edited flag", Editor.dirty() == false, "still edited")
+	check("editor/saving keeps the undo history, because the window owns it",
+		Editor.canUndo() == true,
+		"the history was empty after Save, stroke " .. tostring(stroke))
 	Editor.setZoom(0)
 	local lowZoom = Editor.zoom()
 	Editor.setZoom(99)
@@ -1452,6 +1781,102 @@ function Editor.runChecks(check)
 		Editor.paintAt({}, cursor) == nil and Editor.pointer(cursor, {}) == nil,
 		"answered anyway")
 
+	-- transparency has to look empty rather than black, which is what the Erase tool was mistaken
+	-- for in game: the card area sits on a checkerboard whose cells follow the card
+	local cells, pool = Editor.checkerCells()
+	check("editor/the empty part of the card sits on a checkerboard, not on black",
+		cells > 0 and cells <= 64 and pool >= cells, cells .. " cells, " .. pool .. " made")
+
+	-- the line and the tooltip: the line has to stay readable at every card size and the detail
+	-- waits on hover. advanced is pinned and put back, because a suite must not leave the user's
+	-- development mode changed
+	local advancedWas = ns.advanced()
+	ns.Store.setSetting("advanced", false)
+	local short, detail = Editor.infoText()
+	local hasCost = false
+	for _, line in ipairs(detail) do
+		if line:find("paste cost", 1, true) then
+			hasCost = true
+		end
+	end
+	check("editor/the status line stays short",
+		short:find("runs") == nil and short:find("checksum") == nil
+		and short:find("characters") ~= nil, short)
+	check("editor/the tooltip carries what the line left out", hasCost, #detail .. " lines")
+
+	ns.Store.setSetting("advanced", true)
+	Editor.refresh()
+	local advancedShort, advancedDetail = Editor.infoText()
+	local hasRuns, hasSum = false, false
+	for _, line in ipairs(advancedDetail) do
+		if line:find("runs", 1, true) then
+			hasRuns = true
+		end
+		if line:find("checksum", 1, true) then
+			hasSum = true
+		end
+	end
+	check("editor/advanced mode puts the developing numbers in the tooltip",
+		hasRuns and hasSum and advancedShort == short, #advancedDetail .. " lines")
+	ns.Store.setSetting("advanced", advancedWas)
+	check("editor/the suite puts the development mode back",
+		ns.advanced() == advancedWas, tostring(ns.advanced()))
+
+	local tipLines, tipShown, tipHidden = {}, false, false
+	local tip = {
+		SetOwner = function() end,
+		SetPoint = function() end,
+		AddLine = function(_, text)
+			tipLines[#tipLines + 1] = text
+		end,
+		Show = function()
+			tipShown = true
+		end,
+		Hide = function()
+			tipHidden = true
+		end,
+	}
+	local hovered, hoverWhy = Editor.hoverOn(Editor.infoButton(), { GameTooltip = tip })
+	local _, heldDetail = Editor.infoText()
+	check("editor/hovering the status line shows the details",
+		hovered == true and #tipLines >= #heldDetail and tipShown == true, tostring(hoverWhy))
+	check("editor/leaving the status line hides the tooltip",
+		Editor.hoverOff({ GameTooltip = tip }) == true and tipHidden == true, "still shown")
+	check("editor/a tooltip the caller did not hand over is refused, not drawn on the user's own",
+		Editor.hoverOn(Editor.infoButton(), {}) == false and Editor.hoverOff({}) == false,
+		"used one anyway")
+
+	-- every control has to say what its click would do: the tools look identical and the Add colour
+	-- button is the only way to a colour the card never used, so a user asking what something is for
+	-- is asking the tooltip
+	local tipGaps = {}
+	for _, toolName in ipairs(TOOLS) do
+		if not Editor.toolTip(toolName) then
+			tipGaps[#tipGaps + 1] = "tool " .. toolName
+		end
+	end
+	for _, tipKind in ipairs({ "undo", "clear", "add", "save" }) do
+		if not Editor.buttonTip(tipKind) then
+			tipGaps[#tipGaps + 1] = tipKind
+		end
+	end
+	if not Editor.swatchTip(1) or not Editor.sizeTip(32) then
+		tipGaps[#tipGaps + 1] = "swatch or size"
+	end
+	check("editor/every control says what its click would do", #tipGaps == 0,
+		table.concat(tipGaps, "  "))
+	check("editor/the controls answer the mouse with hover scripts",
+		type(toolButtons.pencil:GetScript("OnEnter")) == "function"
+		and type(toolButtons.pencil:GetScript("OnLeave")) == "function"
+		and type(addButton:GetScript("OnEnter")) == "function"
+		and type(commitButton:GetScript("OnEnter")) == "function"
+		and type(infoButton:GetScript("OnEnter")) == "function"
+		and (swatches[1] == nil or type(swatches[1]:GetScript("OnEnter")) == "function"),
+		"one of the controls has no hover")
+	check("editor/the erase tooltip says empty rather than black",
+		tostring((Editor.toolTip("erase") or {})[1] or ""):find("empty", 1, true) ~= nil,
+		tostring((Editor.toolTip("erase") or {})[1]))
+
 	Editor.close()
 	check("editor/closing hides the window", Editor.isOpen() == false, "still open")
 	check("editor/closing again is harmless", Editor.close() == true, "not a window")
@@ -1464,6 +1889,18 @@ function Editor.runChecks(check)
 		ns.Image.checksumHex(Editor.image()) == ns.Image.checksumHex(ns.Store.profileImage()),
 		"a different card")
 	check("editor/an opened card brings its own palette", #Editor.palette() > 0, #Editor.palette())
+
+	-- the Add colour button is how a user reaches a colour the card never used, so the question is
+	-- asked against a card with a deliberately small palette: a blank card already holds the whole
+	-- crayon box and refuses, which is the other check
+	local smallCard = Editor.open(ns.Image.quantize(ns.Image.testCard(32, 32), "pal8", 8))
+	local smallPalette = #Editor.palette()
+	local roomIndex, roomCount = Editor.addNextColour()
+	check("editor/a card with room can take a colour it never used",
+		smallCard == true and smallPalette < Editor.MAX_PALETTE
+		and type(roomIndex) == "number" and roomCount == smallPalette + 1
+		and #Editor.palette() == smallPalette + 1,
+		smallPalette .. " colours, added " .. tostring(roomIndex) .. " (" .. tostring(roomCount) .. ")")
 
 	check("editor/a size opens a blank card of that size",
 		Editor.open(64) == true and Editor.size() == 64, tostring(Editor.size()))

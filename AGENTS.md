@@ -222,8 +222,8 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **583 passed, 0 failed.** The first in game look found three things only the user could
-  see:
+  Offline: **599 passed, 0 failed.** Two in game looks have been answered, and each found
+  things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
     arithmetic - `Editor.HEADER_WIDTH` (three size buttons + three tool buttons),
@@ -277,11 +277,43 @@ Read it before continuing.
   The suite also asks the whole `WANTED` question list against the real widgets **before** it
   calls any of them, so a client that lacks a method reports one labelled failure naming every
   missing name instead of dying part way through the rest of the checks.
+  - **The second in game look (599 passed) found what only a user holding the mouse finds.**
+    - **Every swatch the user had clicked stayed solid white.** The selection marker was a full
+      size quad on a layer **above** the colour face, set up once and `Show`n on selection but never
+      `Hide`n when the selection moved on, so clicking six colours turned six swatches into white
+      boxes and the palette looked empty. The marker is now a quad **under** the face with the face
+      inset, which makes it a ring, and `paintFace` hides it whenever the swatch is not the selected
+      one; `Editor.swatchMarkShown(index)` is the check that pins both halves.
+    - **The description box could not be typed into.** A templateless `EditBox` has no font, no
+      caret and no click-to-focus, so the text and the `27/512` counter were visible but the box was
+      inert. `InputBoxTemplate` is the name Sushi 3.2 (`classes/edits/Box.lua`) and AllTheThings
+      build edit fields with on this client, `CreateFrame` **raises** for a name the client does not
+      know, so the attempt is contained, and `Editor.editRoute()` reports which route the window
+      took (`/pf editor` prints it). `SetFocus` is gated on the method and wired to `OnClick`.
+    - **`Erase` looked like a black brush**, because an empty pixel draws nothing over the dark
+      window. The card area now sits on a checkerboard (`paintChecker`), the convention for "nothing
+      here", pooled separately from the run textures with the cells following the card, which keeps
+      the cost at `CHECK_CELLS` squared quads whatever the picture or the zoom is.
+    - **Nothing said what a control does.** The three tools look identical, and the palette comes
+      from the card, so a colour the card never used was unreachable. `attachHover` puts an
+      `OnEnter`/`OnLeave` tooltip on the tools, the sizes, the swatches, Undo, Clear, Save and the
+      new **Add colour** button, which takes the next colour from the crayon box that the card does
+      not have (`Editor.addNextColour`) and refuses by name when the box or the palette is full. The
+      tooltip text is read from the same tables the checks assert (`Editor.toolTip`, `sizeTip`,
+      `swatchTip`, `buttonTip`).
+    - **Save emptied the undo buffer.** The history belongs to the window, not to the save, so
+      `commit` now only clears the edited flag; `open` and `reset` clear the history. A check paints
+      once before committing, because the suite drains the history earlier and could otherwise pass
+      on an empty history.
+    - **The status line was too long to read.** It now says the card, the colour count, the zoom and
+      the paste cost; the run/texture counts, the checksum and the undo depth moved into the tooltip
+      over it, and the development-only numbers stay behind `advanced` there as they do everywhere
+      else. The suite pins `advanced`, checks both variants and puts it back.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
-  plus `GetEffectiveScale`/`GetLeft`/`GetBottom` (documented, widely used, **not yet printed by a
-  probe on 12.1.5**), and the `EditBox`, built without a template because no edit box template
-  name has been probed - its multiline paste behaviour is unknown. The PF1 **paste import** is the
-  next increment in the same window.
+  plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
+  user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
+  - and the multiline `EditBox` paste behaviour, which the template should now make possible. The PF1
+  **paste import** is the next increment in the same window.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -396,7 +428,9 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
   `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
   `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
-  `planGauge()` `letterLimit()` `markShown(name)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
+  `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)`
+  `addNextColour()` `infoText()` `editRoute()` `checkerCells()` `hoverOn(b, api, lines)`
+  `hoverOff(api)` `toolTip(name)` `sizeTip(size)` `swatchTip(index)` `buttonTip(kind)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
   `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
   `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
   paints pal8
@@ -1344,6 +1378,34 @@ Each of these cost a run.
   luarocks to install one, so the scan has to ask: **is this name declared twice inside the same
   enclosing function, and is every declared name used?** - not merely "is it used somewhere in the
   file". Rename the later one, or use `_` when the value is deliberately dropped.
+- **A quad drawn as a selection marker is a claim about layering and about cleanup.** The editor's
+  swatch marker sat on a layer **above** the colour face and was only ever `Show`n, so every swatch
+  the user had clicked stayed a solid white box and the palette looked empty. Draw the marker
+  **under** the face and inset the face, which makes it a ring, and `Hide` it on every state change
+  that does not select it; the harness does no layout, so the check has to be `IsShown` on both the
+  selected and the unselected control.
+- **A widget created without its template is a different widget.** An `EditBox` with no template has
+  no font, no caret and no click-to-focus: the text and the byte counter were visible as our own
+  FontStrings while the box itself was inert. `InputBoxTemplate` is the name the addons that run on
+  this client use (Sushi 3.2 `classes/edits/Box.lua`, AllTheThings' settings), `CreateFrame` **raises**
+  for a template the client does not know, so the attempt is contained and the route taken is
+  reported (`Editor.editRoute()`, printed by `/pf editor`).
+- **"Draw nothing for transparent" is wrong for an editor.** Over a dark window an empty pixel is
+  indistinguishable from a black brush, which is how the Erase tool was read. An editing surface
+  needs the checkerboard convention underneath it, and its cells must follow the **card** rather
+  than the zoom so the cost stays bounded (`CHECK_CELLS` squared quads) whatever the picture is.
+- **A control that looks like every other control has to say what it does.** Three identical looking
+  tool buttons, a colour row that only contains colours the card already uses, and a byte counter
+  with no explanation all cost the user questions. `attachHover` on each control, with the text
+  coming from the same tables the checks assert, is the whole fix; a hover handler is contained,
+  because a tooltip must never be what raises over the user's own window.
+- **An undo buffer belongs to the window, not to the save.** Clearing it in `commit` cost the user
+  the ability to take a stroke back after saving, and the suite passed because it drains the history
+  in an earlier check and then had nothing to lose. A check that asserts "the history survived"
+  must create something to lose first.
+- **A `local function` referenced by an earlier `local function` is a nil global read in game.** A
+  helper declared after the builder that calls it compiles, and resolves to the global environment at
+  call time. Declare helpers above the first user, or forward declare the name.
 - **Undo is a snapshot taken before the change.** The editor pushed its copy of the card after
   the edit, so undo restored the state the user had just made and every later state derived from
   that history was shifted once - which is why two unrelated checks (a resize and a Clear undo)
@@ -1463,21 +1525,28 @@ thing the menu item does. A pet, a creature or a hostile player must add **no** 
 `/pf inspect` reports whether the close button was found or the corner fallback was used. The
 selftest never opens the inspect window, so this is a look, not a check - it is also how the
 button's anchor gets settled, as it did for the other two windows.
-For the editor: `/pf edit` (or `/pf edit 64`) opens the painter. Expect a header band, the card,
-a swatch row under it, and a footer band with Undo, Clear, the description box, the cost line and
-Save - **no control on the picture and no control outside the window**. Click the card and the
-pixel under the cursor must change; right click erases; the wheel zooms; the size buttons resize
-and keep what still fits; Undo, Clear and Save must work from the buttons (Save reports the
-checksum in chat, and `/pf view me` shows the same card). Type a description with accents, Cyrillic
-or an emoji and it must stay whole, fold a new line into a space, and stop at 512 **bytes** with the
-counter turning red past the limit. The active tool button carries an **amber tint** - the client does
-not give a plain `Button` a checked state, so that tint is the selection indicator. `/pf editor` (development) prints the card, the tool, the
-palette size, the window width against `MIN_WIDTH`, and **which client method a real widget did not
-answer**: if the click route is missing, the line names which of `GetCursorPosition`,
-`GetEffectiveScale`, `GetLeft` or `GetBottom` the client did not answer, and that is the probe the
-second in game look has to settle. The selftest opens and closes the editor, clicks every control
-it created and puts the profile back, so it leaves nothing on screen and does not print a save line
-- and it must leave nothing on screen **even when one of its own checks raises**.
+For the editor: `/pf edit` (or `/pf edit 64`) opens the painter. Expect a header band, the card on a
+**checkerboard** (empty means empty, not black), a swatch row under it in which **every swatch shows
+its own colour** and only the selected one carries the amber ring, and a footer band with Undo,
+Clear, **Add colour**, the description box, the cost line and Save - **no control on the picture and
+no control outside the window**. Click the card and the pixel under the cursor must change; right
+click and the Erase tool must clear it to the checkerboard; the wheel zooms; the size buttons resize
+and keep what still fits; Undo, Clear, Add colour and Save must work from the buttons (Save reports
+the checksum in chat, and `/pf view me` shows the same card) - and **Undo must still work after
+Save**, because the history belongs to the window. Hovering a tool, a size, a swatch, Undo, Clear,
+Add colour, Save or the status line must say what it does or what the rest of the status line holds;
+the erase line must read "empty", not "black". **Click into the description box and type**: the box
+has to take focus, show a caret and accept text, and `Editor.editRoute()` (printed by `/pf editor`)
+names whether the client gave us `InputBoxTemplate` or the bare fallback. Type a description with
+accents, Cyrillic or an emoji and it must stay whole, fold a new line into a space, and stop at 512
+**bytes** with the counter turning red past the limit. `/pf editor` (development) prints the card,
+the tool, the palette size, the window width against `MIN_WIDTH`, the description box route, and
+**which client method a real widget did not answer**: if the click route is missing, the line names
+which of `GetCursorPosition`, `GetEffectiveScale`, `GetLeft` or `GetBottom` the client did not answer
+- the pencil painting where the user clicked is evidence they work, but no probe has printed them.
+The selftest opens and closes the editor, clicks every control it created and puts the profile back,
+so it leaves nothing on screen and does not print a save line - and it must leave nothing on screen
+**even when one of its own checks raises**.
 Run LibCompress' own `/lctest` before touching anything above phase 0.
 
 Each `/pf inject` scenario clears the synthetic peer's received entry before it runs, and
@@ -1498,7 +1567,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `583 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `599 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1521,7 +1590,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(583 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(599 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`. Its **first in game look has been answered**: the toolbar was too
 wide for the frame (Clear hung outside the window) and a raise inside the editor suite left the
 window on screen; both are fixed - the window width is computed from the row arithmetic and pinned
