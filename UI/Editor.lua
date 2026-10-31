@@ -895,7 +895,12 @@ local function build()
 		end)
 	end
 	if editRoute == "bare" and type(planBox.SetFontObject) == "function" then
-		planBox:SetFontObject(GameFontHighlightSmall or GameFontHighlight)
+		-- a bare EditBox has no font of its own, and the two named fonts are read through _G
+		-- because .luacheckrc lists client globals by name: a client without them keeps the fallback
+		local font = _G.GameFontHighlightSmall or _G.GameFontHighlight
+		if font then
+			planBox:SetFontObject(font)
+		end
 	end
 	planBox:SetScript("OnEnterPressed", function()
 		local saved, why = Editor.commit()

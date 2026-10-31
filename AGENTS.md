@@ -1378,6 +1378,13 @@ Each of these cost a run.
   luarocks to install one, so the scan has to ask: **is this name declared twice inside the same
   enclosing function, and is every declared name used?** - not merely "is it used somewhere in the
   file". Rename the later one, or use `_` when the value is deliberately dropped.
+- **A client global that `.luacheckrc` does not name fails the build as `accessing undefined
+  variable`.** That file lists by name every WoW global the add-on may touch, so
+  `planBox:SetFontObject(GameFontHighlightSmall or GameFontHighlight)` printed two warnings while
+  `luac -p`, the harness and the game were all quiet about it. Either add the name to that list -
+  which is a claim that the client has it, and the same evidence rule as the shim allowlist applies -
+  or read it through `_G.<name>` and skip the call when the client answers nil, which is what the
+  bare `EditBox` font fallback in `UI/Editor.lua` now does.
 - **A quad drawn as a selection marker is a claim about layering and about cleanup.** The editor's
   swatch marker sat on a layer **above** the colour face and was only ever `Show`n, so every swatch
   the user had clicked stayed a solid white box and the palette looked empty. Draw the marker
