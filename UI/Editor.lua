@@ -1807,6 +1807,14 @@ local function muted(body)
 end
 
 function Editor.runChecks(check)
+	-- the suite paints and saves, so it works on a card it owns: the profile a person has stored is
+	-- whatever their last /pf testcard or /pf edit left behind, possibly a truecolor card the tools
+	-- refuse, and the checks below need a paletted one. The selfTest wrapper puts the real profile
+	-- back by identity whether or not these checks raise
+	local pinned, pinError = ns.Store.setProfile(
+		ns.Image.quantize(ns.Image.testCard(32, 32), "pal8"), "editor suite")
+	check("editor/the suite pins the profile it paints into", pinned ~= nil, tostring(pinError))
+
 	check("editor/there is no window before it is opened", Editor.isOpen() == false, "open")
 	local opened = Editor.open(false)
 	check("editor/a blank card opens the window", opened == true and Editor.isOpen() == true,
@@ -2018,7 +2026,7 @@ function Editor.runChecks(check)
 	-- the undo drain further up emptied the history, so paint once more: otherwise this check
 	-- cannot tell "Save kept the history" from "there was never anything to keep"
 	Editor.setTool("pencil")
-	local stroke = Editor.paint(5, 5)
+	local stroke, strokeWhy = Editor.paint(5, 5)
 	local saved = muted(Editor.commit)
 	check("editor/Save writes the profile", type(saved) == "string", tostring(saved))
 	local stored = ns.Store.profileImage()
@@ -2026,7 +2034,11 @@ function Editor.runChecks(check)
 	check("editor/the stored card is the card that was painted",
 		stored ~= nil and windowCard ~= nil
 		and ns.Image.checksumHex(stored) == ns.Image.checksumHex(windowCard),
-		"a different card, unused in the window " .. tostring(windowUnused))
+		"in the window " .. ns.Image.describe(Editor.image()) .. ", stroke "
+		.. tostring(stroke) .. " (" .. tostring(strokeWhy) .. "), "
+		.. tostring(windowUnused) .. " colors unused, against stored "
+		.. (stored and (ns.Image.describe(stored) .. " sum " .. ns.Image.checksumHex(stored))
+			or "nothing"))
 	check("editor/saving clears the edited flag", Editor.dirty() == false, "still edited")
 	check("editor/saving keeps the undo history, because the window owns it",
 		Editor.canUndo() == true,
@@ -2239,9 +2251,14 @@ function Editor.runChecks(check)
 	local fromProfile = Editor.open()
 	check("editor/the stored card can be opened again",
 		fromProfile == true and Editor.size() == 32, tostring(Editor.size()))
+	local reopened = Editor.image()
+	local onDisk = ns.Store.profileImage()
 	check("editor/the opened card is the stored card",
-		ns.Image.checksumHex(Editor.image()) == ns.Image.checksumHex(ns.Store.profileImage()),
-		"a different card")
+		ns.Image.checksumHex(reopened) == ns.Image.checksumHex(onDisk),
+		"opened " .. ns.Image.describe(reopened) .. " sum "
+		.. ns.Image.checksumHex(reopened) .. " against stored "
+		.. (onDisk and (ns.Image.describe(onDisk) .. " sum " .. ns.Image.checksumHex(onDisk))
+			or "nothing"))
 	check("editor/an opened card brings its own palette", #Editor.palette() > 0, #Editor.palette())
 
 	-- the Add color button is how a user reaches a color the card never used, so the question is

@@ -222,7 +222,7 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **657 passed, 0 failed.** Two in game looks have been answered and a
+  Offline: **658 passed, 0 failed.** Two in game looks have been answered and a
   third round of the same window is done offline; each look found things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -368,6 +368,24 @@ Read it before continuing.
     refused by name, and the store suite drives the registered handler (`ns.Commands.testcard.handler`)
     with `Util.Printf`/`Print`/`Errorf` muted and put back **by identity**, because the user reads what
     a suite prints.
+  - **Fifth round: the ladder was seen in game, and it works, but the swatch row is the wrong
+    abstraction.** Confirmed by the user: the truecolor card shows in the window, the refusal arrives
+    in chat, **Reduce** steps truecolor to 8-bit with a chat line that says nothing was lost and then
+    to 4-bit, the added swatch is drawn with a ring the user liked, `<` and `>` page the row, and the
+    16th queued color converts a 4-bit card to 8-bit in front of them. What they objected to is the
+    model: the row is the **palette** today, so a swatch the user never paints with widens the card
+    and changes its format, and after an undo back to truecolor the row still offers colors that
+    cannot be painted with. Their rule is that the row should hold **color options seeded by the card**,
+    and that a card should only change format when a color is **actually painted** and does not fit.
+    That is the right model and it is the next increment: `colors` becomes the option list, the card's
+    palette becomes what the pixels reference, `indexForColour` stops widening, and the paint path is
+    what adds a palette entry (widening pal4 to pal8 only then). Two facts the user asked about: the
+    ceiling they hit at 28 colors is `CRAYONS`, which holds 24 colors, four of which the card already
+    used - `MAX_PALETTE` 32 is the editor's cap and the wire allows 255 for 8-bit - and their
+    "pal4 should hold 16" is answered by index 0 being transparent, which they accepted and which
+    also opens the idea of drawing transparency later. They also asked for the **color picker** on `+`
+    and for the ability to **change the color a swatch stands for**, and agreed to leave truecolor
+    painting out for now.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
   user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
@@ -1270,8 +1288,17 @@ Each of these cost a run.
   development mode on, the baseline already had the checksum, the check failed in game with two
   identical strings, and the suite left development mode switched off - state damage the user
   notices. Pin the setting, restore it, and assert the restore. The same applies to any check
-  whose assertion is a length compare between two variants: compare for the thing that is
-  supposed to appear, or a broken baseline looks like a pass.
+   whose assertion is a length compare between two variants: compare for the thing that is
+   supposed to appear, or a broken baseline looks like a pass.
+- **Pin the persisted record, not only the settings.** The editor suite paints into the profile and
+  compares what it gets back, so it inherits whatever the person's last `/pf testcard` or `/pf edit`
+  left there: with a truecolor card in their SavedVariables two of its checks failed in game while the
+  harness, which stores an 8-bit card at start-up, printed 0 failed. `runChecks` now stores the card
+  it owns before it starts and the `selfTest` wrapper restores the real profile by identity. The same
+  failure surfaced as the detail `"a different card"`, which cannot tell "the paint was refused" from
+  "the stored card decoded to nil" - a detail that cannot separate the causes costs a round trip to the
+  user to find out, so both checks now print the window card (`describe`), the stored card or
+  `stored nothing`, the sums, and the refusal reason of the paint they performed.
 - A check that reads a **harness-only field off a client global** passes offline and
   raises in game: the options suite asked for `#Settings.registered`, a recording table the
   shim hangs off the real `Settings` namespace, and got `attempt to get length of field
@@ -1728,7 +1755,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `657 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `658 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1751,7 +1778,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(657 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(658 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`; the third round made the swatch row **one row** that pages with
 `<` and `>`, turned *Add colour* into a bare `+`, and made Save store the card with **only the colors
 it uses** (`Image.defragment`). The **fourth round** is the color ladder the user asked for: opening a
