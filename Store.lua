@@ -116,6 +116,15 @@ function Store.setProfile(img, desc)
 	if not encoded then
 		return nil, encodeError
 	end
+	-- the record is read back before it replaces the profile: a card that cannot be decoded from
+	-- what was just written is not a saved PhotoFinger, and saying so now is worth more than a
+	-- broken profile at the next login. The codec that gets chosen depends on the payload, and the
+	-- zlib family only runs on a client that has C_EncodingUtil, so this is the check that cannot
+	-- be made offline
+	local back, backError = Store.decode(encoded)
+	if not back then
+		return nil, "the record just written does not read back: " .. tostring(backError)
+	end
 	Store.init().profile = encoded
 	return encoded
 end
@@ -312,6 +321,29 @@ function Store.selfTest(check)
 			check("store keeps the checksum", profile.sum == ns.Codec.ChecksumHex(before), tostring(profile.sum))
 			check("stored profile is printable text", ns.Util.PrintableOnly(stored.image), "binary in SavedVariables")
 		end
+
+		-- the shape the editor saves: a 32x32 8-bit card whose palette is mostly unused colors. The
+		-- codec and prefilter LibCompress picks depends on the payload, and the zlib family only runs
+		-- where C_EncodingUtil exists, so a payload like this one can only be proven in game. This is
+		-- the check that names it as a store failure when it is not
+		local wide = ns.Image.new(32, 32, "pal8")
+		local widePalette = {}
+		for wideEntry = 1, 32 do
+			widePalette[wideEntry] = {
+				(wideEntry * 8) % 256, (255 - wideEntry * 4) % 256, (wideEntry * 12) % 256,
+			}
+		end
+		ns.Image.setPalette(wide, widePalette)
+		ns.Image.setIndex(wide, 133, 7)
+		local wideRecord, wideWhy = Store.setProfile(wide, "wide")
+		local wideBack, wideNote = nil, wideWhy
+		if wideRecord then
+			wideBack, wideNote = Store.decode(wideRecord)
+		end
+		check("store/a 32x32 8-bit card with mostly unused colors reads back",
+			wideRecord ~= nil and wideBack ~= nil
+			and ns.Image.serialize(wide) == ns.Image.serialize(wideBack),
+			tostring(wideNote))
 
 		local tampered = { w = 16, h = 16, fmt = "pal8", image = Store.profile().image, sum = "00000000" }
 		local tamperedImage, tamperedError = Store.decode(tampered)

@@ -2029,7 +2029,8 @@ function Editor.runChecks(check)
 	local stroke, strokeWhy = Editor.paint(5, 5)
 	local saved = muted(Editor.commit)
 	check("editor/Save writes the profile", type(saved) == "string", tostring(saved))
-	local stored = ns.Store.profileImage()
+	local record = ns.Store.profile()
+	local stored, storedWhy = ns.Store.decode(record)
 	local windowCard, windowUnused = ns.Image.defragment(Editor.image())
 	check("editor/the stored card is the card that was painted",
 		stored ~= nil and windowCard ~= nil
@@ -2038,7 +2039,9 @@ function Editor.runChecks(check)
 		.. tostring(stroke) .. " (" .. tostring(strokeWhy) .. "), "
 		.. tostring(windowUnused) .. " colors unused, against stored "
 		.. (stored and (ns.Image.describe(stored) .. " sum " .. ns.Image.checksumHex(stored))
-			or "nothing"))
+			or ("nothing: " .. tostring(storedWhy) .. ", record "
+				.. (record and ("image " .. #tostring(record.image) .. " bytes, sum "
+					.. tostring(record.sum)) or "absent"))))
 	check("editor/saving clears the edited flag", Editor.dirty() == false, "still edited")
 	check("editor/saving keeps the undo history, because the window owns it",
 		Editor.canUndo() == true,
@@ -2252,13 +2255,13 @@ function Editor.runChecks(check)
 	check("editor/the stored card can be opened again",
 		fromProfile == true and Editor.size() == 32, tostring(Editor.size()))
 	local reopened = Editor.image()
-	local onDisk = ns.Store.profileImage()
+	local onDisk, onDiskWhy = ns.Store.decode(ns.Store.profile())
 	check("editor/the opened card is the stored card",
-		ns.Image.checksumHex(reopened) == ns.Image.checksumHex(onDisk),
-		"opened " .. ns.Image.describe(reopened) .. " sum "
-		.. ns.Image.checksumHex(reopened) .. " against stored "
+		onDisk ~= nil and ns.Image.checksumHex(reopened) == ns.Image.checksumHex(onDisk),
+		"opened " .. ns.Image.describe(reopened) .. " sum " .. ns.Image.checksumHex(reopened)
+		.. " against stored "
 		.. (onDisk and (ns.Image.describe(onDisk) .. " sum " .. ns.Image.checksumHex(onDisk))
-			or "nothing"))
+			or ("nothing: " .. tostring(onDiskWhy))))
 	check("editor/an opened card brings its own palette", #Editor.palette() > 0, #Editor.palette())
 
 	-- the Add color button is how a user reaches a color the card never used, so the question is

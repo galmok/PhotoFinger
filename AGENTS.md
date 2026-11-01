@@ -222,7 +222,7 @@ Read it before continuing.
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
   `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **658 passed, 0 failed.** Two in game looks have been answered and a
+  Offline: **659 passed, 0 failed.** Two in game looks have been answered and a
   third round of the same window is done offline; each look found things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -386,6 +386,38 @@ Read it before continuing.
     also opens the idea of drawing transparency later. They also asked for the **color picker** on `+`
     and for the ability to **change the color a swatch stands for**, and agreed to leave truecolor
     painting out for now.
+  - **The picker entry point is known.** `ColorPickerFrame` is a table and
+    `ColorPickerFrame:SetupColorPickerAndShow(params)` is a **function** on 12.1.5; `HideColorPicker`,
+    `SetColor`, `GetColor` and `colorPickerButton` are nil. The read-back is **`GetColorRGB`**, which is
+    why a probe asking for `GetColor` answered nil. The working shape comes from the user's original
+    add-on, `C:\Users\bme\OneDrive\WoW\Photofinger\Photofinger.lua` (reference only, **do not modify**),
+    which ran on this client family:
+
+        ColorPickerFrame:SetupColorPickerAndShow({
+            r = 1, g = 0, b = 0, opacity = 1, hasOpacity = false,
+            swatchFunc = function()
+                local r, g, b = ColorPickerFrame:GetColorRGB()
+            end,
+            cancelFunc = function(previousValues)
+                -- previousValues.r / .g / .b / .a
+            end,
+        })
+
+    So the add-on's `+` opens the picker seeded with the current selection, a right click on a swatch
+    changes the color that swatch stands for, both are contained and gated on the two method names,
+    and `/pf editor` reports which of `SetupColorPickerAndShow` and `GetColorRGB` the client answers.
+  - **Sixth round: the card the editor saved did not read back in game.** The same two editor checks
+    still failed, and the detail that was written to name the cause did its job: it printed
+    `stored nothing`, which moved the search from the editor to the store. `Store.setProfile` now
+    **decodes the record it just encoded before installing it** and refuses with the reason, so a
+    profile that cannot be read back is never written - a card that cannot be decoded is a lost
+    PhotoFinger at the next login, and the failure becomes a chat line and a named check instead. A new
+    store check saves the shape the editor saves (32x32 8-bit with a 32-entry palette and one painted
+    pixel, most colors unused) and reads it back; offline that round-trips, and it is the payload that
+    exercises the codec family only the client has (`Store.encode` compresses with capability `"max"`
+    and prefilter `"auto"`, so the chosen codec depends on the data, and the zlib family needs
+    `C_EncodingUtil`). If that check fails in game, the reason is LibCompress' round trip on that
+    payload and not the editor's.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
   user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
@@ -497,7 +529,9 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
 - `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
   `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge` `forget` `order`,
   and `Store.received` (memory only, keyed by lowercased name). Entries carry their own
-  `key`, so the UI can hold an identity rather than a name.
+  `key`, so the UI can hold an identity rather than a name. `setProfile` decodes the record it
+  just encoded and refuses with the reason when it does not read back, so an unreadable profile
+  is never installed.
 - `Comm.lua` - `ns.Comm`: `receive` `request` `simulate` `allowed` `isFriend`
   `abortAll` `flushQueued` `pending` `transport` (replaceable) `stats` `capability`
   `scenarios` `limits`, plus `POLICY_DEFAULT` and `POLICIES` as the single source for the
@@ -1234,6 +1268,15 @@ Each of these cost a run.
 - `CHAT_MSG_ADDON_LOGGED` delivers `prefix, text, channel, sender` - the same first four
   arguments as `CHAT_MSG_ADDON`.
 - SavedVariables stays printable: store `EncodeLogged(Compress(...))`, not raw bytes.
+- **A record that is written but never read back is a claim about a codec the harness cannot run.**
+  `Store.encode` compresses with capability `"max"` and prefilter `"auto"`, so the codec LibCompress
+  picks depends on the payload, and the zlib family only exists where `C_EncodingUtil` does. A card
+  the editor saved therefore round-tripped offline and came back as `nil` in game, which surfaced as
+  two editor failures whose detail could only say `stored nothing`. `Store.setProfile` now decodes the
+  record it just built and refuses with the reason before replacing the profile - silently installing
+  an unreadable profile would lose the user's PhotoFinger at the next login - and the store suite saves
+  and reads the editor's own card shape (32x32 8-bit, 32-entry palette, one painted pixel) so the
+  client-only family is covered by a named check rather than by an editor symptom.
 - A **channel encoding is not a text format**. LibCompress' addon encode table escapes the bytes
   it cannot send with the control character `\001`, and the logged table escapes every non
   printable byte, which inflates binary data up to 100%. Both are correct for their channel and
@@ -1748,14 +1791,17 @@ only showed up in game.
 This file is the authoritative plan. The full original discussion is in
 `full-pf-lc.json` (UTF-16; parse with Python, do not read it whole). LibCompress
 behaviour and its release procedure are in
-`C:\Users\bme\source\repos\LibCompress\AGENTS.md` and `ReadMe.md`.
+`C:\Users\bme\source\repos\LibCompress\AGENTS.md` and `ReadMe.md`. The user's own
+pre-rewrite add-on is at `C:\Users\bme\OneDrive\WoW\Photofinger\Photofinger.lua`:
+**read only, never modify** - it is evidence for client APIs that ran on this family,
+including the color picker call quoted under the picker above.
 
 To re-establish ground truth in one command, from `Tools/`:
 
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `658 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `659 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1778,7 +1824,7 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(658 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(659 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`; the third round made the swatch row **one row** that pages with
 `<` and `>`, turned *Add colour* into a bare `+`, and made Save store the card with **only the colors
 it uses** (`Image.defragment`). The **fourth round** is the color ladder the user asked for: opening a
