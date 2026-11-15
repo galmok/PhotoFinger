@@ -10,10 +10,14 @@ local POOL_CAP = 4096
 local PADDING = 12
 local HEADER = 26
 local FOOTER = 46
+local PLAN_LINE_HEIGHT = 10
+local PLAN_MAX_ROWS = 5
 
 Viewer.MIN_ZOOM = MIN_ZOOM
 Viewer.MAX_ZOOM = MAX_ZOOM
 Viewer.POOL_CAP = POOL_CAP
+Viewer.PLAN_MAX_ROWS = PLAN_MAX_ROWS
+Viewer.PLAN_LINE_HEIGHT = PLAN_LINE_HEIGHT
 
 local frame, content, title, planLine, statusLine, zoomInButton, zoomOutButton
 local textures = {}
@@ -21,6 +25,30 @@ local poolSize = 0
 local zoom = DEFAULT_ZOOM
 local shown = nil
 local shownIndex = 0
+
+local function planForDisplay(text)
+	return ns.Util.planDecode(text or "")
+end
+
+local function planRows(text)
+	return math.min(PLAN_MAX_ROWS, math.max(1, ns.Util.planLineCount(text)))
+end
+
+local function footerHeight(rows)
+	return FOOTER + (rows - 1) * PLAN_LINE_HEIGHT
+end
+
+function Viewer.planDisplay(text)
+	return planForDisplay(text)
+end
+
+function Viewer.planRowCount(text)
+	return planRows(text)
+end
+
+function Viewer.footerHeight(text)
+	return footerHeight(planRows(text))
+end
 
 --------------------------------------------------------------------------------
 -- run length encoding
@@ -135,26 +163,26 @@ local function build()
 		Viewer.close()
 	end)
 
+	planLine = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 4)
+	planLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 4)
+	planLine:SetJustifyH("LEFT")
+	planLine:SetWordWrap(true)
+	planLine:SetHeight(PLAN_LINE_HEIGHT)
+
 	zoomOutButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	zoomOutButton:SetSize(28, 22)
-	zoomOutButton:SetPoint("BOTTOMLEFT", PADDING, PADDING + 20)
 	zoomOutButton:SetText("-")
 	zoomOutButton:SetScript("OnClick", Viewer.zoomOut)
 
 	zoomInButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	zoomInButton:SetSize(28, 22)
-	zoomInButton:SetPoint("BOTTOMLEFT", zoomOutButton, "BOTTOMRIGHT", 4, 0)
 	zoomInButton:SetText("+")
 	zoomInButton:SetScript("OnClick", Viewer.zoomIn)
 
 	statusLine = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	statusLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 22)
-
-	planLine = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 4)
-	planLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 4)
-	planLine:SetJustifyH("LEFT")
-	planLine:SetWordWrap(false)
+	statusLine:SetJustifyH("RIGHT")
+	statusLine:SetWordWrap(false)
 
 	-- the wheel zooms; paging stays on /pf next and /pf prev, because one wheel
 	-- cannot serve both without the user guessing which one it is
@@ -163,11 +191,34 @@ local function build()
 	end)
 end
 
+-- the footer band is sized from the decoded plan, so a five line card pushes the zoom buttons and
+-- the status line upward instead of writing over them
+local function relayoutFooter(text)
+	local rows = planRows(text)
+	planLine:ClearAllPoints()
+	planLine:SetPoint("BOTTOMLEFT", PADDING + 2, PADDING + 4)
+	planLine:SetPoint("BOTTOMRIGHT", -PADDING - 2, PADDING + 4)
+	if type(planLine.SetHeight) == "function" then
+		planLine:SetHeight(rows * PLAN_LINE_HEIGHT)
+	end
+	zoomOutButton:ClearAllPoints()
+	zoomOutButton:SetPoint("BOTTOMLEFT", planLine, "TOPLEFT", 0, 4)
+	zoomInButton:ClearAllPoints()
+	zoomInButton:SetPoint("BOTTOMLEFT", zoomOutButton, "BOTTOMRIGHT", 4, 0)
+	statusLine:ClearAllPoints()
+	statusLine:SetPoint("BOTTOMRIGHT", planLine, "TOPRIGHT", -2, 4)
+	return rows
+end
+
 -- The frame sizes itself to the image at the current zoom. There is no resize
 -- grip: SetResizable alone would not give one, and a resized frame would clip the
 -- content, which is anchored to the frame, not scaled with it.
-local function fit(w, h)
-	frame:SetSize(w * zoom + PADDING * 2, h * zoom + PADDING * 2 + HEADER + FOOTER)
+local function fit(w, h, rows)
+	local height = h * zoom + PADDING * 2 + HEADER + footerHeight(rows or 1)
+	frame:SetSize(w * zoom + PADDING * 2, height)
+	content:ClearAllPoints()
+	content:SetPoint("TOPLEFT", PADDING, -(PADDING + HEADER))
+	content:SetPoint("BOTTOMRIGHT", -PADDING, PADDING + footerHeight(rows or 1))
 end
 
 local function statusText(img, runCount)
@@ -246,13 +297,14 @@ function Viewer.showEntry(entry)
 		return nil, "too many runs"
 	end
 
-	fit(entry.image.w, entry.image.h)
-
 	shown = entry
 	shownIndex = Viewer.indexOf(entry)
+	local shownPlan = planForDisplay(entry.desc)
 	title:SetText(entry.name or "")
-	planLine:SetText(entry.desc or "")
+	planLine:SetText(shownPlan)
 	statusLine:SetText(statusText(entry.image, runCount))
+	local rows = relayoutFooter(entry.desc)
+	fit(entry.image.w, entry.image.h, rows)
 	refreshZoomButtons()
 
 	frame:Show()
@@ -280,7 +332,8 @@ function Viewer.setZoom(value)
 	if shown then
 		local ok, runCount = paint(shown.image)
 		if ok then
-			fit(shown.image.w, shown.image.h)
+			local rows = relayoutFooter(shown.desc)
+			fit(shown.image.w, shown.image.h, rows)
 			statusLine:SetText(statusText(shown.image, runCount))
 		end
 	end
@@ -364,9 +417,9 @@ ns.RegisterCommand("view", "show a received PhotoFinger, or your own profile", f
 		end
 		return
 	end
-	local ok, why = Viewer.show(input)
-	if not ok then
-		ns.Util.Errorf("%s", tostring(why))
+	local opened, shownWhy = Viewer.show(input)
+	if not opened then
+		ns.Util.Errorf("%s", tostring(shownWhy))
 	end
 end)
 
@@ -475,6 +528,23 @@ function Viewer.selfTest(check)
 	check("viewer/zoom clamps low", Viewer.zoom() == Viewer.MIN_ZOOM, Viewer.zoom())
 	Viewer.setZoom(999)
 	check("viewer/zoom clamps high", Viewer.zoom() == Viewer.MAX_ZOOM, Viewer.zoom())
+
+	-- a stored plan carries escaped newlines; the window decodes them, and the footer band
+	-- grows only far enough to hold the decoded text
+	check("viewer/a stored escaped newline decodes for display",
+		Viewer.planDisplay("one\\ntwo") == "one\ntwo", "|" .. Viewer.planDisplay("one\\ntwo") .. "|")
+	check("viewer/a stored plan reports its display row count",
+		Viewer.planRowCount("one\\ntwo") == 2, Viewer.planRowCount("one\\ntwo"))
+	check("viewer/an empty plan keeps one footer row",
+		Viewer.footerHeight("") == Viewer.footerHeight("one"),
+		Viewer.footerHeight("") .. " against " .. Viewer.footerHeight("one"))
+	check("viewer/a second plan row grows the footer band",
+		Viewer.footerHeight("one\\ntwo") == Viewer.footerHeight("one") + Viewer.PLAN_LINE_HEIGHT,
+		Viewer.footerHeight("one\\ntwo") .. " against " .. Viewer.footerHeight("one"))
+	check("viewer/the footer stops at PLAN_MAX_ROWS",
+		Viewer.footerHeight("a\\nb\\nc\\nd\\ne\\nf")
+			== Viewer.footerHeight("a") + (Viewer.PLAN_MAX_ROWS - 1) * Viewer.PLAN_LINE_HEIGHT,
+		Viewer.footerHeight("a\\nb\\nc\\nd\\ne\\nf"))
 
 	-- the widget path. The shim only implements the methods the add-on actually
 	-- calls, so a typo here raises instead of silently doing nothing.

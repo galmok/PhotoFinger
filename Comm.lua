@@ -339,13 +339,20 @@ end
 --------------------------------------------------------------------------------
 -- responder: answering a query
 
+local function planLine(desc)
+	if type(desc) ~= "string" then
+		return ""
+	end
+	-- one printable line, cut in bytes on a code point boundary. Newlines are already escaped in
+	-- stored plan text, but older records and other callers can still hand over a raw control byte.
+	return ns.Util.oneLine(desc, MAX_PLAN)
+end
+
 local function planPieces(desc)
-	if type(desc) ~= "string" or desc == "" then
+	local line = planLine(desc)
+	if line == "" then
 		return {}
 	end
-	-- one printable line, cut in bytes on a code point boundary, then split at the same
-	-- boundary: a piece that ends inside a UTF-8 sequence prints as a broken glyph
-	local line = ns.Util.oneLine(desc, MAX_PLAN)
 	return ns.Util.utf8Split(line, MAX_PLAN_PIECE)
 end
 
@@ -392,13 +399,19 @@ local function onQuery(sender, fields)
 	end
 
 	local pieces = planPieces(profile.desc)
+	local planLen = #planLine(profile.desc)
 
 	if fields.p == "1" then
 		if #pieces == 0 then
 			return refuse(sender, id, "unknown")
 		end
 		responses[id] = { target = sender, started = now, planOnly = true }
-		emit(sender, control("S", { "t=" .. id, "c=" .. Comm.capability, "n=" .. #pieces, "len=" .. #(profile.desc or "") }))
+		emit(sender, control("S", {
+			"t=" .. id,
+			"c=" .. Comm.capability,
+			"n=" .. #pieces,
+			"len=" .. planLen,
+		}))
 		sendPlan(sender, id, pieces)
 		return
 	end
@@ -838,7 +851,8 @@ ns.RegisterCommand("who", "list the PhotoFingers held in memory", function()
 	for _, item in ipairs(names) do
 		local entry = item.entry
 		local what = entry.image and ns.Image.describe(entry.image) or "plan only"
-		ns.Util.Printf("%-12s %s  sum %s  %s", entry.name, what, entry.sum or "-", entry.desc or "")
+		ns.Util.Printf("%-12s %s  sum %s  %s", entry.name, what, entry.sum or "-",
+			ns.Util.planDecode(entry.desc))
 	end
 end)
 
@@ -1300,6 +1314,11 @@ function Comm.selfTest(check)
 	local newlines = table.concat(planPieces("one\ntwo\tthree\r\nfour"), "")
 	check("comm/a control byte in a description is sent as a space",
 		newlines == "one two three  four", "|" .. newlines .. "|")
+	local escaped = table.concat(planPieces(ns.Util.planEncode("one\ntwo\\three")), "")
+	check("comm/an escaped newline survives as printable wire text",
+		escaped == "one\\ntwo\\\\three", "|" .. escaped .. "|")
+	check("comm/an escaped newline decodes for the viewer",
+		ns.Util.planDecode(escaped) == "one\ntwo\\three", "|" .. ns.Util.planDecode(escaped) .. "|")
 	check("comm/empty plan has no pieces", #planPieces("") == 0, "unexpected pieces")
 
 	local idA, idB = newId(), newId()

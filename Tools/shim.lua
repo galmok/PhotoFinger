@@ -216,12 +216,15 @@ local widgetMethods = {
 	SetBackdrop = true, SetMovable = true, SetResizable = true, SetResizeBounds = true,
 	SetClampedToScreen = true, SetEnabled = true, IsEnabled = true,
 	SetFrameStrata = true, SetToplevel = true, Raise = true, Lower = true,
-	EnableMouse = true, EnableMouseWheel = true, RegisterForDrag = true, RegisterForClicks = true,
+	EnableMouse = true, EnableMouseWheel = true, EnableKeyboard = true,
+	RegisterForDrag = true, RegisterForClicks = true,
 	SetScrollChild = true, GetScrollChildFrame = true,
 	SetVerticalScroll = true, GetVerticalScroll = true,
 	StartMoving = true, StopMovingOrSizing = true,
 	SetFrameLevel = true, GetFrameLevel = true,
 	SetMaxLetters = true, GetMaxLetters = true, SetAutoFocus = true, SetFocus = true,
+	ClearFocus = true, HasFocus = true,
+	SetMultiLine = true, SetAltArrowKeyMode = true, HighlightText = true, Insert = true,
 	GetEffectiveScale = true, GetLeft = true, GetBottom = true, GetRight = true, GetTop = true,
 }
 
@@ -236,8 +239,12 @@ local accessors = {
 	GetVerticalScroll = { field = "verticalScroll", default = 0 },
 	SetFrameLevel = { field = "frameLevel", default = 1 },
 	GetFrameLevel = { field = "frameLevel", default = 1 },
+	SetEnabled = { field = "enabled", default = true },
+	IsEnabled = { field = "enabled", default = true },
 	SetMaxLetters = { field = "maxLetters", default = 0 },
 	GetMaxLetters = { field = "maxLetters", default = 0 },
+	SetMultiLine = { field = "multiLine", default = false },
+	HighlightText = { field = "highlighted", default = false },
 	GetEffectiveScale = { field = "scale", default = 1 },
 	GetLeft = { field = "left", default = 0 },
 	GetBottom = { field = "bottom", default = 0 },
@@ -333,6 +340,18 @@ local function newWidget(kind)
 				return function(_, w, h) self.width, self.height = w, h end
 			elseif key == "SetScrollChild" then
 				return function(_, child) self.scrollChild = child end
+			elseif key == "Insert" then
+				return function(_, text)
+					self.text = tostring(self.text or "") .. tostring(text or "")
+				end
+			elseif key == "SetAutoFocus" then
+				return function(_, value) self.autoFocus = value end
+			elseif key == "SetFocus" then
+				return function(_) self.focused = true end
+			elseif key == "ClearFocus" then
+				return function(_) self.focused = false end
+			elseif key == "HasFocus" then
+				return function(_) return self.focused == true end
 			elseif key == "GetScrollChildFrame" then
 				return function(_) return self.scrollChild end
 			elseif key == "CreateTexture" or key == "CreateFontString" then

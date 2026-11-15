@@ -1,4 +1,4 @@
-## Interface: 11509, 20506, 120100
+## Interface: 11509, 20506, 120100, 120105, 120107
 
 ## Title: PhotoFinger
 ## Notes: Sends a small bitmap and a line of text to another player and displays it.
@@ -16,6 +16,7 @@ Libs\ChatThrottleLib\ChatThrottleLib.lua
 
 Core.lua
 Util.lua
+UI\Report.lua
 Codec.lua
 Image.lua
 Store.lua

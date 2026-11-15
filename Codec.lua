@@ -13,14 +13,121 @@ function Codec.Capability()
 	return Codec.capability
 end
 
+local function rawCompress(data, capability, filter, level)
+	local ok, compressed, compressError = pcall(lib.Compress, lib, data, capability or 1, filter, level)
+	if not ok then
+		return nil, tostring(compressed)
+	end
+	if not compressed then
+		return nil, tostring(compressError or "no compressed data")
+	end
+	return compressed
+end
+
+local function rawDecompress(data)
+	local ok, back, decompressError = pcall(lib.Decompress, lib, data)
+	if not ok then
+		return nil, tostring(back)
+	end
+	if type(back) ~= "string" then
+		return nil, tostring(decompressError or back or "no decompressed data")
+	end
+	return back
+end
+
+-- a diagnostic route for the codec probe: this bypasses the safe round trip and hands back
+-- exactly the candidate LibCompress selected for this capability and prefilter.
+function Codec.CompressRaw(data, capability, filter, level)
+	return rawCompress(data, capability, filter, level)
+end
+
+local function normalizeFilter(filter)
+	if filter == nil or filter == false or filter == 0 then
+		return "none"
+	end
+	return filter
+end
+
+local function compressionLabel(capability, filter)
+	return tostring(capability) .. ":" .. tostring(normalizeFilter(filter))
+end
+
+local function alternativeCandidates(capability, filter)
+	local originalId = compressionLabel(capability, filter)
+	local list, seen = {}, {}
+
+	local function add(capabilityChoice, filterChoice)
+		local id = compressionLabel(capabilityChoice, filterChoice)
+		if id ~= originalId and not seen[id] then
+			seen[id] = true
+			list[#list + 1] = { capability = capabilityChoice, filter = filterChoice }
+		end
+	end
+
+	add(capability, "sub")
+	add(capability, "rle")
+	add(capability, "none")
+	add(1, "none")
+	add(1, "sub")
+	add(1, "rle")
+	return list
+end
+
+local function failureReason(reasons)
+	local reason = table.concat(reasons, "; ")
+	if #reason > 512 then
+		reason = reason:sub(1, 512)
+	end
+	return "compression did not round trip: " .. reason
+end
+
 -- capability is what the receiving peer was reported to understand, never "max" on the
 -- wire. "max" is only correct when there is no peer at all, e.g. SavedVariables.
+--
+-- On 12.1.5, C_EncodingUtil can produce a raw Deflate stream it cannot read back for this exact
+-- editor payload. The direct probe proved base64 and the logged encoder are not the cause.
+-- A candidate is only accepted when this client can decompress it back to the original bytes, so
+-- a prefiltered Deflate candidate is preferred when raw Deflate is poisoned by the client API.
 function Codec.Compress(data, capability, filter, level)
-	return lib:Compress(data, capability or 1, filter, level)
+	local original, originalError = rawCompress(data, capability, filter, level)
+	if original then
+		local back, decompressError = rawDecompress(original)
+		if back == data then
+			return original
+		end
+		originalError = decompressError or (tostring(#back) .. " bytes out, wanted " ..
+			tostring(#data) .. " bytes")
+	end
+
+	local reasons = { compressionLabel(capability, filter) .. ": " .. tostring(originalError) }
+	local best, bestLength
+	for _, candidate in ipairs(alternativeCandidates(capability, filter)) do
+		local compressed, compressError = rawCompress(data, candidate.capability, candidate.filter, level)
+		if not compressed then
+			reasons[#reasons + 1] = compressionLabel(candidate.capability, candidate.filter) ..
+				": " .. tostring(compressError)
+		else
+			local back, decompressError = rawDecompress(compressed)
+			if back == data then
+				if not bestLength or #compressed < bestLength then
+					best, bestLength = compressed, #compressed
+				end
+			else
+				reasons[#reasons + 1] = compressionLabel(candidate.capability, candidate.filter) ..
+					": " .. tostring(decompressError or (tostring(#back) .. " bytes out, wanted " ..
+						tostring(#data) .. " bytes"))
+			end
+		end
+	end
+
+	if best then
+		return best
+	end
+	return nil, failureReason(reasons)
 end
 
 function Codec.Decompress(data)
-	return lib:Decompress(data)
+	return rawDecompress(data)
 end
 
 local function transform(encoder, method, data)
@@ -357,6 +464,211 @@ function Codec.selfTest(check)
 		(Codec.FromBase64(string.rep("AAAA", 16385), 4096)) == nil, "decoded it")
 	check("codec/base64 encodes nothing into nothing", Codec.ToBase64("") == "", "not empty")
 	check("codec/base64 refuses a number", (Codec.ToBase64(42)) == nil, "encoded it")
+
+	local probe = Codec.probeText()
+	check("codec/the codec probe builds a stage report",
+		type(probe) == "string" and probe:find("raw decompress directly", 1, true) ~= nil,
+		tostring(probe))
 end
+
+local CODEC_NAMES = {
+	[1] = "store", [2] = "LZW", [3] = "Huffman",
+	[4] = "Deflate", [5] = "Zlib", [6] = "Gzip",
+}
+
+local function lowSix(value)
+	return value - math.floor(value / 64) * 64
+end
+
+local function headerName(data)
+	local header = data and string.byte(data, 1, 1) or 0
+	local codec = lowSix(header)
+	return header, codec, CODEC_NAMES[codec] or "unknown"
+end
+
+local function firstNul(data)
+	if type(data) ~= "string" then
+		return "not a string"
+	end
+	local where = data:find(string.char(0), 1, true)
+	return where or "none"
+end
+
+local function roundTripText(original, back, errorText)
+	if back == original then
+		return "same bytes"
+	end
+	if back == nil then
+		return "nil: " .. tostring(errorText or "no result")
+	end
+	return "wrong: got " .. tostring(#back) .. " bytes, wanted " .. tostring(#original)
+end
+
+function Codec.probeText()
+	local lines = {}
+	local function line(format, ...)
+		lines[#lines + 1] = string.format(format, ...)
+	end
+
+	line("PhotoFinger codec probe, client %s", GetBuildInfo())
+	line("library capability %s, zlib codecs %s", tostring(Codec.capability),
+		tostring(lib.HAS_ZLIB_CODECS or false))
+
+	if not ns.Image then
+		line("ns.Image is not loaded, so the exact editor payload cannot be built")
+		return table.concat(lines, "\n")
+	end
+
+	local card = ns.Image.new(32, 32, "pal8")
+	if not card then
+		line("Image.new failed")
+		return table.concat(lines, "\n")
+	end
+
+	local palette = {}
+	for index = 1, 32 do
+		palette[index] = { (index * 8) % 256, (255 - index * 4) % 256, (index * 12) % 256 }
+	end
+	local paletteOk, paletteWhy = ns.Image.setPalette(card, palette)
+	local indexOk, indexWhy = ns.Image.setIndex(card, 133, 7)
+	line("probe card: palette %s (%s), painted index %s (%s)",
+		tostring(paletteOk), tostring(paletteWhy), tostring(indexOk), tostring(indexWhy))
+
+	local tidy, tidyWhy = ns.Image.defragment(card)
+	if not tidy then
+		line("defragment failed: %s", tostring(tidyWhy))
+		return table.concat(lines, "\n")
+	end
+
+	local bytes, serializeWhy = ns.Image.serialize(tidy)
+	if not bytes then
+		line("serialize failed: %s", tostring(serializeWhy))
+		return table.concat(lines, "\n")
+	end
+
+	line("image: %s sum %s", ns.Image.describe(tidy), ns.Image.checksumHex(tidy))
+	line("serialized canonical bytes: %d, first NUL at %s", #bytes, tostring(firstNul(bytes)))
+
+	local artifacts = { bytes = bytes, tidy = tidy }
+	line("")
+	line("manual variables are set by /pf codecprobe or /pf codecvars:")
+	line("  PhotoFingerProbe.bytes")
+	line("  PhotoFingerProbe.max_none, PhotoFingerProbe.max_sub, PhotoFingerProbe.max_rle")
+	line("  payload after header: PhotoFingerProbe.max_none:sub(2)")
+
+	local probes = {
+		{ "cap1 none", 1, "none" },
+		{ "max none", "max", "none" },
+		{ "max sub", "max", "sub" },
+		{ "max rle", "max", "rle" },
+		{ "max auto", "max", "auto" },
+	}
+
+	for _, probe in ipairs(probes) do
+		local label, capability, filter = probe[1], probe[2], probe[3]
+		line("")
+		line("probe %s", label)
+
+		local raw, rawWhy = Codec.CompressRaw(bytes, capability, filter)
+		if not raw then
+			line("raw compress failed: %s", tostring(rawWhy))
+		else
+			local key = label:gsub(" ", "_")
+			local payload = raw:sub(2)
+			artifacts[key] = raw
+			artifacts[key .. "_payload"] = payload
+			artifacts[key .. "_base64"] = Codec.ToBase64(payload) or "encode failed"
+
+			local header, codec, codecName = headerName(raw)
+			line("raw LibCompress: length %d, header %d, codec %d (%s), first NUL in payload %s",
+				#raw, header, codec, codecName, tostring(firstNul(payload)))
+			line("payload base64: %s", tostring(artifacts[key .. "_base64"]))
+
+			local directBack, directWhy = rawDecompress(raw)
+			line("raw decompress directly: %s", roundTripText(bytes, directBack, directWhy))
+
+			local b64, b64Why = Codec.ToBase64(raw)
+			if not b64 then
+				line("base64 encode failed: %s", tostring(b64Why))
+			else
+				local b64Back, b64BackWhy = Codec.FromBase64(b64)
+				if b64Back == raw then
+					local afterBase64, afterBase64Why = rawDecompress(b64Back)
+					line("base64 stage: encoded %d characters, decoded back to the raw bytes, decompress %s",
+						#b64, roundTripText(bytes, afterBase64, afterBase64Why))
+				else
+					line("base64 stage: encoded %d characters, but FromBase64 did not return the raw bytes: %s",
+						#b64, roundTripText(raw, b64Back, b64BackWhy))
+				end
+			end
+
+			local logged, loggedWhy = Codec.EncodeLogged(raw)
+			if not logged then
+				line("logged encode failed: %s", tostring(loggedWhy))
+			else
+				local loggedBack, loggedBackWhy = Codec.DecodeLogged(logged)
+				if loggedBack == raw then
+					local afterLogged, afterLoggedWhy = rawDecompress(loggedBack)
+					line("logged stage: encoded %d characters, decoded back to the raw bytes, decompress %s",
+						#logged, roundTripText(bytes, afterLogged, afterLoggedWhy))
+				else
+					line("logged stage: encoded %d characters, but DecodeLogged did not return the raw bytes: %s",
+						#logged, roundTripText(raw, loggedBack, loggedBackWhy))
+				end
+			end
+
+			local safe, safeWhy = Codec.Compress(bytes, capability, filter)
+			if not safe then
+				line("safe wrapper failed: %s", tostring(safeWhy))
+			else
+				local safeHeader, safeCodec, safeCodecName = headerName(safe)
+				local safeBack, safeWhy2 = rawDecompress(safe)
+				line("safe wrapper: length %d, header %d, codec %d (%s), decompress %s",
+					#safe, safeHeader, safeCodec, safeCodecName,
+					roundTripText(bytes, safeBack, safeWhy2))
+			end
+		end
+	end
+
+	return table.concat(lines, "\n"), artifacts
+end
+
+ns.RegisterCommand("codecprobe",
+	"probe the failing editor payload through LibCompress, base64 and logged encoding",
+	function()
+		local text, artifacts = Codec.probeText()
+		if artifacts then
+			_G.PhotoFingerProbe = artifacts
+		end
+		if ns.Report then
+			local shown, why = ns.Report.open(text)
+			if not shown then
+				ns.Util.Errorf("the report window failed: %s", tostring(why))
+				ns.Util.Print(text)
+			end
+		else
+			ns.Util.Print(text)
+		end
+	end, true)
+
+ns.RegisterCommand("codecvars",
+	"store the codecprobe payload and raw Deflate candidates in PhotoFingerProbe",
+	function()
+		local text, artifacts = Codec.probeText()
+		if not artifacts then
+			ns.Util.Errorf("codec probe built no variables: %s", text)
+			return
+		end
+		_G.PhotoFingerProbe = artifacts
+		ns.Util.Printf("PhotoFingerProbe: %d original bytes, none %d, sub %d, rle %d bytes",
+			#artifacts.bytes,
+			#(artifacts.max_none_payload or ""),
+			#(artifacts.max_sub_payload or ""),
+			#(artifacts.max_rle_payload or ""))
+		ns.Util.Printf("PhotoFingerProbe.max_none_base64: %s",
+			tostring(artifacts.max_none_base64 or "nil"))
+		ns.Util.Printf("PhotoFingerProbe.max_rle_base64: %s",
+			tostring(artifacts.max_rle_base64 or "nil"))
+	end, true)
 
 ns.RegisterTests("codec", Codec.selfTest)

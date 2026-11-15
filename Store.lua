@@ -4,6 +4,8 @@ local Store = {}
 ns.Store = Store
 
 local DB_VERSION = 1
+local STORE_ENCODING_B64 = "b64"
+local PLAN_LIMIT = 512
 
 -- received PhotoFingers are never written to disk
 Store.received = {}
@@ -55,17 +57,25 @@ function Store.init()
 end
 
 -- SavedVariables holds printable text only: the serialized image is compressed with
--- the local capability and escaped through the logged encode table
+-- the local capability and then put through our base64 layer. The logged channel encoder was the
+-- first choice, but its escape tables are a channel encoding, and at least one Deflate payload
+-- came back corrupted in game; base64 has no escape characters and no decode-stage ordering to
+-- get wrong. The record says which encoding it uses so the older logged records can still load.
 function Store.encode(img, desc)
 	local serialized, serializeError = ns.Image.serialize(img)
 	if not serialized then
 		return nil, serializeError
 	end
+	-- the plan is kept printable in SavedVariables as well: the editor stores newlines as escaped
+	-- text, and a raw newline from an older caller or a hand edited record is folded to a space
+	if desc ~= nil then
+		desc = ns.Util.oneLine(desc, PLAN_LIMIT)
+	end
 	local compressed, compressError = ns.Codec.Compress(serialized, "max", "auto")
 	if not compressed then
 		return nil, compressError
 	end
-	local encoded, encodeError = ns.Codec.EncodeLogged(compressed)
+	local encoded, encodeError = ns.Codec.ToBase64(compressed)
 	if not encoded then
 		return nil, encodeError
 	end
@@ -75,6 +85,7 @@ function Store.encode(img, desc)
 		h = img.h,
 		fmt = img.fmt,
 		image = encoded,
+		enc = STORE_ENCODING_B64,
 		sum = ns.Codec.ChecksumHex(serialized),
 		desc = desc,
 		updated = ns.Util.stamp(),
@@ -89,7 +100,12 @@ function Store.decode(profile)
 		return nil, "profile carries no image"
 	end
 
-	local decoded, decodeError = ns.Codec.DecodeLogged(profile.image)
+	local decoded, decodeError
+	if profile.enc == STORE_ENCODING_B64 then
+		decoded, decodeError = ns.Codec.FromBase64(profile.image)
+	else
+		decoded, decodeError = ns.Codec.DecodeLogged(profile.image)
+	end
 	if not decoded then
 		return nil, decodeError
 	end
@@ -155,6 +171,9 @@ function Store.remember(name, img, desc)
 	local key = Store.key(name)
 	if not key then
 		return nil, "no sender name"
+	end
+	if desc ~= nil then
+		desc = ns.Util.oneLine(desc, PLAN_LIMIT)
 	end
 	local serialized = ns.Image.serialize(img)
 	Store.received[key] = {
@@ -228,7 +247,7 @@ ns.RegisterCommand("profile", "show the stored profile", function()
 	ns.Util.Printf("%s, sum %s, %d bytes stored, updated %s",
 		ns.Image.describe(img), profile.sum or "?", #profile.image, ns.Util.formatStamp(profile.updated))
 	if profile.desc and profile.desc ~= "" then
-		ns.Util.Printf("plan: %s", profile.desc)
+		ns.Util.Printf("plan: %s", ns.Util.planDecode(profile.desc))
 	end
 end)
 
@@ -320,6 +339,8 @@ function Store.selfTest(check)
 			check("store keeps the description", profile.desc == "hello", tostring(profile.desc))
 			check("store keeps the checksum", profile.sum == ns.Codec.ChecksumHex(before), tostring(profile.sum))
 			check("stored profile is printable text", ns.Util.PrintableOnly(stored.image), "binary in SavedVariables")
+			check("store/a new profile carries its own encoding field",
+				stored.enc == "b64", tostring(stored.enc))
 		end
 
 		-- the shape the editor saves: a 32x32 8-bit card whose palette is mostly unused colors. The
@@ -344,6 +365,19 @@ function Store.selfTest(check)
 			wideRecord ~= nil and wideBack ~= nil
 			and ns.Image.serialize(wide) == ns.Image.serialize(wideBack),
 			tostring(wideNote))
+
+		local tidy, tidyWhy = ns.Image.defragment(wide)
+		local tidyRecord, tidyBack, tidyNote = nil, nil, tidyWhy
+		if tidy then
+			tidyRecord, tidyNote = Store.setProfile(tidy, "tidy")
+			if tidyRecord then
+				tidyBack, tidyNote = Store.decode(tidyRecord)
+			end
+		end
+		check("store/the defragmented card the editor saves reads back",
+			tidyRecord ~= nil and tidy ~= nil and tidyBack ~= nil
+			and ns.Image.serialize(tidy) == ns.Image.serialize(tidyBack),
+			tostring(tidyNote))
 
 		local tampered = { w = 16, h = 16, fmt = "pal8", image = Store.profile().image, sum = "00000000" }
 		local tamperedImage, tamperedError = Store.decode(tampered)

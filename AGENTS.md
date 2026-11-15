@@ -18,8 +18,8 @@ Read it before continuing.
   (profile, migration, memory-only received cache). Offline selftest: 143 passed,
   0 failed. In game: 143 passed, 0 failed in 143 ms. The stored profile checksum is
   `79e2dc0f` both offline and in game, so the canonical form does not depend on the
-  environment; the stored profile is 346 B in game against 595 B offline, which is the
-  zlib family doing its job.
+  environment; the offline profile record is now 472 B through base64, and the in game
+  record depends on the codec chosen for the payload.
 - **Phase 2 is done and verified in game.** `Comm.lua` implements protocol v2, the
   responder and requester state machines, the policy gate, the combat gate and
   `/pf inject`. Offline: 188 passed, 0 failed. In game: 188 passed, 0 failed in 184 ms,
@@ -217,12 +217,14 @@ Read it before continuing.
   values, replacing three copies of the default string. Offline: 347 passed, 0 failed.
 - **Editor first increment is done; its first in game look has been answered: `UI/Editor.lua`.**
   An in-game painter on `Image.new`/`setIndex`/`setPalette`/`quantize` rendered through the
-  Viewer's run pool: sizes 16/32/64, pencil/fill/erase, a fixed **crayon box** (no colour picker -
-  none has been probed), transparent index 0, undo (24 deep), Clear, a description box capped at
+  Viewer's run pool: sizes 16/32/64, pencil/fill/erase, a fixed **crayon box** plus the client
+  color-picker route, transparent index 0, undo (24 deep), Clear, a multiline description box capped at
   the protocol's 512 **bytes**, a live cost line from `Image.importCost`, and **Save** through
-  `Store.setProfile`. `/pf edit [16|32|64]` opens it, `/pf editor` (development) reports the card,
+  `Store.setProfile`. `/pf edit` opens the stored card, `/pf edit [16|32|64]` opens the stored card
+  resized to that size, and `/pf edit new [16|32|64]` starts a blank card. `/pf editor`
+  (development) reports the card,
   the painting surface, the window width and **which client method a real widget did not answer**.
-  Offline: **659 passed, 0 failed.** Two in game looks have been answered and a
+  Offline: **710 passed, 0 failed.** Two in game looks have been answered and a
   third round of the same window is done offline; each look found things only the user could see:
   - **The toolbar was one row of everything and the frame width was a guess.** `Clear` sat
     completely **outside** the window on the right. The rows are now built from exported
@@ -273,7 +275,8 @@ Read it before continuing.
     instead of raising, and the check says `the client did not answer GetMaxLetters` rather than
     stopping the suite. `/pf editor` gained a **button** widget in its `WANTED` report, so a missing
     method on a control is printed by name instead of being met by the user as a raise.
-    `SetChecked`, `GetChecked` and the never-called `SetMultiLine` were taken out of the allowlist.
+    `SetChecked` and `GetChecked` were taken out of the allowlist; `SetMultiLine` was allowed back in
+    only for `UI/Report.lua`'s copy box, where the user's LibCompressTest report uses it on this client.
   The suite also asks the whole `WANTED` question list against the real widgets **before** it
   calls any of them, so a client that lacks a method reports one labelled failure naming every
   missing name instead of dying part way through the rest of the checks.
@@ -377,11 +380,11 @@ Read it before continuing.
     and changes its format, and after an undo back to truecolor the row still offers colors that
     cannot be painted with. Their rule is that the row should hold **color options seeded by the card**,
     and that a card should only change format when a color is **actually painted** and does not fit.
-    That is the right model and it is the next increment: `colors` becomes the option list, the card's
-    palette becomes what the pixels reference, `indexForColour` stops widening, and the paint path is
+    That is the right model and it is now the offline model: `colors` is the option list, the card's
+    palette is what the pixels reference, `addColour` adds an option only, and the paint path is
     what adds a palette entry (widening pal4 to pal8 only then). Two facts the user asked about: the
     ceiling they hit at 28 colors is `CRAYONS`, which holds 24 colors, four of which the card already
-    used - `MAX_PALETTE` 32 is the editor's cap and the wire allows 255 for 8-bit - and their
+    used - current `CRAYONS` holds 28 colors and `MAX_PALETTE` is 255 for 8-bit - and their
     "pal4 should hold 16" is answered by index 0 being transparent, which they accepted and which
     also opens the idea of drawing transparency later. They also asked for the **color picker** on `+`
     and for the ability to **change the color a swatch stands for**, and agreed to leave truecolor
@@ -406,6 +409,114 @@ Read it before continuing.
     So the add-on's `+` opens the picker seeded with the current selection, a right click on a swatch
     changes the color that swatch stands for, both are contained and gated on the two method names,
     and `/pf editor` reports which of `SetupColorPickerAndShow` and `GetColorRGB` the client answers.
+  - **Option-list model is now implemented.** `colors` is only the swatch-row option list. Opening a
+    stored card seeds options from the card palette; a blank card starts with the crayon box; adding a
+    color option changes only the swatch row. Painting an option is the step that adds the color to the
+    card palette, and only that paint widens a full 4-bit card to 8-bit. The status line now counts
+    colors on the card, while the tooltip distinguishes card colors from swatch-row options.
+  - **`/pf edit 32` was opening a blank card.** The user expected it to mean "edit my stored card at
+    size 32", and the old blank-card behavior made it look like the stored PhotoFinger was deleted.
+    `/pf edit [16|32|64]` now opens the stored card and resizes it without saving; `/pf edit new`
+    or `/pf edit new [16|32|64]` is the explicit blank-card route.
+  - **The color picker and editor layout round.** Selftest closes any picker it opens after each
+    control click, `Editor.close()` closes the picker, the description box is a plain multiline
+    `EditBox` under the scroll frame (the `InputBoxTemplate` route looked like the wrong text box in
+    game), and the footer anchors are written so the info line, buttons and description box sit under
+    the card rather than drifting right. Offline: 699 passed, 0 failed.
+  - **Picker apply has to be idempotent, and an unchanged recolor must be silent.** The client color
+    picker can call `swatchFunc` more than once for one session. `Editor.addColourFromPicker()` now
+    tracks a pending swatch option for that picker session, only prints when the base seed first changes
+    and a new swatch option is added, and updates that same option on later picker calls. If the picked
+    color already exists as an option, it is selected instead of creating a duplicate. Right-click
+    recolor also ignores the seed/no-change case, because `Editor.recolourColour()` returns `false`
+    unchanged and printing `tostring(false or nil)` produced the user-visible `nil` line.
+  - **The description box was still not editable.** A plain multiline `EditBox` under the scroll frame
+    needs `EnableKeyboard(true)` as well as `EnableMouse(true)` in this pattern. The scroll frame no
+    longer enables mouse itself, because it can eat the click meant for the child, and the EditBox is
+    sized explicitly by the window rather than stretched with `SetAllPoints`. The route reported by
+    `/pf editor` now includes keyboard/mouse.
+  - **A plain `EnableKeyboard` was not enough: the description click target is now a Button.** The user
+    still could not click into the box, while the client refuses an `OnClick` script on the `EditBox`
+    itself. The window now creates a transparent Button over the viewport (`planFocusButton`), sets
+    contained `OnMouseDown`/`OnMouseUp` scripts on the EditBox as a direct focus route, sets
+    `OnEditFocusLost` to bring the Button back, and that Button calls `Editor.focus()` and hides itself
+    on click so the EditBox can receive later clicks and the caret. `editRoute` names whether the mouse
+    script route answered. The selftest checks that the click target exists, calls SetFocus, and steps
+    out of the way. This still needs an in game look because it is exactly the widget-foundation class
+    of bug that offline can only prove structurally.
+  - **Truecolor now disables the paint controls, and the Reduce tooltip tells the truth about the current
+    card.** `refreshButtons` asks the same `paintable()` gate the paint path uses: a truecolor card
+    disables Pencil, Fill, Erase, Clear and Add, while Reduce stays enabled; the tool click handlers also
+    guard themselves so a disabled button cannot still change state through a stray call. `Editor.reduceTip`
+    reports the actual next step: truecolor says "truecolor card to 8-bit", 8-bit says "8-bit card to 4-bit"
+    with the colors in use and the 15-color room, and 4-bit disables the button and says "already the
+    smallest format". `Editor.buttonEnabled` is the selftest seam, and `Tools/shim.lua` now models
+    `SetEnabled` and `IsEnabled` instead of no-opping them.
+  - **Color picker application is now staged, and an open session cannot retarget.** `swatchFunc` no
+    longer mutates the card, palette, swatch row or undo history. It stores only
+    `pickerSession.color`; `cancelFunc` marks the session canceled; the session is committed when
+    `ColorPickerFrame` hides via a contained `HookScript("OnHide")` fallback to `SetScript("OnHide")`.
+    Opening another picker first marks the old session canceled. This fixes the user's report that
+    dragging sliders added intermediate swatches, pushed undo levels, and could retarget when the
+    picker value hit another existing swatch.
+  - **Swatch options now carry explicit card palette targets.** Opening a paletted card seeds one
+    swatch per card palette entry, even if two palette entries have the same RGB bytes, and stores the
+    target in `optionCards[index]`. Painting with an option maps it to the card palette entry it found
+    or added. Recoloring option N changes that option's mapped card palette entry, not the first palette
+    entry with the same RGB bytes. Undo snapshots the card, option colors, option card targets, and
+    selected option, so the swatch row reverts with the picture. Close discards the editing session
+    by calling `Editor.reset()`, so the next `/pf edit` starts from the stored card again.
+  - **The ladder and the swatch row are now tied together.** A truecolor card opens with **no tool
+    selected**, so Pencil is not falsely marked as the active disabled control. `Reduce` selects the
+    pencil as soon as the card becomes paletted. `Reduce` also replaces the swatch row with the
+    reduced card palette (`seedOptions(colorsOf(working), true)`) instead of merging stale workspace
+    options back in, so 19 pal8 swatches cannot remain as unreachable pal4 swatches. In 4-bit mode,
+    `+` widens the card to 8-bit when adding an option pushes the option list past the 15-color pal4
+    ceiling. Right click on the image is now an eyedropper: it selects the swatch mapped to the card
+    palette entry under the cursor instead of erasing; empty pixels refuse, and truecolor names
+    Reduce. The tool tooltips now say left click paints/erases and right click picks.
+  - **The description caret route is the client's own multiline edit surface, not an open-time
+    `SetFocus`.** The user's rule is that a text field gets focus only when it is clicked, and that the
+    caret must be the normal WoW blinking caret rather than an add-on drawing. `Editor.open()` does not
+    call `Editor.focus()`, schedule `C_Timer.After`, or hide an overlay button. The editor now tries
+    Blizzard's `ScrollingEditBoxTemplate` first, the pattern used by LiteMount's advanced multiline
+    text area, and reads the inner edit box from `planScroll.ScrollBox.EditBox`. The template's letter
+    counter is hidden when present because PhotoFinger's own counter counts bytes, not letters. If the
+    template cannot be created, the fallback is the plain direct multiline `EditBox` with `EnableMouse`.
+    Both routes call `SetAutoFocus(false)`, `SetMaxLetters(PLAN_LIMIT)`, `SetMultiLine(true)`,
+    `SetAltArrowKeyMode(false)`, set a font, and set only `OnTextChanged`, `OnEnterPressed`, and
+    `OnEscapePressed`. `Editor.focus()` remains only as a programmatic route a caller can ask for, and
+    `Editor.focusCalls()` counts it so the suite can prove an open-time steal did not come back.
+    `editRoute()` reports `template scroll multiline arrows font` when the template answers, or
+    `plain direct mouse keyboard multiline arrows font` in the fallback. Offline: 710 passed, 0 failed.
+    `/pf editor focus` and `/pf editor clear` are the development debug route for the caret: `focus`
+    opens the editor if needed, calls `Editor.focus()`, counts the programmatic focus attempts, and
+    prints the client focus state and plan box frame level. The in game look must now confirm whether
+    the native caret appears after the user clicks the template-backed description area.
+  - **The close button warns before discarding unsaved editor changes.** `Editor.requestClose()` keeps
+    the window open and prints the discard warning once when `Editor.contentDirty()` is true. That check
+    compares the **current card and description to the saved profile**: the current card is defragmented
+    and checksummed against the stored profile `sum`, and the current encoded description is compared to
+    the stored profile `desc`. A second request closes and loses the unsaved card or description.
+    Each edit, including Undo and Clear, increments `dirtyToken`, and the warning remembers the
+    `dirtyToken` it warned at, so a change made **after** the first Close click warns again unless that
+    change brings the state back to the saved state. `setPlan()` sets the display baseline and suppresses
+    programmatic `OnTextChanged` changes, while a real user text change passes `userInput == true` and
+    marks the change token. Save refreshes the saved profile, Return marks the description dirty, and
+    reset/open reset the session state. Programmatic cleanup still calls `Editor.close()` directly, so the
+    selftest does not leave warnings on screen.
+  - **The info line wording stopped pretending the paste cost is compressed.** The short line says
+    "about N uncompressed chars"; the tooltip says it is the uncompressed PF1 text and not the stored or
+    wire transfer size. The advanced texture line was labelled as drawing runs: "the card draws in N
+    horizontal color runs; textures used: N of a pool of 4096". Offline: 699 passed, 0 failed.
+  - **The description box is multiline, and Return is text, not Save.** The box is a direct multiline
+    `EditBox` child of the editor frame, with `SetMultiLine(true)` and `SetAltArrowKeyMode(false)` asked
+    through a method check. Its `OnEnterPressed` handler calls `self:Insert("\n")` when `Insert` is
+    available, updates the byte gauge and grows the viewport to `PLAN_MAX_ROWS` lines. The stored
+    description is the escaped wire form: `Util.planEncode`
+    turns a real newline into literal `\n`, a tab into literal `\t`, and a backslash into a double
+    backslash. The Viewer decodes that same form with `Util.planDecode`, so a peer card and the
+    user's own card can show multiple lines without putting a raw control byte on the addon channel.
   - **Sixth round: the card the editor saved did not read back in game.** The same two editor checks
     still failed, and the detail that was written to name the cause did its job: it printed
     `stored nothing`, which moved the search from the editor to the store. `Store.setProfile` now
@@ -418,6 +529,100 @@ Read it before continuing.
     and prefilter `"auto"`, so the chosen codec depends on the data, and the zlib family needs
     `C_EncodingUtil`). If that check fails in game, the reason is LibCompress' round trip on that
     payload and not the editor's.
+  - **Seventh diagnostic: the reason for the in game refusal was still hidden.** The suite now keeps
+    both returns from `Editor.commit`, so `editor/Save writes the profile` prints the `Store.setProfile`
+    refusal text instead of just `nil`, and the compare detail prints the attempted defragmented card as
+    well as the stored profile. The store suite also probes the **defragmented** one-color card, which is
+    the payload the editor actually writes, not only the wide 32-swatch workspace card. Offline: 660
+    passed, 0 failed. The next in game run must name the refusing stage: encode, logged encode, decode,
+    decompress, deserialize, checksum, or a refusal before the store is reached.
+  - **Eighth round named the failure: `Deflate decompression failed` on the defragmented card.** The
+    wide 32-swatch payload round-tripped, but the one-color defragmented payload did not: the record
+    logged-encoded, logged-decoded, and then `C_EncodingUtil` rejected the Deflate stream. The exact
+    codec-vs-encoder split is not proven in game beyond that, but the add-on no longer needs the logged
+    channel encoder for SavedVariables. `Store.encode` now base64s the compressed bytes and records
+    `enc = "b64"`; `Store.decode` uses base64 for those records and keeps `DecodeLogged` only for older
+    records without `enc`. Offline: 661 passed, 0 failed. The in game run must confirm the same Deflate
+    payload now reads back.
+  - **Ninth round: base64 alone did not remove the in game Deflate failure.** The report said the same
+    `Deflate decompression failed` after `Store.encode` had stopped using `EncodeLogged`, so the bad
+    bytes were already present after compression/decompression, not introduced by the logged escape
+    table. `Codec.Compress` now decompresses its own candidate; if the candidate does not return the
+    original bytes, it retries with capability 1 and no prefilter, and only then refuses. This keeps a
+    client-only codec family from writing a payload the same client cannot read back. The user also asked
+    for a copyable selftest log: `UI/Report.lua` provides `/pf selftest report` and `/pf report`,
+    opening an unnamed multiline `EditBox` frame with Ctrl+A/Ctrl+C copy. Offline: 666 passed, 0 failed.
+    The in game run must confirm the codec fallback removes the Deflate failure.
+  - **Tenth round: isolate the Deflate failure instead of treating the fallback as the fix.** The user
+    confirmed the report window is functional but the text field still looked like one line, so the
+    report is now a `UIPanelScrollFrameTemplate` viewport whose scroll child is the multiline `EditBox`
+    pattern used by installed addons. A new development `/pf codecprobe` prints a copyable report for
+    the exact editor payload: direct `Codec.CompressRaw` candidates by capability/filter, the selected
+    LibCompress header byte and codec family, raw direct decompression, base64 round trip, logged
+    round trip, and the safe wrapper result. The probe is a diagnostic, not a product route: it asks the
+    same payload that failed (`32x32 pal8`, one painted pixel, defragmented) and tells the user which
+    stage introduced the bad bytes. Offline: 669 passed, 0 failed. The in game run must paste the
+    `codecprobe` report if any stage fails.
+  - **First codecprobe result narrows the failure.** On 12.1.5 the exact one-color defragmented
+    editor card serializes to 1031 bytes. `cap1 none` round trips (LZW, 146 bytes). `max sub` and
+    `max rle` round trip (Deflate with prefilter bits 128/64). `max none` and `max auto` select
+    raw Deflate (header 4, payload 21 bytes) and **fail before any storage encoder**: raw LibCompress
+    decompression fails, base64 and logged stages both return the same bytes back, so base64 and
+    `EncodeLogged` are not the cause. The safe wrapper therefore falls back to LZW. The next probe
+    step is direct `C_EncodingUtil` output and first-NUL position for the raw Deflate stream, plus
+    LibCompress's real decompress reason, because the previous probe discarded the library's second
+    return value and could only say `no decompressed data`.
+  - **Root narrowed by the direct probe.** The updated codecprobe raised `C_EncodingUtil` itself:
+    `C_EncodingUtil:CompressString` returned 21 bytes for the exact 1031 byte card, and the matching
+    `C_EncodingUtil:DecompressString` raised `DecompressString(): internal decompression error`.
+    The first byte is 99 and the first NUL is at 11. `cap1 none`, `max sub` and `max rle` all
+    round trip; only raw Deflate (`header 4`) fails. Therefore base64, `EncodeLogged`,
+    `Store.setProfile` and LibCompress framing/filter logic are not the cause. LibCompress is not
+    the root, but it did select a candidate the same client cannot read back, so `Codec.Compress`
+    now accepts only candidates it can decompress and prefers the smallest verified same-capability
+    prefiltered Deflate candidate before falling back to capability 1. Offline: 669 passed, 0 failed.
+    The in game run should show `max auto` safe wrapper choosing a verified Deflate sub/rle candidate,
+    not raw Deflate and not LZW.
+  - **LibCompress r88 is released (`r88-release`) and published to CurseForge.** The library now
+    guards zlib candidates with a local round trip and works around `C_EncodingUtil` Deflate
+    `0/0` by using Deflate level `1` (`OptimizeForSpeed`). The local `Libs\LibCompress` junction
+    points at that commit. Next in game: `/pf codecprobe`, `/pf selftest report`, then save an
+    editor card and `/pf view me`; the expected safe wrapper should still select a verified
+    Deflate candidate, while raw Deflate candidates are rejected by the library guard or replaced
+    by the workaround where appropriate.
+  - **Do not call `C_EncodingUtil` from the add-on probe.** The direct probe raised the client error,
+    but it also printed `Lua Taint: PhotoFinger`. `/pf codecprobe` now stops before that call and
+    stores the exact candidates instead: `/pf codecvars` or `/pf codecprobe` sets
+    `_G.PhotoFingerProbe` with `bytes`, `max_none`, `max_sub`, `max_rle`, and `_payload` and
+    `_base64` variants. The compressed payload after the LibCompress header is
+    `PhotoFingerProbe.max_none_payload`, so the user can call `C_EncodingUtil.CompressString` and
+    `C_EncodingUtil.DecompressString` manually and compare the `_base64` text against the same
+    payload.
+  - **The probe payload is not SavedVariables.** The 1031 byte string is generated by
+    `/pf codecvars`; the SavedVariables file stores an encoded profile, currently an older rgb24
+    logged record without `enc`. Comparing that file to `PhotoFingerProbe.max_none_payload` is the
+    wrong comparison. The manual decompress of `max_none_payload` raised
+    `internal decompression error. Lua Taint: *** ForceTaint_String ***`, so the next manual step is
+    a fresh compress/decompress chain and the known-good `max_rle_payload` test to separate bytes
+    from taint.
+  - **The manual chain separated bytes from the prefiltered payload.** The short command
+    `print(#PhotoFingerProbe.bytes, #C_EncodingUtil.CompressString(PhotoFingerProbe.bytes,0,0),
+    (PhotoFingerProbe.max_none_payload == C_EncodingUtil.CompressString(PhotoFingerProbe.bytes,0,0)),
+    pcall(C_EncodingUtil.DecompressString, PhotoFingerProbe.max_none_payload, 0))` proves
+    `max_none_payload` is exactly the raw Deflate output and direct decompress fails. The
+    second `max_rle_payload` direct-decompress result returning a different string is expected:
+    that payload is RLE-prefiltered before Deflate, so direct decompress stops at filtered bytes;
+    LibCompress applies the RLE unfilter afterwards.
+  - **The exact payload is now in LibCompressTest and the library guards zlib candidates.**
+    `C:\Users\bme\source\repos\LibCompress\LibCompressTest\LibCompressTest.lua` has
+    `testZlibEdgeCases()` behind `HasZlibCodecs()`, and `photoFingerCardBytes()` builds the same
+    1031 byte one-color payload from `string.char(2,32,32,1,56,227,84)` plus 1024 pixel bytes,
+    with byte 133 set to 1. `LibCompress.lua` now checks low-six zlib candidates with a local
+     round trip before accepting them; a bad raw Deflate candidate is rejected and `:Compress()`
+     falls back to auto-filtered/other codecs. This fixes the library symptom without calling
+     `C_EncodingUtil` from PhotoFinger. The junction points at the released `r88-release` commit.
+     In game `/lctest` shows `943 passed, 0 failed`, `/pf codecprobe` round trips every probe mode
+     on 12.1.5, and `max auto` chooses a verified Deflate candidate instead of raw Deflate.
   Still to settle by an in game look: the click-to-pixel mapping, which uses `GetCursorPosition`
   plus `GetEffectiveScale`/`GetLeft`/`GetBottom` - they work in game (the pencil painted where the
   user clicked) but have **not been printed by a probe on 12.1.5**, so `/pf editor` still names them
@@ -430,10 +635,12 @@ Read it before continuing.
   the TOC and `CF_API_TOKEN` is not set as an Actions secret. Creating the project and
   adding the id is one of the last steps; until then the packager only publishes a
   GitHub release.
-- **Phase L (LibCompress) is done and released**: r87, CurseForge project 14273, 931
+- **Phase L (LibCompress) is done and released**: r88, CurseForge project 14273, 943
   in-game checks passed. It delivers everything this addon needs:
   `CompressDeflate/Zlib/Gzip`, `sub`/`rle` prefilters, `fcs32String`/`fcs32Hex`,
   `GetLoggedEncodeTable()`, and capability negotiation.
+  r88 added the zlib round-trip guard, the Deflate level 0 workaround, PhotoFinger's exact
+  one-color card edge test, and retail interface numbers `120105`/`120107`.
 - Two decisions from the original plan were **superseded** by r87:
   - the `portable` flag became `:Compress(data, capability)` plus
     `LibCompress.COMPRESS_CAPABILITY`;
@@ -486,15 +693,15 @@ Read it before continuing.
 Delete `PhotoFinger.xml`; load everything from the TOC. Modules over
 `local _, ns = ...`, one file each:
 
-`Core` `Util` `Codec` `Image` `Store` `Comm` `UI/Viewer` `UI/Editor` `UI/Browser`
-`UI/Tooltip` `UI/Inspect` `UI/Options`
+`Core` `Util` `UI/Report` `Codec` `Image` `Store` `Comm` `UI/Viewer` `UI/Editor` `UI/Browser`
+`UI/Menu` `UI/Tooltip` `UI/Options` `UI/Inspect`
 
 Stay dependency-free apart from the three libraries; no AceAddon (a lifecycle library is
 scope creep and another download gate).
 
 ## What exists right now
 
-Loaded by the TOC in this order: `Core` `Util` `Codec` `Image` `Store` `Comm`
+Loaded by the TOC in this order: `Core` `Util` `UI/Report` `Codec` `Image` `Store` `Comm`
 `UI/Viewer` `UI/Editor` `UI/Browser` `UI/Menu` `UI/Tooltip` `UI/Options` `UI/Inspect`. All
 modules share one namespace table via `local _, ns = ...`. Editor loads after Viewer because
 it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
@@ -509,10 +716,22 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   persisted data) `formatStamp` `Bytes`, and the text normalisers `oneLine(text, limit)`
   (control bytes to spaces, cut on a code point boundary), `utf8Cut`, `utf8Split(text, size)`
   (pieces that are each whole UTF-8) and `utf8Clean`.
-- `Codec.lua` - `ns.Codec`: `Compress(data, capability, filter, level)` `Decompress`
-  `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`, `ToBase64`/`FromBase64(text,
-  limit)`, `Checksum`/`ChecksumHex`, `capability`. Decodes are wrapped so malformed input
-  returns nil instead of raising.
+- `UI/Report.lua` - `ns.Report`: `open(text)` `close` `isOpen` `text` `frame` `editBox`
+  `scrollFrame` `closeButton` `failure`. It is the copyable `/pf selftest report` / `/pf report`
+  window: an unnamed dialog with a `UIPanelScrollFrameTemplate` viewport containing one multiline
+  `EditBox`, Ctrl+A/Ctrl+C copy, a close button, and no named globals. The suite does not assert
+  `GetScrollChildFrame()`; that read-back is not safe in game and the visual scroll is settled by an
+  in game look.
+- `Codec.lua` - `ns.Codec`: `Compress(data, capability, filter, level)` `CompressRaw(...)`,
+  `Decompress` `Encode`/`Decode` (addon table) `EncodeLogged`/`DecodeLogged`,
+  `ToBase64`/`FromBase64(text, limit)`, `Checksum`/`ChecksumHex`, `capability`, `probeText()`.
+  `Compress` decompresses its own candidate; if it does not return the original bytes it tries
+  same-capability prefiltered candidates and capability 1, choosing the smallest verified result.
+  `CompressRaw` bypasses that fallback for the `/pf codecprobe` diagnostic. `/pf codecprobe` and
+  `/pf codecvars` also store the exact probe strings in `_G.PhotoFingerProbe` (`bytes`, `max_none`,
+  `max_sub`, `max_rle`, and `_payload` and `_base64` variants) so the user can test `C_EncodingUtil`
+  manually without calling it from the add-on. Decodes are wrapped so malformed input returns nil
+  instead of raising.
 - `Image.lua` - `ns.Image`: `new` `copy` `validate` `serialize` `deserialize`
   `quantize(img, fmt, maxColors)` `setPixel` `setIndex` `setPalette` `colorAt` `indexAt`
   `paletteColor` `paletteSize`
@@ -540,21 +759,24 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `isOpen` `current` `step` `setZoom` `zoom` `zoomIn` `zoomOut` `frame` `receivedOrder`
   `indexOf` `poolSize`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
 - `UI/Editor.lua` - `ns.Editor`: `open(startOrSize)` `close` `reset` `isOpen` `refresh` `image`
-  `palette` `colour` `tool` `zoom` `size` `plan` `setPlan` `setTool` `setColour` `addColour`
+  `palette` `colour` `cardIndexForOption(index)` `tool` `zoom` `size` `plan` `setPlan` `planDirty()` `setTool` `setColour` `addColour`
   `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
-  `dirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
+  `dirty` `contentDirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
   `available(api, box)` `pointer(api, box)` `cellAt(offsetX, offsetY, w, h, pixelSize)`
-  `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)` `focus()`
+   `planGauge()` `letterLimit()` `markShown(name)` `swatchMarkShown(index)` `focus()`
+   `focusCalls()`
   `addNextColour()` `pageSwatches(delta)` `swatchWindow()` `infoText()` `editRoute()` `checkerCells()` `hoverOn(b, api, lines)`
    `hoverOff(api)` `toolTip(name)` `sizeTip(size)` `swatchTip(index)` `buttonTip(kind)`
    `reduceFormat()` `ladderStep()` `formatName(fmt)`, plus `SIZES`/`MIN_ZOOM`/`MAX_ZOOM`/`MAX_PALETTE`/`PLAN_LIMIT`/`POOL_CAP`/
    `CRAYONS` and the exported layout arithmetic `PADDING`/`MIN_WIDTH`/`HEADER_WIDTH`/
    `FOOTER_WIDTH`/`SWATCH_WIDTH`/`SWATCH_PER_ROW`, which the suite asserts the frame honours. It
    paints any **paletted** card
-   (index 0 transparent) on a fixed crayon box and refuses a truecolor one until the user steps it
-   down the ladder with **Reduce** (`truecolor -> 8-bit -> 4-bit`, widening 4-bit back to 8-bit when
-   a 16th color is needed), renders through `ns.Viewer.runs` and its own
-  texture pool, and `commit` returns the checksum hex it stored. `paintAt` is the click route:
+   (index 0 transparent) with a swatch row that is a **color-option workspace**: opening a card seeds
+   its options from the card, `addColour` and the picker add options without rewriting the card
+   palette, and painting with an option is what adds it to the card (widening pal4 back to pal8 when
+   a 16th card color is needed). It refuses a truecolor card until the user steps it
+   down the ladder with **Reduce** (`truecolor -> 8-bit -> 4-bit`), renders through `ns.Viewer.runs` and its own
+   texture pool, and `commit` returns the checksum hex it stored. `paintAt` is the click route:
   it takes the surface and the table that answers `GetCursorPosition`, so the checks drive a
   cursor they own instead of replacing a client global. Every control the window creates is
   recorded in a module list, and the suite clicks each one, because a handler naming a function
@@ -590,21 +812,22 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   so a check that places one on its own frame can never move or hide the button belonging to
   the user's inspect window. `/pf inspect` is the development diagnostic.
 
-Slash commands: `help` `version` `selftest` `profile` `testcard [size] [pal8|pal4|truecolor]` `purge` `who`
+Slash commands: `help` `version` `selftest [report|copy]` `report` `profile`
+`testcard [size] [pal8|pal4|truecolor]` `purge` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
-`menu [on|off]` `tooltip [on|off]` `inspect` `edit [16|32|64]` `advanced`. Of these, `inject`,
-`stats`, `testcard`, `tooltip`, `inspect` and `editor` are marked development only and are hidden
-until `advanced` is on. `policy`, `menu` and `advanced` all take a bare call: `policy` prints, `menu`
-and `advanced` toggle.
+`menu [on|off]` `tooltip [on|off]` `inspect` `edit [new] [16|32|64]` `codecprobe` `codecvars`
+`advanced`. Of these, `inject`, `stats`, `testcard`, `tooltip`, `inspect`, `editor`, `codecprobe`,
+`codecvars` and `report` are marked development only and are hidden until `advanced` is on. `policy`, `menu` and `advanced` all take a bare call: `policy` prints,
+`menu` and `advanced` toggle.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
-`check(label, ok, detail)` callback and the runner totals the result. Suites: core,
+`check(label, ok, detail)` callback and the runner totals the result. Suites: core, report,
 codec, image, store, comm, viewer, editor, browser, menu, tooltip, options, inspect.
 
 ## Phase 0 - skeleton and repairs (done)
 
-- TOC: `## Interface: 11509, 20506, 120100` (Classic Era first, no UTF-8 BOM),
+- TOC: `## Interface: 11509, 20506, 120100, 120105, 120107` (Classic Era first, no UTF-8 BOM),
   `## SavedVariables: PhotoFingerDB`, `## IconTexture:`, `## Version: @project-version@`.
   No `## Dependencies:` - the libraries are embedded. `## X-Curse-Project-ID:` is added
   when the CurseForge project exists.
@@ -631,7 +854,10 @@ codec, image, store, comm, viewer, editor, browser, menu, tooltip, options, insp
 - The client has no pixel readback (`GetTexel` is gone), and image files cannot be read from
   Lua at all. **No preset cards are shipped**, so there is no build-time conversion step; the
   user's own artwork arrives as PF1 text. Drop `image.jpg` and do not add `tools/pfconv.py`.
-- All compression through LibCompress. Never call `C_EncodingUtil` from the addon.
+- All product compression through LibCompress. Add-on paths, including `/pf codecprobe` and
+  `/pf codecvars`, must not call `C_EncodingUtil` directly; those commands store the exact
+  candidate strings in `_G.PhotoFingerProbe` so the user can call `C_EncodingUtil` manually without
+  the add-on tainting the probe.
 - Lossy quantization (pal4/pal8) lives in `Image.lua`, never in LibCompress.
 
 ## Image model
@@ -895,9 +1121,10 @@ through ChatThrottleLib and never leaves the game. PF1 carries the canonical byt
 
 - `PhotoFingerDB = { version, profile = { w, h, fmt, image, desc, sum, updated },
   settings, layout }`.
-- `profile.image` is `EncodeLogged(Compress(Serialize(img), "max", "auto"))`, so
-  SavedVariables stays printable text. `"max"` is correct here because there is no peer;
-  on the wire the capability must come from the handshake.
+- `profile.image` is `ToBase64(Compress(Serialize(img), "max", "auto"))`, and the record
+  carries `enc = "b64"`, so SavedVariables stays printable text. `"max"` is correct here
+  because there is no peer; on the wire the capability must come from the handshake. Older
+  records without `enc` are read through `DecodeLogged` for compatibility.
 - Received PhotoFingers are **memory only**, with `/pf purge`. Migrate from the old
   `PhotofingerSavedBitmapData`, which is cleared once migrated.
 
@@ -1267,7 +1494,9 @@ Each of these cost a run.
 - ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it.
 - `CHAT_MSG_ADDON_LOGGED` delivers `prefix, text, channel, sender` - the same first four
   arguments as `CHAT_MSG_ADDON`.
-- SavedVariables stays printable: store `EncodeLogged(Compress(...))`, not raw bytes.
+- SavedVariables stays printable: store `ToBase64(Compress(...))` with `enc = "b64"`, not raw
+  bytes. `EncodeLogged` is for the logged chat channel; do not use it as the SavedVariables
+  encoder unless a record already says it used that encoding.
 - **A record that is written but never read back is a claim about a codec the harness cannot run.**
   `Store.encode` compresses with capability `"max"` and prefilter `"auto"`, so the codec LibCompress
   picks depends on the payload, and the zlib family only exists where `C_EncodingUtil` does. A card
@@ -1275,8 +1504,11 @@ Each of these cost a run.
   two editor failures whose detail could only say `stored nothing`. `Store.setProfile` now decodes the
   record it just built and refuses with the reason before replacing the profile - silently installing
   an unreadable profile would lose the user's PhotoFinger at the next login - and the store suite saves
-  and reads the editor's own card shape (32x32 8-bit, 32-entry palette, one painted pixel) so the
-  client-only family is covered by a named check rather than by an editor symptom.
+  and reads the editor's own card shape (32x32 8-bit, 32-entry palette, one painted pixel) plus the
+  defragmented one-color card the editor actually commits, so the client-only family is covered by named
+  checks rather than an editor symptom. A check that calls `commit` must keep **both** returns, because
+  `Save writes the profile: nil` alone cannot say whether the refusal came before the store, during
+  encode, during read-back, or after the profile was installed.
 - A **channel encoding is not a text format**. LibCompress' addon encode table escapes the bytes
   it cannot send with the control character `\001`, and the logged table escapes every non
   printable byte, which inflates binary data up to 100%. Both are correct for their channel and
@@ -1464,6 +1696,10 @@ Each of these cost a run.
   derives the scroll range from the scroll child's size, so set the child height and let
   the template do the rest. Nothing in the installed addons calls those three, which is
   how it was settled without a client run.
+- Do **not** assert on `ScrollFrame:GetScrollChildFrame()` in a selftest. The report suite failed
+  in game with `no scroll child` even though the scroll child was set, because that read-back is not
+  a safe UI assertion. Check that the scroll frame and `SetScrollChild` exist, then settle the real
+  scrolling behaviour by an in game look.
 - Widget geometry is **floats, not what you set**. `SetHeight(92)` on a scroll child
   came back from `GetHeight()` as `92.000022888184` in game, because the client adjusts
   the child. Compare geometry with a tolerance, never with `==`; offline the shim hands
@@ -1690,23 +1926,25 @@ broke in game. The checks read the add-on's own records instead. There is no
 `Tools/globals.lua` loads the add-on over the shim, runs the selftest with development mode on,
 and prints every global the add-on added: `PhotoFingerDB SLASH_PHOTOFINGER1` is the correct
 answer, and a third name means a module wrote a global through an undeclared local. The shim
-models the geometry and state methods the editor needs - `GetEffectiveScale`, `GetLeft`,
-`GetBottom`, `GetRight`, `GetTop`, `SetFrameLevel`, `GetFrameLevel`, `SetChecked`, `GetChecked`,
-`SetMaxLetters`, `GetMaxLetters` - as fields with defaults, and answers `GetCursorPosition` from
-`SHIM_CURSOR`, a harness field and not a client API. A check that needs a position hands
-`Editor.paintAt` or `Editor.pointer` a surface table it built itself
+models the geometry and state methods the editor and report windows need - `GetEffectiveScale`,
+`GetLeft`, `GetBottom`, `GetRight`, `GetTop`, `SetFrameLevel`, `GetFrameLevel`,
+`SetMaxLetters`, `GetMaxLetters`, `SetMultiLine`, `HighlightText` - as fields with defaults, and
+answers `GetCursorPosition` from `SHIM_CURSOR`, a harness field and not a client API. A check that
+needs a position hands `Editor.paintAt` or `Editor.pointer` a surface table it built itself
 (`{ GetEffectiveScale = ..., GetLeft = ..., GetBottom = ... }`), because the real canvas reports
 wherever the user dragged the window. The allowlist is a claim about the client and not a wish:
-`SetChecked`, `GetChecked` and the never-called `SetMultiLine` were taken out of it after
-`SetChecked` raised in game on a plain `Button`, so a method may only be listed when it has been
-seen answering on this client or on the **same widget type** in an installed addon.
+`SetChecked` and `GetChecked` were taken out of it after `SetChecked` raised in game on a plain
+`Button`; `SetMultiLine` and `HighlightText` are allowed only for the report's `EditBox`, because
+LibCompressTest uses them there on this client.
 
 The local Lua is 5.5, which is stricter than the client in two ways that matter:
 `string.format("%d", 3.7)` raises here but silently truncates in the client, so floor
 explicitly, and integer division `/` yields a float. Both are worth catching here, so
 do not loosen the harness.
 
-In game: `/reload`, `/pf selftest`, `/pf inject` for protocol, combat and partial-data
+In game: `/reload`, `/pf selftest report` (or `/pf selftest` then `/pf report` for the copyable
+failure list), `/pf codecprobe` for the exact failing editor payload through direct LibCompress,
+base64 and logged encoding, `/pf inject` for protocol, combat and partial-data
 paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
 request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
 For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
@@ -1747,16 +1985,20 @@ its own colour** and only the selected one carries the amber ring, and a footer 
 Clear, **`+`** (add color), the description box, the cost line and Save - **no control on the picture
 and no control outside the window**. The swatch row is **one row** and a palette larger than that row
 pages through it with **`<`** and **`>`**, which are hidden when there is nothing to page. Click the card and the pixel under the cursor must change; right
-click and the Erase tool must clear it to the checkerboard; the wheel zooms; the size buttons resize
+click on the card is an eyedropper and selects the swatch mapped to that card palette entry; the Erase
+tool left-clicks pixels to the checkerboard; the wheel zooms; the size buttons resize
 and keep what still fits; Undo, Clear, Add colour and Save must work from the buttons (Save reports
 the checksum in chat, and `/pf view me` shows the same card) - and **Undo must still work after
 Save**, because the history belongs to the window. Save reports the card it actually stored: a color
 that was added but never painted with is **dropped**, and the chat line says how many were. Hovering a tool, a size, a swatch, Undo, Clear,
 Add colour, Save or the status line must say what it does or what the rest of the status line holds;
-the erase line must read "empty", not "black". **Click into the description box and type**: the box
-has to take focus, show a caret and accept text, and `Editor.editRoute()` (printed by `/pf editor`)
-names whether the client gave us `InputBoxTemplate` or the bare fallback, and the box must be
-typed into without the add-on wiring a click handler, because the client refuses that assignment.
+the erase line must read "empty", not "black". **Click into the description box and type**: opening
+the editor must not steal keyboard focus, the box itself must be the click target, it must show the
+client's native caret only after a click, and it must accept text. `Editor.editRoute()` (printed by
+`/pf editor`) now reports the route first: `template scroll multiline arrows font` when
+`ScrollingEditBoxTemplate` answers, otherwise `plain direct mouse keyboard multiline arrows font`.
+The box must be clicked by the client itself, without the add-on wiring an
+`OnClick` handler, because the client refuses that assignment.
 Type a description with
 accents, Cyrillic or an emoji and it must stay whole, fold a new line into a space, and stop at 512
 **bytes** with the counter turning red past the limit. `/pf editor` (development) prints the card,
@@ -1801,7 +2043,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `659 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `710 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.
@@ -1824,20 +2066,23 @@ items, the stored card line in a tooltip, and the first real two-account `/pf re
 **shape** - a 40 x 22 square marked `PF` with the action named on hover, instead of a 140 px
 labelled button over the window's own text - and its *View PhotoFinger* variant still needs a
 peer who runs the add-on before it can be seen. `UI/Editor.lua` is **written and offline verified**
-(659 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
+(710 passed): the painter window, the crayon box, the sizes, undo, Clear, the description box and
 Save through `Store.setProfile`; the third round made the swatch row **one row** that pages with
-`<` and `>`, turned *Add colour* into a bare `+`, and made Save store the card with **only the colors
+`<` and `>`, turned *Add color* into a bare `+`, and made Save store the card with **only the colors
 it uses** (`Image.defragment`). The **fourth round** is the color ladder the user asked for: opening a
 card **keeps its format** (a truecolor import is not quietly turned into 8-bit), a truecolor card
 refuses the pencil and names the way in, a footer **Reduce** button steps `truecolor -> 8-bit ->
 4-bit`, a 4-bit card **widens** to 8-bit when it needs a 16th color, and the steps that change only
-storage go through `Image.reformat`, which merges nothing. That round is **not yet seen in game**: the
-look has to settle the ladder buttons, and still open there are the click-to-pixel probe print
-(`GetCursorPosition` with `GetEffectiveScale`/`GetLeft`/`GetBottom` - the pencil paints where the user
-clicks, but no probe has printed them), the `InputBoxTemplate` route and whether one click paints the
-pixel under the cursor. Also unresolved and waiting on the user: the **color picker** question (a
-`ColorPickerFrame` table exists, `ColorPickerShow`/`ColorPickerHide`/`ColorPickerFrameTemplate` are
-nil, so the entry point is unknown and the crayon box stays until a probe names it) and the
-**multi-line description** question (the wire is one line by design, so hard newlines need either a
-display-only fold or an escape convention). After those come the PF1 **paste import** in the same
+storage go through `Image.reformat`, which merges nothing. The **fifth round** answers the user's
+editor requests: `MAX_PALETTE` is 255 for `pal8`, the crayon box has 28 colors, right-clicking a
+swatch recolors it, `+` opens the client `ColorPickerFrame` when `SetupColorPickerAndShow` and
+`GetColorRGB` are present and falls back to the next crayon otherwise, Return no longer saves, and the
+Viewer decodes stored escaped newlines for display. The **description caret round** now matches the
+user's click-to-focus rule: the description field is a direct multiline `EditBox` child of the editor
+frame with `EnableMouse(true)`, `SetAutoFocus(false)`, `OnEscapePressed` to `ClearFocus`, and no
+overlay button, scroll child, custom cursor, or open-time `SetFocus`. That round is **not yet seen in
+game**: the look has to settle the ladder buttons, the picker, right-click recolor, the right-click
+eyedropper, and the native description caret after click; still open there is the click-to-pixel probe
+print (`GetCursorPosition` with `GetEffectiveScale`/`GetLeft`/`GetBottom` - the pencil paints where the
+user clicks, but no probe has printed them). After those come the PF1 **paste import** in the same
 window, then `Tools/pfedit.html`, then phase 5.

@@ -246,7 +246,7 @@ function ns.RegisterTests(name, fn)
 	testSuites[#testSuites + 1] = { name = name, fn = fn }
 end
 
-ns.RegisterCommand("selftest", "run the built in checks", function()
+local function runSelfTest(showReport)
 	local started = ns.Util.Now()
 	local passed, failed = 0, 0
 	local problems = {}
@@ -267,11 +267,53 @@ ns.RegisterCommand("selftest", "run the built in checks", function()
 		end
 	end
 
+	local lines = {}
+	lines[#lines + 1] = string.format("PhotoFinger selftest, client %s, %s",
+		GetBuildInfo(), ns.Util.formatStamp(ns.Util.stamp()))
+	for _, line in ipairs(problems) do
+		lines[#lines + 1] = line
+	end
+	lines[#lines + 1] = string.format("%d passed, %d failed in %d ms",
+		passed, failed, math.floor(ns.Util.Now() - started))
+
+	ns.lastSelfTest = table.concat(lines, "\n")
+
 	for _, line in ipairs(problems) do
 		ns.Util.Errorf("%s", line)
 	end
 	ns.Util.Printf("%d passed, %d failed in %d ms", passed, failed, math.floor(ns.Util.Now() - started))
-end)
+	if showReport then
+		if ns.Report then
+			local shown, why = ns.Report.open(ns.lastSelfTest)
+			if not shown then
+				ns.Util.Errorf("the report window failed: %s", tostring(why))
+			end
+		else
+			ns.Util.Print(ns.lastSelfTest)
+		end
+	end
+end
+
+ns.RegisterCommand("selftest", "run the built in checks; add report or copy to open a copyable report",
+	function(input)
+		local wanted = input and (input:find("report") or input:find("copy")) or nil
+		runSelfTest(wanted ~= nil)
+	end)
+
+ns.RegisterCommand("report", "show the last selftest report in a copyable frame", function()
+	if not ns.lastSelfTest or ns.lastSelfTest == "" then
+		ns.Util.Errorf("no selftest report yet; run /pf selftest report first.")
+		return
+	end
+	if not ns.Report then
+		ns.Util.Print(ns.lastSelfTest)
+		return
+	end
+	local shown, why = ns.Report.open(ns.lastSelfTest)
+	if not shown then
+		ns.Util.Errorf("the report window failed: %s", tostring(why))
+	end
+end, true)
 
 function addon.selfTest(check)
 	check("core/internal events are namespaced",

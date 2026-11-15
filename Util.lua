@@ -178,9 +178,8 @@ function Util.utf8Clean(bytes)
 end
 
 -- one printable line: control bytes (newline and tab among them) become spaces, and the byte
--- ceiling is honoured on a code point boundary. A description is sent in one group of frames and
--- shown on one line in the Browser and the Viewer, so a newline in it is never data. Text above
--- byte 127 is left alone: that is somebody's alphabet, not a control character.
+-- ceiling is honoured on a code point boundary. Plan text now carries newlines as escapes, but
+-- the channel itself still cannot see a raw control byte, and older records may still hold one.
 function Util.oneLine(text, limit)
 	local bytes = tostring(text or "")
 	local out = {}
@@ -197,6 +196,89 @@ function Util.oneLine(text, limit)
 		line = Util.utf8Cut(line, limit)
 	end
 	return line
+end
+
+local PLAN_ESCAPES = {
+	["\\"] = "\\\\",
+	["\n"] = "\\n",
+	["\r"] = "\\r",
+	["\t"] = "\\t",
+}
+
+local PLAN_UNESCAPES = {
+	["\\"] = "\\",
+	["n"] = "\n",
+	["r"] = "\r",
+	["t"] = "\t",
+}
+
+-- the plan travels as one printable line on the wire, so a user visible newline becomes a two
+-- byte escape and a literal backslash becomes two backslashes. Other control bytes stay spaces:
+-- the wire is printable, and a tab or NUL in somebody's clipboard text is not a feature.
+function Util.planEncode(text, limit)
+	local bytes = tostring(text or "")
+	local out, at = {}, 1
+	local used = 0
+	while at <= #bytes do
+		local width = codePointBytes(bytes:byte(at))
+		local raw = bytes:sub(at, at + width - 1)
+		local value = bytes:byte(at)
+		local piece = PLAN_ESCAPES[raw]
+		if not piece then
+			if value < 32 or value == 127 then
+				piece = " "
+			else
+				piece = raw
+			end
+		end
+		if type(limit) == "number" and used + #piece > limit then
+			break
+		end
+		out[#out + 1] = piece
+		used = used + #piece
+		at = at + width
+	end
+	return table.concat(out)
+end
+
+-- the inverse of planEncode. A trailing or unknown backslash is left alone rather than dropped,
+-- because malformed input should be visible instead of silently changing the user's words.
+function Util.planDecode(text)
+	local bytes = tostring(text or "")
+	local out, at = {}, 1
+	while at <= #bytes do
+		local byte = bytes:byte(at)
+		local width = codePointBytes(byte)
+		local raw = bytes:sub(at, at + width - 1)
+		if raw == "\\" and at < #bytes then
+			local following = bytes:sub(at + 1, at + 1)
+			if PLAN_UNESCAPES[following] then
+				out[#out + 1] = PLAN_UNESCAPES[following]
+				at = at + 2
+			else
+				out[#out + 1] = raw
+				at = at + 1
+			end
+		else
+			out[#out + 1] = raw
+			at = at + width
+		end
+	end
+	return table.concat(out)
+end
+
+function Util.planLineCount(text)
+	local decoded = Util.planDecode(text)
+	if decoded == "" then
+		return 1
+	end
+	local count = 1
+	for i = 1, #decoded do
+		if decoded:byte(i) == 10 then
+			count = count + 1
+		end
+	end
+	return count
 end
 
 function Util.Now()
