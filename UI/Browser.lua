@@ -17,7 +17,7 @@ Browser.VISIBLE_ROWS = VISIBLE_ROWS
 Browser.MAX_ROWS = MAX_ROWS
 
 local frame, scrollFrame, scrollChild, title, statusLine
-local viewButton, requestButton, purgeButton
+local viewButton, copyButton, requestButton, purgeButton
 local rows = {}
 local shown = {}
 local selectedKey = nil
@@ -162,9 +162,25 @@ local function build()
 		end
 	end)
 
+	copyButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	copyButton:SetSize(64, 22)
+	copyButton:SetPoint("BOTTOMLEFT", viewButton, "BOTTOMRIGHT", 4, 0)
+	copyButton:SetText("Copy")
+	copyButton:SetScript("OnClick", function()
+		local pf, second = Browser.copySelected("all")
+		if not pf then
+			ns.Util.Errorf("%s", tostring(second))
+			return
+		end
+		ns.Util.Printf("copied %s as your PhotoFinger: %s, sum %s.",
+			tostring(second),
+			tostring(pf and pf:describe() or "saved"),
+			tostring(pf and pf:checksum() or "?"))
+	end)
+
 	requestButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	requestButton:SetSize(96, 22)
-	requestButton:SetPoint("BOTTOMLEFT", viewButton, "BOTTOMRIGHT", 4, 0)
+	requestButton:SetPoint("BOTTOMLEFT", copyButton, "BOTTOMRIGHT", 4, 0)
 	requestButton:SetText("Re-request")
 	requestButton:SetScript("OnClick", function()
 		local entry = Browser.selected()
@@ -269,6 +285,7 @@ function Browser.refresh()
 
 	local hasSelection = selectedKey ~= nil
 	viewButton:SetEnabled(hasSelection and hasImage(selectedKey))
+	copyButton:SetEnabled(hasSelection)
 	requestButton:SetEnabled(hasSelection)
 	purgeButton:SetEnabled(hasSelection)
 end
@@ -325,6 +342,18 @@ function Browser.purgeSelected()
 	return name
 end
 
+function Browser.copySelected(mode)
+	local entry = Browser.selected()
+	if not entry then
+		return nil, "nothing is selected"
+	end
+	local saved, why = ns.Store.copyReceivedAsOwn(entry.name, mode or "all")
+	if not saved then
+		return nil, why
+	end
+	return ns.Store.profilePF(), entry.name
+end
+
 function Browser.open(name)
 	build()
 	if name and name ~= "" then
@@ -358,6 +387,41 @@ end)
 
 --------------------------------------------------------------------------------
 -- checks
+
+local function browserCopyChecks(check)
+	local db = ns.Store.init()
+	local savedProfile = db and db.profile
+	local savedReceived = {}
+	for key, value in pairs(ns.Store.received) do
+		savedReceived[key] = value
+	end
+
+	local ran, why = pcall(function()
+		local pf, copiedName, copyError = Browser.copySelected("text")
+		local profile = ns.Store.profile()
+		check("browser/copySelected copies text from the selected entry",
+			pf ~= nil and copiedName ~= nil and profile ~= nil
+				and profile.desc == "text only",
+			tostring(copyError))
+		local stored = ns.Store.profilePF()
+		check("browser/copySelected leaves a readable profile",
+			stored ~= nil and stored:planText() == "text only", "profile unreadable")
+	end)
+
+	if db then
+		db.profile = savedProfile
+	end
+	wipe(ns.Store.received)
+	for key, value in pairs(savedReceived) do
+		ns.Store.received[key] = value
+	end
+	check("browser/copy checks put the profile and list back",
+		ns.Store.profile() == savedProfile and ns.Store.lookup("gamma") ~= nil,
+		"state was left changed")
+	if not ran then
+		check("browser/the copy checks did not raise", false, why)
+	end
+end
 
 function Browser.selfTest(check)
 	local saved = {}
@@ -454,6 +518,10 @@ function Browser.selfTest(check)
 	Browser.select("gamma")
 	local refused, reason = Browser.view()
 	check("browser/view refuses a plan only entry", refused == nil, reason or "viewed it")
+
+	check("browser/gamma is selected for the copy check", Browser.select("gamma") == true,
+		"not selected")
+	browserCopyChecks(check)
 
 	Browser.close()
 	check("browser/close hides the window", Browser.isOpen() == false, Browser.isOpen())

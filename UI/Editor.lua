@@ -110,6 +110,7 @@ local infoShort, infoDetail = "", {}
 local closeWarningShown = false
 local dirtyToken = 0
 local warnedToken = 0
+local savedPF = nil
 local focusCalls = 0
 local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, addButton, reduceButton, commitButton
 local pageBack, pageForward
@@ -1830,28 +1831,36 @@ function Editor.planDirty()
 end
 
 function Editor.storedText()
-	local profile = ns.Store.profile()
-	local desc = profile and profile.desc or ""
+	local desc = savedPF and savedPF.desc or ""
+	if ns.PF then
+		return ns.PF.normalizePlan(desc, PLAN_LIMIT)
+	end
 	return ns.Util.planEncode(ns.Util.planDecode(desc), PLAN_LIMIT)
 end
 
 function Editor.textDirty()
-	return tostring(Editor.storedPlan() or "") ~= tostring(Editor.storedText() or "")
+	return ns.PF.normalizePlan(Editor.storedPlan(), PLAN_LIMIT)
+		~= ns.PF.normalizePlan(savedPF and savedPF.desc or "", PLAN_LIMIT)
 end
 
 function Editor.imageDirty()
-	local profile = ns.Store.profile()
 	if not working then
-		return profile ~= nil
+		return savedPF ~= nil
 	end
-	local clean = ns.Image.defragment(working) or working
-	local current = ns.Image.checksumHex(clean)
-	local saved = profile and profile.sum
-	return tostring(current or "") ~= tostring(saved or "")
+	if not savedPF then
+		return true
+	end
+	return not ns.PF.imagesEqual(working, savedPF.image)
 end
 
 function Editor.contentDirty()
-	return Editor.textDirty() or Editor.imageDirty()
+	if not working then
+		return savedPF ~= nil
+	end
+	if not savedPF then
+		return true
+	end
+	return not ns.PF.matches(savedPF, working, Editor.storedPlan())
 end
 
 function Editor.storedPlan()
@@ -2430,6 +2439,7 @@ function Editor.commit()
 	if not saved then
 		return nil, saveError
 	end
+	savedPF = ns.Store.profilePF() or ns.PF.new(stored, text, { name = "You", source = "profile" })
 	-- saving does not end the editing session: the undo history survives Save, so a user who saves
 	-- and then decides the last stroke was wrong can still take it back. The history belongs to the
 	-- window, not to the save, and reset() and open() clear it
@@ -2453,8 +2463,9 @@ function Editor.open(startOrSize)
 	build()
 	focusCalls = 0
 
+	local changedCard = startOrSize ~= nil or not working
 	local usedExisting = false
-	if startOrSize ~= nil or not working then
+	if changedCard then
 		local img, used = startFrom(startOrSize)
 		if not img then
 			return nil, used
@@ -2470,8 +2481,13 @@ function Editor.open(startOrSize)
 				return nil, resizeError
 			end
 		end
-		-- a blank card starts with no description: seeding it from the stored one would put the
-		-- old plan on a card that is meant to be new, and the user would save it back unknowingly
+	end
+	tool = (working and working.fmt ~= "rgb24") and "pencil" or nil
+	zoom = working and working.h > 32 and 3 or DEFAULT_ZOOM
+	swatchPage = 0
+	-- a blank card starts with no description: seeding it from the stored one would put the
+	-- old plan on a card that is meant to be new, and the user would save it back unknowingly
+	if changedCard then
 		if usedExisting then
 			Editor.setPlan(ns.Store.description())
 		else
@@ -2481,16 +2497,29 @@ function Editor.open(startOrSize)
 		Editor.setPlan(ns.Store.description())
 	end
 	resetHistory()
-	tool = (working and working.fmt ~= "rgb24") and "pencil" or nil
-	zoom = working.h > 32 and 3 or DEFAULT_ZOOM
-	swatchPage = 0
 	closeWarningShown = false
 	dirtyToken = 0
 	warnedToken = 0
+	savedPF = ns.Store.profilePF() or nil
 
 	Editor.refresh()
 	frame:Show()
 	frame:Raise()
+	return true
+end
+
+-- received PhotoFingers are never edited in place. A future Browser or menu surface can open a
+-- copy as a draft; the draft's saved baseline remains the player's own stored profile.
+function Editor.openPF(pf)
+	local editing, copyError = ns.PF.copyForEditing(pf)
+	if not editing then
+		return nil, copyError
+	end
+	local opened, openError = Editor.open(editing.image)
+	if not opened then
+		return opened, openError
+	end
+	Editor.setPlan(editing:description())
 	return true
 end
 
@@ -2534,6 +2563,7 @@ function Editor.reset()
 	closeWarningShown = false
 	dirtyToken = 0
 	warnedToken = 0
+	savedPF = nil
 	resetHistory()
 	return true
 end
@@ -2759,6 +2789,35 @@ function Editor.runDuplicatePaletteChecks(check)
 		and dur2 == 0 and dug2 == 0 and dub2 == 0,
 		tostring(dupUndoMap) .. " " .. tostring(dupOption and dupOption[1])
 		.. " " .. tostring(dur2) .. "," .. tostring(dug2) .. "," .. tostring(dub2))
+end
+
+local function editorDraftChecks(check)
+	local draftCard = ns.Image.quantize(ns.Image.testCard(16, 16), "pal8")
+	local draftBytes = draftCard and ns.Image.serialize(draftCard)
+	local draft = draftCard and ns.Store.remember("EditorDraft", draftCard, "draft peer")
+	check("editor/openPF has a received card to copy", draft ~= nil and draftBytes ~= nil,
+		"no draft source")
+
+	local openedDraft, draftError = Editor.openPF(draft)
+	local draftImage = Editor.image()
+	check("editor/openPF opens a copy and not the received object",
+		openedDraft and draftImage ~= draftCard and draftImage ~= (draft and draft.image)
+			and ns.Image.serialize(draftImage) == draftBytes,
+		tostring(draftError))
+	check("editor/openPF puts the received plan into the box",
+		Editor.plan() == "draft peer", "|" .. tostring(Editor.plan()) .. "|")
+	Editor.setTool("pencil")
+	Editor.paint(1, 1)
+	check("editor/openPF paints into the copy, not the received PhotoFinger",
+		ns.Image.serialize(draftCard) == draftBytes
+			and draft ~= nil and ns.Image.serialize(draft.image) == draftBytes,
+		"the received image changed")
+	check("editor/an openPF draft is not the saved card yet",
+		Editor.contentDirty() == true, "draft looked saved")
+
+	ns.Store.forget("editorDraft")
+	check("editor/openPF checks clean up their received entry",
+		ns.Store.lookup("editorDraft") == nil, "left a draft entry")
 end
 
 function Editor.runChecks(check)
@@ -3685,6 +3744,8 @@ function Editor.runChecks(check)
 	check("editor/what is saved is what the box held",
 		type(savedPlan) == "string" and ns.Store.description() == foreign,
 		"|" .. tostring(ns.Store.description()) .. "|")
+
+	editorDraftChecks(check)
 end
 
 -- the checks run inside a pcall so the window, the card and the chat are put back even when one

@@ -3,6 +3,8 @@ local _, ns = ...
 local Viewer = {}
 ns.Viewer = Viewer
 
+local PF = ns.PF
+
 local MIN_ZOOM = 1
 local MAX_ZOOM = 16
 local DEFAULT_ZOOM = 8
@@ -273,16 +275,20 @@ function Viewer.show(name)
 	return Viewer.showEntry(entry)
 end
 
-function Viewer.showProfile()
-	local img = ns.Store.profileImage()
-	if not img then
-		return nil, "no profile stored"
+function Viewer.showPF(pf, entry)
+	if not pf then
+		return nil, "nothing to show"
 	end
-	return Viewer.showEntry({ name = "You", image = img, desc = ns.Store.description() })
-end
 
-function Viewer.showEntry(entry)
-	if not entry or not entry.image then
+	local image = pf.image
+	local name = pf.name or pf.key or ""
+	local desc = pf.desc
+	if PF and PF.is(pf) then
+		image = pf.image
+		name = pf:displayName()
+		desc = pf:planText()
+	end
+	if not image then
 		return nil, "that PhotoFinger has no image"
 	end
 	if ns.addon.Locked() then
@@ -291,25 +297,46 @@ function Viewer.showEntry(entry)
 
 	build()
 
-	local ok, runCount = paint(entry.image)
+	local ok, runCount = paint(image)
 	if not ok then
 		ns.Util.Errorf("that image needs %d textures, the pool holds %d.", runCount, POOL_CAP)
 		return nil, "too many runs"
 	end
 
-	shown = entry
-	shownIndex = Viewer.indexOf(entry)
-	local shownPlan = planForDisplay(entry.desc)
-	title:SetText(entry.name or "")
+	shown = entry or pf
+	shownIndex = entry and Viewer.indexOf(entry) or 0
+	local shownPlan = planForDisplay(desc)
+	title:SetText(name)
 	planLine:SetText(shownPlan)
-	statusLine:SetText(statusText(entry.image, runCount))
-	local rows = relayoutFooter(entry.desc)
-	fit(entry.image.w, entry.image.h, rows)
+	statusLine:SetText(statusText(image, runCount))
+	local rows = relayoutFooter(desc)
+	fit(image.w, image.h, rows)
 	refreshZoomButtons()
 
 	frame:Show()
 	frame:Raise()
 	return true
+end
+
+function Viewer.showProfile()
+	local pf = ns.Store.profilePF()
+	if not pf then
+		return nil, "no profile stored"
+	end
+	return Viewer.showPF(pf)
+end
+
+function Viewer.showEntry(entry)
+	if not entry then
+		return nil, "nothing to show"
+	end
+	if not entry.image then
+		return nil, "that PhotoFinger has no image"
+	end
+	if PF then
+		return Viewer.showPF(PF.fromEntry(entry), entry)
+	end
+	return Viewer.showPF(entry, entry)
 end
 
 function Viewer.setZoom(value)

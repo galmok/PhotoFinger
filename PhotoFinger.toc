@@ -19,6 +19,7 @@ Util.lua
 UI\Report.lua
 Codec.lua
 Image.lua
+PF.lua
 Store.lua
 Comm.lua
 UI\Viewer.lua

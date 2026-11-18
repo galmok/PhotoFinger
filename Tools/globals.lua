@@ -9,7 +9,7 @@ end
 
 local root = os.getenv("PHOTOFINGER") or ".."
 local ns = {}
-for _, file in ipairs({ "Core.lua", "Util.lua", "UI/Report.lua", "Codec.lua", "Image.lua", "Store.lua", "Comm.lua",
+for _, file in ipairs({ "Core.lua", "Util.lua", "UI/Report.lua", "Codec.lua", "Image.lua", "PF.lua", "Store.lua", "Comm.lua",
 	"UI/Viewer.lua", "UI/Editor.lua", "UI/Browser.lua", "UI/Menu.lua", "UI/Tooltip.lua",
 	"UI/Options.lua", "UI/Inspect.lua" }) do
 	local chunk, loadError = loadfile(root .. "/" .. file)

@@ -67,9 +67,14 @@ function Store.encode(img, desc)
 		return nil, serializeError
 	end
 	-- the plan is kept printable in SavedVariables as well: the editor stores newlines as escaped
-	-- text, and a raw newline from an older caller or a hand edited record is folded to a space
+	-- text, and a raw newline from an older caller or a hand edited record is folded through the
+	-- same PF normalizer the editor uses, so a stored record does not need a private format layer.
 	if desc ~= nil then
-		desc = ns.Util.oneLine(desc, PLAN_LIMIT)
+		if ns.PF then
+			desc = ns.PF.normalizePlan(desc, PLAN_LIMIT)
+		else
+			desc = ns.Util.oneLine(desc, PLAN_LIMIT)
+		end
 	end
 	local compressed, compressError = ns.Codec.Compress(serialized, "max", "auto")
 	if not compressed then
@@ -154,6 +159,101 @@ function Store.description()
 	return profile and profile.desc
 end
 
+function Store.profilePF()
+	local profile = Store.profile()
+	if not profile then
+		return nil, "no profile stored"
+	end
+
+	local img, record = Store.decode(profile)
+	if not img then
+		return nil, record
+	end
+
+	return ns.PF.fromImage(img, record.desc, {
+		name = "You",
+		when = record.updated,
+		sum = record.sum,
+		source = "profile",
+	})
+end
+
+function Store.setProfilePF(pf)
+	if not pf then
+		return nil, "no PhotoFinger to store"
+	end
+
+	pf = ns.PF.fromEntry(pf)
+	if not pf then
+		return nil, "not a PhotoFinger"
+	end
+	if not pf.image then
+		return nil, "that PhotoFinger has no image"
+	end
+
+	return Store.setProfile(pf.image, pf:planText())
+end
+
+function Store.lookupPF(name)
+	return ns.PF.fromEntry(Store.lookup(name))
+end
+
+function Store.copyReceivedAsOwn(name, mode)
+	local entry = Store.lookup(name)
+	if not entry then
+		return nil, "nothing received from " .. tostring(name)
+	end
+
+	local pf = ns.PF.fromEntry(entry)
+	if not pf then
+		return nil, "that received entry is not readable"
+	end
+
+	mode = string.lower(tostring(mode or "all"))
+	if mode == "img" or mode == "picture" then
+		mode = "image"
+	elseif mode == "both" or mode == "everything" then
+		mode = "all"
+	end
+	if mode ~= "image" and mode ~= "text" and mode ~= "all" then
+		return nil, "copy mode must be image, text or all"
+	end
+
+	local rawProfile = Store.profile()
+	local currentPF = Store.profilePF()
+	if rawProfile and not currentPF then
+		return nil, "the stored profile cannot be read"
+	end
+
+	local newImage = currentPF and currentPF.image
+	local newDesc = currentPF and currentPF:planText() or ""
+
+	if mode == "image" and not pf.image then
+		return nil, "no image received from " .. tostring(name)
+	end
+	if (mode == "all" or mode == "image") and pf.image then
+		newImage = ns.Image.copy(pf.image)
+	end
+	if mode == "all" or mode == "text" then
+		newDesc = pf:planText()
+	end
+
+	if not newImage then
+		local blank = ns.Image.new(32, 32, "pal8")
+		if not blank then
+			return nil, "cannot make a blank PhotoFinger for that copy"
+		end
+		newImage = blank
+	end
+
+	local copiedPF = ns.PF.new(newImage, newDesc, { source = "own-copy" })
+	if currentPF and ns.PF.equals(copiedPF, currentPF) then
+		return nil, "that is already your PhotoFinger"
+	end
+
+	return Store.setProfile(newImage, newDesc)
+end
+
 function Store.setting(key, default)
 	local settings = Store.init().settings
 	if settings[key] == nil then
@@ -173,10 +273,14 @@ function Store.remember(name, img, desc)
 		return nil, "no sender name"
 	end
 	if desc ~= nil then
-		desc = ns.Util.oneLine(desc, PLAN_LIMIT)
+		if ns.PF then
+			desc = ns.PF.normalizePlan(desc, PLAN_LIMIT)
+		else
+			desc = ns.Util.oneLine(desc, PLAN_LIMIT)
+		end
 	end
 	local serialized = ns.Image.serialize(img)
-	Store.received[key] = {
+	local entry = {
 		key = key,
 		name = strtrim(name),
 		image = img,
@@ -184,6 +288,12 @@ function Store.remember(name, img, desc)
 		sum = serialized and ns.Codec.ChecksumHex(serialized),
 		when = ns.Util.stamp(),
 	}
+	-- received cache records are the PhotoFinger object layer, while still keeping the plain
+	-- name/image/desc/sum/when fields the Browser, Viewer and chat commands already read.
+	if ns.PF then
+		entry = ns.PF.fromEntry(entry)
+	end
+	Store.received[key] = entry
 	-- the Browser listens for this so a finished transfer appears without a reopen
 	ns.addon.Dispatch("PhotoFingerReceived", Store.received[key])
 	return Store.received[key]
@@ -307,6 +417,37 @@ end, true)
 
 ns.RegisterCommand("purge", "drop every received PhotoFinger from memory", function()
 	ns.Util.Print("dropped %d received PhotoFinger(s).", Store.purge())
+end)
+
+local COPY_MODES = {
+	all = true, text = true, image = true, img = true, picture = true,
+	both = true, everything = true,
+}
+
+ns.RegisterCommand("copy", "copy a received PhotoFinger as your own: copy <name> [image|text|all]", function(input)
+	local argument = strtrim(input or "")
+	if argument == "" then
+		ns.Util.Errorf("usage: /pf copy <name> [image|text|all]")
+		return
+	end
+
+	local name, mode = argument, "all"
+	local head, tail = argument:match("^(.-)%s+([%a]+)$")
+	if head and tail and COPY_MODES[tail:lower()] then
+		name = strtrim(head)
+		mode = tail
+	end
+
+	local saved, why = Store.copyReceivedAsOwn(name, mode)
+	if not saved then
+		ns.Util.Errorf("%s", tostring(why))
+		return
+	end
+	local pf = Store.profilePF()
+	ns.Util.Printf("copied %s as your PhotoFinger: %s, sum %s.",
+		tostring(name),
+		tostring(pf and pf:describe() or "saved"),
+		tostring(pf and pf:checksum() or "?"))
 end)
 
 function Store.selfTest(check)
@@ -477,6 +618,98 @@ function Store.selfTest(check)
 
 		check("store.purge clears the cache", Store.purge() == existing + 1, Store.purge() .. " of " .. (existing + 1))
 		check("store.lookup after purge is empty", Store.lookup("galmk") == nil, "still there")
+
+		local copy = ns.Commands.copy
+		check("store/the copy command is registered", copy ~= nil and copy.help ~= nil, "not registered")
+
+		local function driveCopy(argument)
+			if not copy then
+				return false, "no copy command", nil
+			end
+			local saidBefore = #said
+			ns.Util.Printf = function(format, ...)
+				said[#said + 1] = string.format(format, ...)
+			end
+			ns.Util.Print = function(text)
+				said[#said + 1] = tostring(text)
+			end
+			ns.Util.Errorf = function(format, ...)
+				said[#said + 1] = "error: " .. string.format(format, ...)
+			end
+			local ran, why = pcall(copy.handler, argument)
+			ns.Util.Printf, ns.Util.Print, ns.Util.Errorf = plainPrintf, plainPrint, plainErrorf
+			return ran, why, said[saidBefore + 1]
+		end
+
+		local cardSum = ns.Codec.ChecksumHex(ns.Image.serialize(card))
+		local copyBase, copyWhy = Store.setProfile(card, "mine")
+		check("store/copy tests start from a known profile", copyBase ~= nil, tostring(copyWhy))
+
+		local copyPeer = Store.remember("CopyPeer", card, "mine")
+		check("store/received entries are PhotoFinger objects",
+			copyPeer ~= nil and ns.PF.is(copyPeer), "not a PF")
+
+		local sameCopy, sameWhy = Store.copyReceivedAsOwn("copypeer", "all")
+		check("store/copying an identical received PF says it is already yours",
+			sameCopy == nil and sameWhy == "that is already your PhotoFinger",
+			tostring(sameCopy) .. " " .. tostring(sameWhy))
+
+		local textPeer = Store.remember("TextPeer", nil, "text only")
+		check("store/a plan-only received entry is accepted", textPeer ~= nil, "remember refused")
+
+		local textCopy, textWhy = Store.copyReceivedAsOwn("textpeer", "text")
+		local textProfile = Store.profile()
+		check("store/copying text keeps the current image and takes the received text",
+			textCopy ~= nil and textProfile ~= nil and textProfile.desc == "text only"
+				and textProfile.sum == cardSum,
+			tostring(textWhy) .. " " .. tostring(textProfile and textProfile.desc))
+
+		local imageCopy, imageWhy = Store.copyReceivedAsOwn("copypeer", "image")
+		local currentBeforeImage = Store.profile()
+		check("store/copying the same image keeps the current text and refuses as already yours",
+			imageCopy == nil and imageWhy == "that is already your PhotoFinger"
+				and currentBeforeImage ~= nil and currentBeforeImage.desc == "text only"
+				and currentBeforeImage.sum == cardSum,
+			tostring(imageCopy) .. " " .. tostring(imageWhy))
+
+		local otherCard = ns.Image.new(16, 16, "pal8")
+		local otherSum = otherCard and ns.Codec.ChecksumHex(ns.Image.serialize(otherCard))
+		local imagePeer = Store.remember("ImagePeer", otherCard, "image peer")
+		check("store/an image-only received entry is accepted", imagePeer ~= nil, "remember refused")
+
+		local otherCopy, otherWhy = Store.copyReceivedAsOwn("imagepeer", "image")
+		local imageProfile = Store.profile()
+		check("store/copying a different image keeps the current text and takes the received image",
+			otherCopy ~= nil and imageProfile ~= nil and imageProfile.desc == "text only"
+				and imageProfile.sum == otherSum,
+			tostring(otherWhy) .. " " .. tostring(imageProfile and imageProfile.desc))
+
+		local ranCopy, copyCommandWhy, copyLine = driveCopy("CopyPeer all")
+		check("store/the copy command copies all when asked",
+			ranCopy and tostring(copyLine):find("copied CopyPeer", 1, true) ~= nil,
+			tostring(copyLine) .. " " .. tostring(copyCommandWhy))
+		local allProfile = Store.profile()
+		check("store/the copy command default all takes the received text too",
+			allProfile ~= nil and allProfile.desc == "mine", tostring(allProfile and allProfile.desc))
+
+		local ranTextMode, _, textModeLine = driveCopy("CopyPeer text")
+		check("store/the copy command reads a mode word off the end",
+			ranTextMode and tostring(textModeLine):find("already your PhotoFinger", 1, true) ~= nil,
+			tostring(textModeLine))
+
+		local ranUnknown, _, unknownLine = driveCopy("Nobody all")
+		check("store/the copy command names an unknown peer",
+			ranUnknown and tostring(unknownLine):find("nothing received", 1, true) ~= nil,
+			tostring(unknownLine))
+
+		local purgeCopies = Store.purge()
+		check("store/copy tests leave the received cache empty",
+			purgeCopies >= 1 and Store.lookup("copypeer") == nil
+				and Store.lookup("textpeer") == nil, tostring(purgeCopies))
+		check("store/the copy checks put the chat functions back",
+			ns.Util.Printf == plainPrintf and ns.Util.Print == plainPrint
+				and ns.Util.Errorf == plainErrorf, "a muted function was left installed")
+
 		check("store stamp survives a session", ns.Util.stamp() > 1000000000, ns.Util.stamp())
 	end)
 

@@ -629,6 +629,34 @@ Read it before continuing.
   - and the multiline `EditBox` paste behaviour, which the template should now make possible. The
   ladder buttons and their tooltips are **not seen in game yet** either. The PF1
   **paste import** is the next increment in the same window.
+- **PF object layer and copy received as own is done offline.** `PF.lua` adds `ns.PF` as the
+  thin domain object over the existing `Image` + plan text fields: it keeps the old
+  `image`, `desc`, `name`, `key`, `when`, `sum` and `source` fields readable for Browser,
+  Viewer, Menu, Tooltip and chat, while `description()`, `planText()`, `checksum()`,
+  `describe()`, `equals()`, `matches()`, `copyForEditing()` and `copyAsOwn()` are methods.
+  `PF.new`, `PF.fromImage` and `PF.fromEntry` wrap saved records and received cache entries;
+  SavedVariables still stores plain tables, never metatables.
+  - `Store.remember` now stores `ns.PF` objects, and `Store.profilePF()`,
+    `Store.setProfilePF(pf)`, `Store.lookupPF(name)` and `Store.copyReceivedAsOwn(name, mode)`
+    are the store-side helpers. `/pf copy <name> [image|text|all]` is registered as a normal
+    command. Copying refuses when the copied result is already the user's stored PhotoFinger,
+    copies text-only peer text into the current image, copies a different received image while
+    keeping the current text, and accepts `all` as the default mode.
+  - `Viewer.showPF(pf, entry)` is the object route, `Viewer.showProfile()` uses
+    `Store.profilePF()`, and `Viewer.showEntry(entry)` wraps the cache entry through
+    `PF.fromEntry()` while still using the cache entry as the received-list identity.
+  - `Editor.openPF(pf)` never edits a received PhotoFinger in place: it opens a copy through
+    `PF.copyForEditing()` and keeps the user's saved profile as the dirty baseline. The editor
+    selftest has a draft check that remembers a peer, paints the draft, asserts the received
+    image bytes did not change, and forgets the draft entry.
+  - `Browser.copySelected(mode)` and the Browser footer **Copy** button copy the selected received
+    entry through `Store.copyReceivedAsOwn`. The Browser API itself stays quiet; the button handler
+    prints the copied profile.
+  - The new `pf` suite is registered, and the Store suite pins copy behavior, the Browser suite pins
+    the selected-entry copy path, and the Editor suite pins `Editor.openPF` drafts. Offline:
+    **750 passed, 0 failed**. In game the PF/copy selftest path, the Browser Copy button, and a
+    quick edit-window test were seen working. A real two-account peer copy/request remains
+    unverified.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
@@ -693,7 +721,7 @@ Read it before continuing.
 Delete `PhotoFinger.xml`; load everything from the TOC. Modules over
 `local _, ns = ...`, one file each:
 
-`Core` `Util` `UI/Report` `Codec` `Image` `Store` `Comm` `UI/Viewer` `UI/Editor` `UI/Browser`
+`Core` `Util` `UI/Report` `Codec` `Image` `PF` `Store` `Comm` `UI/Viewer` `UI/Editor` `UI/Browser`
 `UI/Menu` `UI/Tooltip` `UI/Options` `UI/Inspect`
 
 Stay dependency-free apart from the three libraries; no AceAddon (a lifecycle library is
@@ -701,9 +729,11 @@ scope creep and another download gate).
 
 ## What exists right now
 
-Loaded by the TOC in this order: `Core` `Util` `UI/Report` `Codec` `Image` `Store` `Comm`
+Loaded by the TOC in this order: `Core` `Util` `UI/Report` `Codec` `Image` `PF` `Store` `Comm`
 `UI/Viewer` `UI/Editor` `UI/Browser` `UI/Menu` `UI/Tooltip` `UI/Options` `UI/Inspect`. All
-modules share one namespace table via `local _, ns = ...`. Editor loads after Viewer because
+modules share one namespace table via `local _, ns = ...`. `PF` loads after `Image` and before
+`Store`; Store wraps profile records and received cache entries in it, and the UI modules read the
+backward-compatible fields plus the PF methods. Editor loads after Viewer because
 it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
 
 - `Core.lua` - `ns.addon` (frame, `Subscribe`/`Unsubscribe`/`Dispatch` event bus with
@@ -744,10 +774,16 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
    `fmt == img.fmt` is skipped when that clamp would actually reduce the palette.
    `reformat` changes only the storage (palette and indexes carried across untouched) and refuses
    when the palette does not fit the smaller format or either side is rgb24; `quantize` is the lossy
-   step and stays separate from it.
+    step and stays separate from it.
+- `PF.lua` - `ns.PF`: `new` `fromImage` `fromEntry` `is`, plus methods `hasImage` `planText`
+  `description` `displayName` `updated` `checksum` `describe` `canonicalBytes` `equals`
+  `matches` `copyForEditing` `copyAsOwn`. PF objects are runtime wrappers over `Image` plus a
+  normalized plan string. `PF.normalizePlan`, `PF.imagesEqual`, `PF.matchesImagePlan`,
+  `PF.canonicalImageBytes` and `PF.imageChecksum` are the helpers behind identity.
 - `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
-  `encode` `decode` `setting` `setSetting` `remember` `lookup` `purge` `forget` `order`,
-  and `Store.received` (memory only, keyed by lowercased name). Entries carry their own
+  `profilePF` `setProfilePF` `lookupPF` `copyReceivedAsOwn` `encode` `decode` `setting`
+  `setSetting` `remember` `lookup` `purge` `forget` `order`, and `Store.received` (memory only,
+  keyed by lowercased name). Entries are wrapped as `ns.PF` objects but keep their own
   `key`, so the UI can hold an identity rather than a name. `setProfile` decodes the record it
   just encoded and refuses with the reason when it does not read back, so an unreadable profile
   is never installed.
@@ -757,8 +793,8 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   five responder values.
 - `UI/Viewer.lua` - `ns.Viewer`: `runs` `show` `showProfile` `showEntry` `close`
   `isOpen` `current` `step` `setZoom` `zoom` `zoomIn` `zoomOut` `frame` `receivedOrder`
-  `indexOf` `poolSize`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
-- `UI/Editor.lua` - `ns.Editor`: `open(startOrSize)` `close` `reset` `isOpen` `refresh` `image`
+  `indexOf` `poolSize` `showPF`, plus `MIN_ZOOM`/`MAX_ZOOM`/`POOL_CAP`.
+- `UI/Editor.lua` - `ns.Editor`: `open(startOrSize)` `openPF(pf)` `close` `reset` `isOpen` `refresh` `image`
   `palette` `colour` `cardIndexForOption(index)` `tool` `zoom` `size` `plan` `setPlan` `planDirty()` `setTool` `setColour` `addColour`
   `paint(x, y, which)` `paintAt(box, api, button)` `resize(w, h)` `clearCard` `undo` `canUndo`
   `dirty` `contentDirty` `commit` `estimate(img)` `setZoom` `zoomIn` `zoomOut` `frame` `canvas` `planBox`
@@ -782,7 +818,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   recorded in a module list, and the suite clicks each one, because a handler naming a function
   that does not exist only fails when a user presses it.
 - `UI/Browser.lua` - `ns.Browser`: `open` `close` `isOpen` `refresh` `entries`
-  `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `purgeSelected`
+  `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `copySelected` `purgeSelected`
   `scrollHeight` `frame`, plus `ROW_H`/`VISIBLE_ROWS`/`MAX_ROWS`.
 - `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
   `playerName` `isSelf` `isFriendlyPlayer` `request` `view` `viewSelf` `purge`, plus `tags`.
@@ -813,7 +849,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   the user's inspect window. `/pf inspect` is the development diagnostic.
 
 Slash commands: `help` `version` `selftest [report|copy]` `report` `profile`
-`testcard [size] [pal8|pal4|truecolor]` `purge` `who`
+`testcard [size] [pal8|pal4|truecolor]` `purge` `copy <name> [image|text|all]` `who`
 `stats` `policy [value] [name]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
 `menu [on|off]` `tooltip [on|off]` `inspect` `edit [new] [16|32|64]` `codecprobe` `codecvars`
@@ -823,7 +859,7 @@ Slash commands: `help` `version` `selftest [report|copy]` `report` `profile`
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core, report,
-codec, image, store, comm, viewer, editor, browser, menu, tooltip, options, inspect.
+codec, image, pf, store, comm, viewer, editor, browser, menu, tooltip, options, inspect.
 
 ## Phase 0 - skeleton and repairs (done)
 
@@ -1018,8 +1054,11 @@ through ChatThrottleLib and never leaves the game. PF1 carries the canonical byt
   The template puts its scrollbar just **outside** the right edge of the scroll frame, so
   the scroll frame is inset by `SCROLLBAR` or the bar hangs off the window.
 - Left click selects, right click selects **and** opens the Viewer. The footer has
-  `View`, `Re-request` and `Purge`, enabled only when something is selected, with
-  `View` additionally requiring an image so a plan-only entry cannot be "viewed".
+  `View`, `Copy`, `Re-request` and `Purge`, enabled when something is selected, with
+  `View` additionally requiring an image so a plan-only entry cannot be "viewed". `Copy`
+  uses `Store.copyReceivedAsOwn(..., "all")`, so it copies image and text when both exist,
+  refuses when the result is already the user's stored profile, and the Browser API itself
+  stays quiet; the button prints the copied profile.
 - `Store.remember` dispatches `PhotoFingerReceived` on the existing event bus; the
   Browser refreshes when it hears that and it is open, so a finished transfer appears
   without reopening the window.
@@ -1535,6 +1574,12 @@ Each of these cost a run.
   - a `goto continue` in `Codec.FromBase64` compiles and passes offline and would have raised at
   load in game. No `goto`, no integer division `//`, no bit operators, no `<close>` in any file
   the client loads.
+- **A `%s` argument that is a function is a client-only format failure.** The `/pf copy` handler
+  passed `pf.checksum` (a method field) instead of calling `pf:checksum()`; local Lua 5.5 accepted
+  it where `%s`, while the client's Lua 5.1 raised `bad argument #4 to 'format' (string expected,
+  got function)`. `Tools/shim.lua` now wraps `string.format` to reject non string/number `%s`
+  arguments with the client's wording. Format arguments that may be objects should be method calls
+  or `tostring(...)` explicitly.
 - `ns.addon.Locked` is a **function**. `if ns.addon.Locked then` is always true and
   silently blocks every view; the guard has to be `ns.addon.Locked()`.
 - `EnableMouse(true)` does not enable `OnMouseWheel`. A frame that wants the wheel needs
@@ -1949,8 +1994,10 @@ paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
 request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
 For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
 the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. For the
-Browser: `/pf browse`, then select a row, `View`, `Re-request` and `Purge`, and check the
-scrollbar once more than `VISIBLE_ROWS` entries exist. The selftest opens both windows and
+Browser: `/pf browse`, then select a row, `View`, `Copy`, `Re-request` and `Purge`, and check the
+scrollbar once more than `VISIBLE_ROWS` entries exist. `Copy` was **confirmed in game**: it copies
+the selected received PhotoFinger as your own, prints a refusal when the result is already the same,
+and leaves the list intact. The selftest opens both windows and
 closes them again, so it deliberately leaves nothing on screen - use `/pf view me` and
 `/pf browse` to look at them. For the menu: right-click another player and expect a
 divider plus *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
@@ -2043,7 +2090,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `710 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `750 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.

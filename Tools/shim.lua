@@ -4,6 +4,46 @@
 
 unpack = table.unpack
 loadstring = load
+
+do
+	local realFormat = string.format
+	local flagPattern = "[%-%+%#0-9%.]"
+	function string.format(format, ...)
+		local args = { ... }
+		local pos = 1
+		local argIndex = 1
+		local length = #format
+		while pos <= length do
+			if format:sub(pos, pos) == "%" then
+				local nextPos = pos + 1
+				if nextPos <= length and format:sub(nextPos, nextPos) == "%" then
+					pos = nextPos + 1
+				else
+					while nextPos <= length and format:sub(nextPos, nextPos):find(flagPattern) do
+						nextPos = nextPos + 1
+					end
+					local spec = format:sub(nextPos, nextPos)
+					if spec == "s" then
+						local value = args[argIndex]
+						local valueKind = type(value)
+						if value == nil or valueKind == "function" or valueKind == "table" or valueKind == "boolean" then
+							error("bad argument #" .. (argIndex + 1) ..
+								" to 'format' (string expected, got " .. valueKind .. ")", 0)
+						end
+					end
+					if spec ~= "" then
+						argIndex = argIndex + 1
+					end
+					pos = nextPos + 1
+				end
+			else
+				pos = pos + 1
+			end
+		end
+		return realFormat(format, ...)
+	end
+end
+
 strmatch = string.match
 strsplit = function(sep, s, limit)
 	local out, pos = {}, 1
