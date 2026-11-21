@@ -725,6 +725,7 @@ end
 Image.IMPORT_MAGIC = "PF1"
 Image.IMPORT_WRAP = 64
 Image.IMPORT_LIMIT = 65536
+Image.PLAN_LIMIT = 512
 
 local function splitLines(text)
 	local rows, n = {}, 0
@@ -811,35 +812,64 @@ local function parseHeader(row)
 		return nil, "sum is not eight hexadecimal characters: " .. tostring(fields.sum)
 	end
 	fields.sum = string.lower(fields.sum)
+	if fields.dlen ~= nil then
+		number.dlen = tonumber(fields.dlen, 10)
+		if type(number.dlen) ~= "number" or number.dlen < 0 or number.dlen ~= math.floor(number.dlen) then
+			return nil, "dlen is not a whole number: " .. tostring(fields.dlen)
+		end
+		if number.dlen > Image.PLAN_LIMIT then
+			return nil, "dlen is larger than the " .. Image.PLAN_LIMIT .. " byte plan limit"
+		end
+	end
+	if fields.dsum ~= nil then
+		if not isHex(fields.dsum) then
+			return nil, "dsum is not eight hexadecimal characters: " .. tostring(fields.dsum)
+		end
+		fields.dsum = string.lower(fields.dsum)
+	end
+	if fields.dlen ~= nil and fields.dsum == nil then
+		return nil, "the header has dlen but no dsum"
+	end
 	fields.number = number
 	return fields
 end
 
 -- one header line, built in one place, so the estimate in importCost cannot drift away from
 -- the text toImportText actually produces
-local function importHeader(img, bytes)
+local function importHeader(img, bytes, descBytes)
 	local code = FORMAT_CODE[img.fmt]
 	local header = string.format("%s fmt=%d w=%d h=%d len=%d sum=%s", Image.IMPORT_MAGIC, code,
 		img.w, img.h, #bytes, ns.Codec.ChecksumHex(bytes))
 	if code ~= 1 then
 		header = header .. " pal=" .. Image.paletteSize(img)
 	end
+	if descBytes and #descBytes > 0 then
+		header = header .. " dlen=" .. #descBytes .. " dsum=" .. ns.Codec.ChecksumHex(descBytes)
+	end
 	return header
 end
 
 -- the text a browser page produces and the editor pastes back in: a header line and base64,
 -- wrapped so any line survives a text editor or a clipboard unchanged
-function Image.toImportText(img)
+function Image.toImportText(img, desc)
 	local bytes, serializeError = Image.serialized(img)
 	if not bytes then
 		return nil, serializeError
 	end
-	local body, encodeError = ns.Codec.ToBase64(bytes)
+
+	local descBytes = type(desc) == "string" and desc or ""
+	if #bytes + #descBytes > Image.IMPORT_LIMIT then
+		return nil, "the imported card and text would be larger than " .. Image.IMPORT_LIMIT
+			.. " bytes"
+	end
+
+	local payload = bytes .. descBytes
+	local body, encodeError = ns.Codec.ToBase64(payload)
 	if not body then
 		return nil, encodeError
 	end
 
-	local rows, n = { importHeader(img, bytes) }, 1
+	local rows, n = { importHeader(img, bytes, descBytes) }, 1
 	for at = 1, #body, Image.IMPORT_WRAP do
 		n = n + 1
 		rows[n] = string.sub(body, at, at + Image.IMPORT_WRAP - 1)
@@ -849,12 +879,14 @@ end
 
 -- the characters and bytes an image costs in this format, which is what the editor shows before
 -- the user commits to a paste
-function Image.importCost(img)
+function Image.importCost(img, desc)
 	local bytes, serializeError = Image.serialized(img)
 	if not bytes then
 		return nil, serializeError
 	end
-	local body, encodeError = ns.Codec.ToBase64(bytes)
+	local descBytes = type(desc) == "string" and desc or ""
+	local payload = bytes .. descBytes
+	local body, encodeError = ns.Codec.ToBase64(payload)
 	if not body then
 		return nil, encodeError
 	end
@@ -862,10 +894,10 @@ function Image.importCost(img)
 	if #body % Image.IMPORT_WRAP ~= 0 then
 		lines = lines + 1
 	end
-	return #importHeader(img, bytes) + #body + lines, #bytes
+	return #importHeader(img, bytes, descBytes) + #body + lines, #bytes + #descBytes
 end
 
-function Image.fromImportText(text, limit)
+function Image.fromImportPFText(text, limit)
 	if type(text) ~= "string" then
 		return nil, "expected text, got " .. type(text)
 	end
@@ -900,8 +932,12 @@ function Image.fromImportText(text, limit)
 		or number.h < Image.MIN_DIM or number.h > Image.MAX_DIM then
 		return nil, "dimensions " .. number.w .. "x" .. number.h .. " are out of range"
 	end
+	local dlen = number.dlen or 0
 	if number.len > ceiling then
 		return nil, "the header declares " .. number.len .. " bytes, more than " .. ceiling
+	end
+	if number.len + dlen > ceiling then
+		return nil, "the header declares " .. (number.len + dlen) .. " bytes, more than " .. ceiling
 	end
 
 	local body = {}
@@ -918,15 +954,21 @@ function Image.fromImportText(text, limit)
 	if not bytes then
 		return nil, decodeError
 	end
-	if #bytes ~= number.len then
-		return nil, "the text holds " .. #bytes .. " bytes, the header declared " .. number.len
+	if #bytes ~= number.len + dlen then
+		return nil, "the text holds " .. #bytes .. " bytes, the header declared "
+			.. (number.len + dlen)
 	end
-	local sum = ns.Codec.ChecksumHex(bytes)
+
+	local imageBytes = bytes
+	if dlen > 0 then
+		imageBytes = string.sub(bytes, 1, number.len)
+	end
+	local sum = ns.Codec.ChecksumHex(imageBytes)
 	if sum ~= fields.sum then
 		return nil, "checksum " .. sum .. " does not match the " .. fields.sum .. " in the header"
 	end
 
-	local img, parseError = Image.deserialize(bytes)
+	local img, parseError = Image.deserialize(imageBytes)
 	if not img then
 		return nil, parseError
 	end
@@ -936,6 +978,28 @@ function Image.fromImportText(text, limit)
 	if number.pal ~= nil and number.pal ~= Image.paletteSize(img) then
 		return nil, "the data uses " .. Image.paletteSize(img) .. " colors, the header said "
 			.. number.pal
+	end
+
+	local desc = ""
+	if dlen > 0 then
+		desc = string.sub(bytes, number.len + 1, number.len + dlen)
+		local descSum = ns.Codec.ChecksumHex(desc)
+		if descSum ~= fields.dsum then
+			return nil, "description checksum " .. descSum .. " does not match the "
+				.. fields.dsum .. " in the header"
+		end
+		if ns.Util.utf8Clean(desc) == false then
+			return nil, "the description is not valid UTF-8"
+		end
+	end
+
+	return img, desc
+end
+
+function Image.fromImportText(text, limit)
+	local img, second = Image.fromImportPFText(text, limit)
+	if not img then
+		return nil, second
 	end
 	return img
 end
@@ -1454,6 +1518,49 @@ function Image.selfTest(check)
 		check("image/import a header with nothing below it is refused",
 			emptyBody == nil and tostring(emptyError):find("no data", 1, true) ~= nil,
 			tostring(emptyError))
+
+		local oldImg, oldDesc, oldError = Image.fromImportPFText(text32)
+		check("image/fromImportPFText reads a card-only block with an empty description",
+			oldImg ~= nil and oldDesc == "",
+			tostring(oldError))
+
+		local desc = "caf\195\169 \208\152 \240\159\144\128"
+		local full, fullError = Image.toImportText(card32, desc)
+		check("image/import formats a card with its text",
+			full ~= nil and string.find(full, "dlen=", 1, true) ~= nil
+				and string.find(full, "dsum=", 1, true) ~= nil,
+			tostring(fullError))
+		local backImg, backDesc, backError
+		if full then
+			backImg, backDesc = Image.fromImportPFText(full)
+			if not backImg then
+				backError = backDesc
+				backDesc = nil
+			end
+		else
+			backError = fullError
+		end
+		check("image/fromImportPFText reads back the card and the text",
+			backImg ~= nil and backDesc == desc
+				and Image.checksum(backImg) == Image.checksum(card32),
+			tostring(backError))
+
+		if full then
+			local fullChars, fullBytes = Image.importCost(card32, desc)
+			check("image/import cost includes the text", fullChars == #full,
+				fullChars .. " against " .. #full)
+			check("image/import cost counts the text bytes",
+				fullBytes == #Image.serialized(card32) + #desc, tostring(fullBytes))
+
+			local fullNL = string.find(full, "\n", 1, true)
+			local fullHeader = string.sub(full, 1, fullNL - 1)
+			local fullBody = string.sub(full, fullNL + 1)
+			local badDescHeader = fullHeader:gsub("dsum=%x+", "dsum=00000000")
+			local badDesc, badDescError = Image.fromImportPFText(badDescHeader .. "\n" .. fullBody)
+			check("image/fromImportPFText refuses a description checksum that was not earned",
+				badDesc == nil and tostring(badDescError):find("description", 1, true) ~= nil,
+				tostring(badDescError))
+		end
 	end
 
 	check("image/import a bare header line is refused",

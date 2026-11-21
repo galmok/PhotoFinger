@@ -29,6 +29,7 @@ ignore:
     - ReadMe.md
     - CHANGELOG.md
     - Tools
+    - docs
     - image.jpg
     - full-pf-lc.json
     - session-pf-lc.md

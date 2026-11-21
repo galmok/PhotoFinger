@@ -123,6 +123,12 @@ local poolSize = 0
 -- every button the window creates, recorded so a check can click each one: the Clear button once
 -- pointed at a function that does not exist, which offline only a click can show
 local clickable = {}
+local IMPORT = {
+	WIDTH = 760, HEIGHT = 300, SIDE = 20, TOP = 40, BOTTOM = 64,
+	BUTTON_Y = 12, HINT_Y = 38, SCROLLBAR = 18, LINE = 16, SCROLL_PAD = 6,
+	IMPORT_W = 90, CANCEL_W = 90, GAP = 8,
+}
+local importUI = {}
 
 local function recordClickable(kind, button, x, width)
 	clickable[#clickable + 1] = { kind = kind, button = button, x = x, width = width }
@@ -2412,7 +2418,7 @@ function Editor.estimate(img)
 	if not target then
 		return nil
 	end
-	return ns.Image.importCost(target)
+	return ns.Image.importCost(target, Editor.storedPlan())
 end
 
 function Editor.commit()
@@ -2575,6 +2581,326 @@ ns.addon.Subscribe("ADDON_LOADED", function(_, name)
 end)
 
 --------------------------------------------------------------------------------
+-- import window
+
+local function importCall(obj, name, ...)
+	if type(obj) ~= "table" or type(obj[name]) ~= "function" then
+		return false
+	end
+	return pcall(obj[name], obj, ...)
+end
+
+local function importApplyFont(box)
+	if type(box.SetFontObject) ~= "function" then
+		return
+	end
+	for _, name in ipairs({ "GameFontMono", "ChatFontNormal", "GameFontHighlight",
+		"GameFontNormal" }) do
+		local font = _G[name]
+		if font and pcall(box.SetFontObject, box, font) then
+			return
+		end
+	end
+end
+
+local function importUpdateScroll()
+	if importUI.scroll then
+		importCall(importUI.scroll, "UpdateScrollChildRect")
+	end
+end
+
+local function importSizeBox()
+	if not importUI.scroll or not importUI.box then
+		return
+	end
+	local ok, width = pcall(importUI.scroll.GetWidth, importUI.scroll)
+	if not ok then
+		width = 0
+	end
+	importCall(importUI.box, "SetWidth", math.max(100, tonumber(width) or IMPORT.WIDTH - 80))
+end
+
+local function importSetFocus()
+	if importUI.box then
+		importCall(importUI.box, "SetFocus")
+	end
+end
+
+local function importScrollToCaret(_, x, y, height)
+	local scroll = importUI.scroll
+	if not scroll then
+		return
+	end
+	local caretTop = tonumber(y)
+	local lineHeight = tonumber(height)
+	if not caretTop or not lineHeight then
+		return
+	end
+
+	importUpdateScroll()
+	local okRange, range = importCall(scroll, "GetVerticalScrollRange")
+	local okView, viewHeight = importCall(scroll, "GetHeight")
+	local okCurrent, current = importCall(scroll, "GetVerticalScroll")
+	if not okRange or not okView or not okCurrent then
+		return
+	end
+
+	range = math.max(0, tonumber(range) or 0)
+	viewHeight = math.max(0, tonumber(viewHeight) or 0)
+	current = math.max(0, tonumber(current) or 0)
+	if viewHeight <= 0 then
+		return
+	end
+
+	caretTop = -caretTop
+	local caretBottom = caretTop + lineHeight
+	local pad = 6
+	if caretTop - pad < current then
+		importCall(scroll, "SetVerticalScroll", math.max(0, math.min(range, caretTop - pad)))
+	elseif caretBottom + pad > current + viewHeight then
+		importCall(scroll, "SetVerticalScroll",
+			math.max(0, math.min(range, caretBottom + pad - viewHeight)))
+	end
+end
+
+local function importBasicFrame()
+	local ok, frame = pcall(CreateFrame, "Frame", nil, UIParent, "BasicFrameTemplateWithInset")
+	if not ok then
+		return nil, tostring(frame)
+	end
+	if type(frame) ~= "table" then
+		return nil, "BasicFrameTemplateWithInset did not create a frame"
+	end
+	if type(frame.TitleText) ~= "table" or type(frame.InsetBg) ~= "table" then
+		if type(frame.Hide) == "function" then
+			pcall(frame.Hide, frame)
+		end
+		return nil, "the template did not answer TitleText and InsetBg"
+	end
+	return frame
+end
+
+local function importConfigureFrame(frame, basic)
+	frame:SetSize(IMPORT.WIDTH, IMPORT.HEIGHT)
+	frame:SetPoint("CENTER")
+	frame:SetFrameStrata("DIALOG")
+	if not basic then
+		frame:SetBackdrop(ns.dialogBackdrop)
+	end
+	importCall(frame, "SetToplevel", true)
+	importCall(frame, "SetClampedToScreen", true)
+	importCall(frame, "SetMovable", true)
+	importCall(frame, "EnableMouse", true)
+	pcall(frame.RegisterForDrag, frame, "LeftButton")
+	if basic and type(frame.TitleText) == "table" then
+		importCall(frame.TitleText, "SetText", "Import PhotoFinger")
+	end
+	if basic and type(frame.CloseButton) == "table" then
+		importCall(frame.CloseButton, "SetScript", "OnClick", function()
+			Editor.closeImport()
+		end)
+	end
+	importCall(frame, "SetScript", "OnDragStart", frame.StartMoving)
+	importCall(frame, "SetScript", "OnDragStop", frame.StopMovingOrSizing)
+	importCall(frame, "SetScript", "OnMouseDown", function(self)
+		self:Raise()
+	end)
+end
+
+local function importTitleString(frame)
+	local titleString = frame:CreateFontString(nil, "OVERLAY")
+	if type(titleString.SetFontObject) == "function" then
+		local font = _G.GameFontNormalLarge or _G.GameFontHighlight or _G.GameFontNormal
+		if font then
+			pcall(titleString.SetFontObject, titleString, font)
+		end
+	end
+	titleString:SetPoint("TOPLEFT", frame, "TOPLEFT", IMPORT.SIDE, -IMPORT.SIDE)
+	titleString:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -IMPORT.SIDE, -IMPORT.SIDE)
+	titleString:SetJustifyH("CENTER")
+	titleString:SetText("Import PhotoFinger")
+	importUI.title = titleString
+	return titleString
+end
+
+local function importHintString(frame)
+	local hintString = frame:CreateFontString(nil, "OVERLAY")
+	if type(hintString.SetFontObject) == "function" then
+		local font = _G.GameFontHighlightSmall or _G.GameFontHighlight or _G.GameFontNormal
+		if font then
+			pcall(hintString.SetFontObject, hintString, font)
+		end
+	end
+	hintString:SetPoint("BOTTOM", frame, "BOTTOM", 0, IMPORT.HINT_Y)
+	hintString:SetText("Ctrl+V to paste PF1 text; Import opens it in the editor.")
+	return hintString
+end
+
+local function buildImport()
+	if importUI.frame then
+		return
+	end
+
+	local basic, basicWhy = importBasicFrame()
+	if basic then
+		importUI.frame = basic
+		importUI.anchor = basic.InsetBg
+		importUI.route = "basic"
+	else
+		importUI.frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+		importUI.anchor = importUI.frame
+		importUI.route = "custom"
+		importUI.basicFailure = basicWhy
+	end
+
+	importConfigureFrame(importUI.frame, importUI.route == "basic")
+	if importUI.route ~= "basic" then
+		importTitleString(importUI.frame)
+	end
+	importHintString(importUI.frame)
+
+	importUI.scroll = CreateFrame("ScrollFrame", nil, importUI.frame, "UIPanelScrollFrameTemplate")
+	importUI.scroll:SetPoint("TOPLEFT", importUI.anchor, "TOPLEFT",
+		IMPORT.SCROLL_PAD, -IMPORT.SCROLL_PAD)
+	importUI.scroll:SetPoint("BOTTOMRIGHT", importUI.anchor, "BOTTOMRIGHT",
+		-(IMPORT.SCROLLBAR + IMPORT.SCROLL_PAD), IMPORT.BOTTOM)
+	importUI.scroll:EnableMouse(true)
+	importUI.scroll:SetScript("OnMouseDown", function()
+		importSetFocus()
+	end)
+
+	importUI.box = CreateFrame("EditBox", nil, importUI.scroll)
+	importCall(importUI.box, "SetMultiLine", true)
+	importCall(importUI.box, "SetAutoFocus", false)
+	importCall(importUI.box, "SetMaxLetters", 0)
+	importApplyFont(importUI.box)
+	importUI.box:SetScript("OnEscapePressed", function()
+		Editor.closeImport()
+	end)
+	importUI.box:SetScript("OnTextChanged", function()
+		importUpdateScroll()
+	end)
+	importUI.box:SetScript("OnCursorChanged", function(_, x, y, _, h)
+		importScrollToCaret(_, x, y, h)
+	end)
+	importUI.scroll:SetScrollChild(importUI.box)
+
+	local half = IMPORT.IMPORT_W + IMPORT.GAP / 2
+	importUI.importButton = CreateFrame("Button", nil, importUI.frame, "UIPanelButtonTemplate")
+	importUI.importButton:SetSize(IMPORT.IMPORT_W, 22)
+	importUI.importButton:SetPoint("BOTTOMRIGHT", importUI.frame, "BOTTOM", -half, IMPORT.BUTTON_Y)
+	importUI.importButton:SetText("Import")
+	importUI.importButton:SetScript("OnClick", function()
+		local opened, why = Editor.importText(importUI.box:GetText() or "")
+		if opened then
+			Editor.closeImport()
+		else
+			ns.Util.Errorf("%s", tostring(why))
+		end
+	end)
+
+	importUI.cancelButton = CreateFrame("Button", nil, importUI.frame, "UIPanelButtonTemplate")
+	importUI.cancelButton:SetSize(IMPORT.CANCEL_W, 22)
+	importUI.cancelButton:SetPoint("BOTTOMLEFT", importUI.frame, "BOTTOM", half, IMPORT.BUTTON_Y)
+	importUI.cancelButton:SetText("Cancel")
+	importUI.cancelButton:SetScript("OnClick", function()
+		Editor.closeImport()
+	end)
+
+	importCall(importUI.frame, "SetScript", "OnShow", function()
+		importSizeBox()
+		importUpdateScroll()
+		importSetFocus()
+	end)
+end
+
+function Editor.openImport(text)
+	local ok, err = pcall(function()
+		buildImport()
+		importUI.box:SetText(text ~= nil and tostring(text) or "")
+		importCall(importUI.frame, "Hide")
+		importUI.frame:Show()
+		importUI.frame:Raise()
+	end)
+	if not ok then
+		return nil, tostring(err)
+	end
+	return true
+end
+
+function Editor.closeImport()
+	if importUI.box and type(importUI.box.ClearFocus) == "function" then
+		pcall(importUI.box.ClearFocus, importUI.box)
+	end
+	if importUI.frame then
+		importUI.frame:Hide()
+	end
+	return true
+end
+
+function Editor.isImportOpen()
+	return importUI.frame ~= nil and importUI.frame:IsShown() == true
+end
+
+function Editor.importBox()
+	return importUI.box
+end
+
+function Editor.importRoute()
+	return importUI.route
+end
+
+function Editor.importText(text)
+	local bytes = tostring(text or "")
+	bytes = bytes:gsub("^%s+", "")
+	bytes = bytes:gsub("%s+$", "")
+	if bytes == "" then
+		return nil, "the import text is empty"
+	end
+
+	local ran, img, desc, why = pcall(ns.Image.fromImportPFText, bytes)
+	if not ran then
+		return nil, tostring(img)
+	end
+	if not img then
+		return nil, tostring(desc)
+	end
+
+	local normalizedDesc = ns.Util.planEncode(ns.Util.planDecode(desc or ""))
+	if #normalizedDesc > Editor.PLAN_LIMIT then
+		return nil, "the description needs " .. #normalizedDesc .. " bytes, more than the "
+			.. Editor.PLAN_LIMIT .. " byte limit"
+	end
+
+	if Editor.isOpen() and Editor.contentDirty() then
+		return nil, "the editor has unsaved changes: close it or save before importing"
+	end
+
+	local pf = ns.PF.fromImage(img, desc or "", {
+		source = "import",
+		when = ns.Util.stamp(),
+		planLimit = Editor.PLAN_LIMIT,
+	})
+	return Editor.openPF(pf)
+end
+
+function Editor.exportText()
+	local pf, why = ns.Store.profilePF()
+	if not pf then
+		return nil, tostring(why)
+	end
+
+	local ran, text = pcall(ns.Image.toImportText, pf.image, pf.desc)
+	if not ran then
+		return nil, tostring(text)
+	end
+	if type(text) ~= "string" or text == "" then
+		return nil, "the stored card produced no PF1 text"
+	end
+	return text
+end
+
+--------------------------------------------------------------------------------
 -- commands
 
 local ALLOWED_SIZES = { [16] = true, [32] = true, [64] = true }
@@ -2614,6 +2940,27 @@ ns.RegisterCommand("edit", "paint your own PhotoFinger, or new [16|32|64] for a 
 		ns.Util.Errorf("%s", tostring(why))
 	end
 end)
+
+ns.RegisterCommand("import", "paste PF1 text into the import window", function(input)
+	local opened, why = Editor.openImport(input)
+	if not opened then
+		ns.Util.Errorf("%s", tostring(why))
+	end
+end, true)
+
+ns.RegisterCommand("export", "copy your stored PhotoFinger as PF1 text", function()
+	local text, why = Editor.exportText()
+	if not text then
+		ns.Util.Errorf("%s", tostring(why))
+		return
+	end
+	local opened, reportWhy = ns.Report.open(text, "Export PhotoFinger")
+	if not opened then
+		ns.Util.Errorf("%s", tostring(reportWhy))
+		return
+	end
+	ns.Util.Print("PF1 text is in the report window; Ctrl+A, Ctrl+C to copy.")
+end, true)
 
 -- every client method the editor needs, asked of the real widgets rather than assumed: a name
 -- this client does not answer is the one thing offline checks cannot see, and it is what raises
@@ -2674,6 +3021,22 @@ local function focusState()
 	return "unknown"
 end
 
+local function importFocusState()
+	if type(importUI.box) ~= "table" then
+		return "no box"
+	end
+	for _, name in ipairs({ "HasFocus", "GetFocus", "IsFocused" }) do
+		if type(importUI.box[name]) == "function" then
+			local ok, value = pcall(importUI.box[name], importUI.box)
+			if ok then
+				return tostring(value)
+			end
+			return "failed"
+		end
+	end
+	return "unknown"
+end
+
 local function describeFocus(ok, why, before, after)
 	local level = "none"
 	if type(planBox) == "table" and type(planBox.GetFrameLevel) == "function" then
@@ -2685,7 +3048,7 @@ local function describeFocus(ok, why, before, after)
 		Editor.editRoute(), level)
 end
 
-ns.RegisterCommand("editor", "report the editor window, or focus/clear the description caret", function(input)
+ns.RegisterCommand("editor", "report the editor window, or focus/clear the description or import caret", function(input)
 	local arg = editArg(input)
 	if arg == "focus" or arg == "clear" then
 		if arg == "focus" and not Editor.isOpen() then
@@ -2715,6 +3078,36 @@ ns.RegisterCommand("editor", "report the editor window, or focus/clear the descr
 		return
 	end
 
+	if arg == "focusimport" or arg == "clearimport" then
+		if arg == "focusimport" and not Editor.isImportOpen() then
+			local opened, openWhy = Editor.openImport(nil)
+			if not opened then
+				ns.Util.Errorf("%s", tostring(openWhy))
+				return
+			end
+		end
+		if not importUI.box then
+			ns.Util.Print("no import box exists yet.")
+			return
+		end
+		if arg == "focusimport" then
+			local current = importUI.box and importUI.box:GetText() or ""
+			local opened, openWhy = Editor.openImport(current)
+			ns.Util.Printf("focusimport %s, route %s, reason %s, window %s, focus %s.",
+				tostring(opened), tostring(Editor.importRoute()), tostring(openWhy),
+				tostring(Editor.isImportOpen()), importFocusState())
+		else
+			if type(importUI.box.ClearFocus) == "function" then
+				local ok, err = pcall(importUI.box.ClearFocus, importUI.box)
+				ns.Util.Printf("clearimport %s, reason %s, focus %s.",
+					tostring(ok), tostring(err), importFocusState())
+			else
+				ns.Util.Print("the client did not answer ClearFocus on the import box.")
+			end
+		end
+		return
+	end
+
 	ns.Util.Printf("open %s, card %s, tool %s, color %d of %d, zoom %d, undo %d, edited %s.",
 		tostring(Editor.isOpen()), tostring(working and ns.Image.describe(working) or nil),
 		tostring(tool), selected or 0, #colors, zoom or 0, #history, tostring(edited))
@@ -2726,6 +3119,9 @@ ns.RegisterCommand("editor", "report the editor window, or focus/clear the descr
 		tostring(planBox ~= nil), tostring(Editor.editRoute()), tostring(Editor.letterLimit()))
 	ns.Util.Printf("color picker %s, failure %s.", Editor.colorPickerRoute(),
 		tostring(Editor.colorPickerFailure()))
+	ns.Util.Printf("import window %s, route %s, box %s, focus %s.",
+		tostring(Editor.isImportOpen()), tostring(Editor.importRoute()),
+		tostring(Editor.importBox() ~= nil), importFocusState())
 	ns.Util.Printf("window %d x %d, minimum width %d, header row %d, swatch row %d.",
 		frame and math.floor(frame:GetWidth()) or 0, frame and math.floor(frame:GetHeight()) or 0,
 		MIN_WIDTH, HEADER_WIDTH, SWATCH_WIDTH)
@@ -2818,6 +3214,71 @@ local function editorDraftChecks(check)
 	ns.Store.forget("editorDraft")
 	check("editor/openPF checks clean up their received entry",
 		ns.Store.lookup("editorDraft") == nil, "left a draft entry")
+	Editor.close()
+end
+
+local function editorImportChecks(check)
+	local source = ns.Image.quantize(ns.Image.testCard(16, 16), "pal8")
+	check("editor/import has a card to make PF1 text", source ~= nil, "no source card")
+
+	local pf1 = source and ns.Image.toImportText(source)
+	check("editor/import builds PF1 text", pf1 ~= nil, "no import text")
+
+	local opened, why = Editor.importText(pf1)
+	check("editor/importText opens a card from PF1 text", opened == true, tostring(why))
+	local imported = Editor.image()
+	check("editor/importText opens the imported card",
+		imported ~= nil and source ~= nil and ns.Image.serialize(imported)
+			== ns.Image.serialize(source),
+		imported and ns.Image.describe(imported) or "no imported card")
+	check("editor/importText starts an imported card without a description",
+		Editor.plan() == "", "|" .. tostring(Editor.plan()) .. "|")
+
+	Editor.setPlan("import draft")
+	local second, dirtyWhy = Editor.importText(pf1)
+	check("editor/importText refuses to overwrite unsaved editor work",
+		second == nil and tostring(dirtyWhy):find("unsaved", 1, true) ~= nil,
+		tostring(dirtyWhy))
+	Editor.close()
+
+	local bad, badWhy = Editor.importText("not a PF1 card")
+	check("editor/importText names a bad import",
+		bad == nil and tostring(badWhy):find("PF1", 1, true) ~= nil,
+		tostring(badWhy))
+	local empty, emptyWhy = Editor.importText("")
+	check("editor/importText refuses empty text",
+		empty == nil and tostring(emptyWhy):find("empty", 1, true) ~= nil,
+		tostring(emptyWhy))
+
+	local storedPF, storedWhy = ns.Store.profilePF()
+	check("editor/export has a stored PhotoFinger with text",
+		storedPF ~= nil and storedPF.desc ~= "", tostring(storedWhy))
+	local exportText, exportWhy = Editor.exportText()
+	check("editor/exportText writes PF1 text from the stored card and its text",
+		type(exportText) == "string" and exportText:find("PF1 fmt=", 1, true) ~= nil
+			and exportText:find("dlen=", 1, true) ~= nil,
+		tostring(exportWhy))
+	local roundTrip, roundTripWhy = Editor.importText(exportText)
+	check("editor/importText reads back its own export",
+		roundTrip == true, tostring(roundTripWhy))
+	check("editor/importText keeps the exported description",
+		Editor.plan() == (storedPF and storedPF:description() or ""),
+		"|" .. tostring(Editor.plan()) .. "|")
+	Editor.close()
+	check("editor/export command is development only",
+		ns.Commands.export ~= nil and ns.Commands.export.advanced == true,
+		"missing or not hidden")
+
+	local importWindow, windowWhy = Editor.openImport(pf1)
+	local boxText = importWindow and Editor.importBox() and Editor.importBox():GetText()
+	check("editor/import window opens and holds PF1 text",
+		importWindow == true and boxText ~= nil and boxText:find("PF1", 1, true) ~= nil,
+		tostring(windowWhy))
+	check("editor/import command is development only",
+		ns.Commands.import ~= nil and ns.Commands.import.advanced == true,
+		"missing or not hidden")
+	Editor.closeImport()
+	check("editor/import window closes", Editor.isImportOpen() == false, "still open")
 end
 
 function Editor.runChecks(check)
@@ -3746,6 +4207,7 @@ function Editor.runChecks(check)
 		"|" .. tostring(ns.Store.description()) .. "|")
 
 	editorDraftChecks(check)
+	editorImportChecks(check)
 end
 
 -- the checks run inside a pcall so the window, the card and the chat are put back even when one
@@ -3762,11 +4224,13 @@ function Editor.selfTest(check)
 		check("editor/the checks ran to the end", false, tostring(err))
 	end
 
+	Editor.closeImport()
 	Editor.close()
 	Editor.reset()
 	savedDB.profile = savedProfile
 	check("editor/the suite leaves no window, the card it found and the chat it found",
-		Editor.isOpen() == false and ns.Store.profile() == savedProfile
+		Editor.isOpen() == false and Editor.isImportOpen() == false
+			and ns.Store.profile() == savedProfile
 		and ns.Util.Printf == report and ns.Util.Print == note
 		and ns.Util.Errorf == complain,
 		"the window, the profile or the chat was left changed")

@@ -1,0 +1,46 @@
+# Packaging and release
+
+This file records the repository/package facts and the release procedure.
+
+## Packaging and CI
+
+- `.pkgmeta` fetches all three libraries as externals and lists them as
+  `embedded-libraries`. The TOC loads them from `Libs/` and declares **no**
+  `## Dependencies:` - the add-on carries its own copy and there is no download gate.
+  A declared dependency must not also be embedded, because the client would then load
+  two copies; LibStub's `NewLibrary` returns nil for an equal or higher minor and all
+  three libraries bail out on nil, so a second copy is only wasted bytes.
+- LibCompress has **no public CurseForge SVN** (`repos.curseforge.com/wow/libcompress`
+  answers 401), so its external url is `https://github.com/galmok/LibCompress.git`.
+  `curse-slug: libcompress` only records the CurseForge relation for author rewards -
+  the `url` is what actually gets fetched.
+- ChatThrottleLib is CurseForge project **13662** (slug `chatthrottlelib`), LibStub is
+  `libstub`, LibCompress is project **14273** (slug `libcompress`).
+- Locally the libraries sit in `Libs/` exactly where the packager will put them:
+  `LibStub` and `ChatThrottleLib` are ordinary folders, `LibCompress` is the junction.
+  Nothing in `Libs/` is committed.
+- CI: hex escape guard, luacheck (warnings fail the build), packager on tag.
+- The packager is a bash script, not a container, so `.pkgmeta` can be dry run on
+  Git Bash from a throwaway clone (it needs `git` and `svn`, and `-z` because there is
+  no `zip`): clone, tag it, then
+  `GITHUB_REF=refs/tags/<tag> GITHUB_REPOSITORY=galmok/PhotoFinger GITHUB_SHA=$(git rev-parse HEAD) GITHUB_WORKSPACE=$PWD bash ../release.sh -d -z -l`.
+  Verified: the zip carries `PhotoFinger.toc`, `Core.lua`, `Util.lua`, `Codec.lua`,
+  `LICENSE` and exactly `Libs/LibStub/LibStub.lua`, `Libs/LibCompress/{LibCompress.lua,
+  lib.xml}`, `Libs/ChatThrottleLib/ChatThrottleLib.lua` - every file the TOC names.
+- `image.jpg`, `full-pf-lc.json` and `session-pf-lc.md` are gitignored and package
+  ignored. `image.jpg` is personal artwork and must never be committed.
+
+
+## Releasing
+
+Same procedure as LibCompress, once the CurseForge project exists:
+
+1. Create the project, put `## X-Curse-Project-ID: <id>` in the TOC and set the
+   `CF_API_TOKEN` Actions secret.
+2. Update `CHANGELOG.md`; it is the release text (`manual-changelog` in `.pkgmeta`).
+3. Run the offline checks and a green `/pf selftest` in game.
+4. `git tag -a rNN-alpha -m "..." && git push origin rNN-alpha`, verify the upload,
+   then tag the same commit `rNN-release`.
+
+Keep CurseForge automatic packaging **off** on the project page; the GitHub Action is
+the packager.
