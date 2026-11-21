@@ -26,8 +26,16 @@ snapshot and rules needed to avoid immediate damage.
 
 ## Environment
 
-- Add-on folder and git working copy:
+- Primary add-on folder and git working copy:
+  `C:\Users\bme\source\repos\PhotoFinger`
+- Retail game access:
   `H:\Games\World of Warcraft\_retail_\Interface\Addons\PhotoFinger`
+  is a junction to the primary folder.
+- WoW Forever access:
+  `H:\Games\World of Warcraft\_forever_\Interface\AddOns\PhotoFinger`
+  is also a junction to the primary folder.
+- Prefer starting tools, shells and opencode from the primary folder, not through a game junction,
+  so a running session does not lock the retail or Forever add-on directory.
 - Client: retail 12.1.0.
 - `Libs\LibCompress` is a junction to `C:\Users\bme\source\repos\LibCompress`. Never delete a
   junction with Explorer or `Remove-Item -Recurse`; use `cmd /c rmdir "<path>"` or
