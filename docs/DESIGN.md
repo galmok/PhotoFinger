@@ -17,7 +17,7 @@ scope creep and another download gate).
 
 ## Phase 0 - skeleton and repairs (done)
 
-- TOC: `## Interface: 11509, 20506, 120100, 120105, 120107` (Classic Era first, no UTF-8 BOM),
+- TOC: `## Interface: 11509, 20506, 16001, 120100, 120105, 120107` (Classic Era first, Forever `16001`, no UTF-8 BOM),
   `## SavedVariables: PhotoFingerDB`, `## IconTexture:`, `## Version: @project-version@`.
   No `## Dependencies:` - the libraries are embedded. `## X-Curse-Project-ID:` is added
   when the CurseForge project exists.

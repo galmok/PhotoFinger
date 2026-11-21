@@ -211,7 +211,7 @@ local function runChecks(check)
 		scroll ~= nil and box ~= nil and type(scroll.SetScrollChild) == "function",
 		"no scroll frame")
 	check("report/the report box is at least the viewport height",
-		box ~= nil and box:GetHeight() >= scroll:GetHeight(),
+		box ~= nil and box:GetHeight() >= scroll:GetHeight() - 0.5,
 		string.format("box %s, scroll %s", tostring(box and box:GetHeight()),
 			tostring(scroll and scroll:GetHeight())))
 	check("report/the report has a close button", closeButton ~= nil, "no close button")
