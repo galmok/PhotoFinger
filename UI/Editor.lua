@@ -112,6 +112,8 @@ local dirtyToken = 0
 local warnedToken = 0
 local savedPF = nil
 local focusCalls = 0
+local COST_DELAY = 3
+local transferCost, costDue = nil, nil
 local sizeButtons, toolButtons, toolMarks, undoButton, clearButton, addButton, reduceButton, commitButton
 local pageBack, pageForward
 local headerEdge = 0
@@ -487,6 +489,9 @@ end
 local function markDirty()
 	dirtyToken = dirtyToken + 1
 	edited = true
+	if working then
+		costDue = GetTime() + COST_DELAY
+	end
 end
 
 local function resetHistory()
@@ -1098,11 +1103,16 @@ function Editor.refresh()
 	end
 
 	local chars, bytes = Editor.estimate()
-	-- the line has to be readable at a glance, so it says what the card is and what a paste costs;
-	-- everything else waits in the tooltip, and the numbers only useful while developing stay
-	-- behind advanced mode there as they do everywhere else
-	infoShort = string.format("%s  %d colors  %dx zoom  about %s uncompressed chars",
-		ns.Image.describe(working), ns.Image.paletteSize(working), zoom, tostring(chars or 0))
+	if not transferCost then
+		Editor.refreshTransferCost()
+	end
+	local wire = transferCost
+	-- the line has to be readable at a glance, so it says what the card is, what a peer transfer
+	-- costs on the wire, and what a paste costs; everything else waits in the tooltip, and the
+	-- numbers only useful while developing stay behind advanced mode there as they do everywhere else
+	infoShort = string.format("%s  %d colors  %dx zoom  about %s messages  about %s chars",
+		ns.Image.describe(working), ns.Image.paletteSize(working), zoom,
+		tostring(wire and wire.messages or "?"), tostring(chars or 0))
 	infoDetail = {
 		infoShort,
 		string.format("%d x %d on screen, %d colors on the card, %d colors in the swatch row",
@@ -1111,6 +1121,15 @@ function Editor.refresh()
 			.. " PF1 text, not the stored or wire transfer size",
 			tostring(chars or 0), tostring(bytes or 0)),
 	}
+	if wire then
+		infoDetail[#infoDetail + 1] = string.format(
+			"wire: %d messages: %d control + %d data chunks + %d plan pieces; %s compressed bytes,"
+			.. " %s encoded bytes",
+			wire.messages, wire.controls, wire.chunks, wire.planPieces,
+			tostring(wire.compressed), tostring(wire.encoded))
+	else
+		infoDetail[#infoDetail + 1] = "wire estimate unavailable"
+	end
 	local stepTarget, stepInUse, stepRoom, stepFits = Editor.ladderStep()
 	if stepTarget then
 		infoDetail[#infoDetail + 1] = string.format(
@@ -1146,6 +1165,18 @@ local function onClick(self, button)
 	end
 end
 
+local function updateTransferCostDue()
+	if not costDue or not frame or not frame:IsShown() or not working then
+		return
+	end
+	if GetTime() < costDue then
+		return
+	end
+	costDue = nil
+	Editor.refreshTransferCost()
+	Editor.refresh()
+end
+
 -- hover text for the controls: the lines are read when the mouse arrives, so a tooltip cannot go
 -- stale about the palette or the card size between paints
 -- hover text for the controls is attached by attachHover, declared above the first builder that
@@ -1173,6 +1204,7 @@ local function build()
 		self:Raise()
 	end)
 	frame:SetScript("OnMouseWheel", wheel)
+	frame:SetScript("OnUpdate", updateTransferCostDue)
 
 	title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	title:SetPoint("TOPLEFT", PADDING + 2, -(PADDING + 2))
@@ -2421,6 +2453,24 @@ function Editor.estimate(img)
 	return ns.Image.importCost(target, Editor.storedPlan())
 end
 
+-- what one answer to a peer request would cost on the wire: control frames, data chunks and plan
+-- pieces. The status line counts those messages; the run count stays in advanced detail.
+function Editor.transferEstimate(img)
+	local target = img or working
+	if not target then
+		return nil, "no card to estimate"
+	end
+	return ns.Comm.transferEstimate(target, Editor.storedPlan())
+end
+
+function Editor.refreshTransferCost(img)
+	local estimate, why = Editor.transferEstimate(img)
+	if estimate then
+		transferCost = estimate
+	end
+	return estimate, why
+end
+
 function Editor.commit()
 	if not working then
 		return nil, "there is nothing to save"
@@ -2507,6 +2557,7 @@ function Editor.open(startOrSize)
 	dirtyToken = 0
 	warnedToken = 0
 	savedPF = ns.Store.profilePF() or nil
+	transferCost, costDue = nil, nil
 
 	Editor.refresh()
 	frame:Show()
@@ -2570,6 +2621,7 @@ function Editor.reset()
 	dirtyToken = 0
 	warnedToken = 0
 	savedPF = nil
+	transferCost, costDue = nil, nil
 	resetHistory()
 	return true
 end
@@ -3538,6 +3590,13 @@ function Editor.runChecks(check)
 		bytes == 4 + 3 * ns.Image.paletteSize(Editor.image()) + 32 * 32, tostring(bytes))
 	check("editor/no card means no cost", Editor.estimate(nil) ~= nil, "counted nothing")
 
+	local wire = Editor.transferEstimate()
+	check("editor/the wire cost is counted", type(wire) == "table" and wire.messages > 0,
+		wire and wire.messages or "no estimate")
+	check("editor/wire messages include control, data and plan frames",
+		wire ~= nil and wire.messages == wire.chunks + wire.controls + wire.planPieces,
+		wire and wire.messages or "no estimate")
+
 	-- the undo drain further up emptied the history, so paint once more: otherwise this check
 	-- cannot tell "Save kept the history" from "there was never anything to keep"
 	Editor.setTool("pencil")
@@ -3681,16 +3740,20 @@ function Editor.runChecks(check)
 	local advancedWas = ns.advanced()
 	ns.Store.setSetting("advanced", false)
 	local short, detail = Editor.infoText()
-	local hasCost = false
+	local hasCost, hasWire = false, false
 	for _, line in ipairs(detail) do
 		if line:find("paste cost", 1, true) then
 			hasCost = true
 		end
+		if line:find("wire:", 1, true) then
+			hasWire = true
+		end
 	end
 	check("editor/the status line stays short",
 		short:find("runs") == nil and short:find("checksum") == nil
-		and short:find("chars") ~= nil, short)
-	check("editor/the tooltip carries what the line left out", hasCost, #detail .. " lines")
+		and short:find("messages") ~= nil and short:find("chars") ~= nil, short)
+	check("editor/the tooltip carries what the line left out", hasCost and hasWire,
+		#detail .. " lines")
 
 	ns.Store.setSetting("advanced", true)
 	Editor.refresh()

@@ -119,6 +119,12 @@ program can hold a complete PhotoFinger backup.
   (1076 canonical bytes), 64x64 pal8 ≈ 6.7 K, 64x64 pal4 ≈ 4 K, 64x64 rgb24 ≈ 16.6 K. A description
   adds its raw bytes to the same base64 stream (up to 512 raw bytes, roughly 700 more characters).
   32x32 pal8 is the size that pastes in one go.
+- **QOI is not the wire format.** QOI is a clean RGBA format and was benchmarked offline for the
+  16/32/64 card sizes, but PhotoFinger's size lever is palette quantization (`pal8`/`pal4`) before
+  LibCompress and base64. For noisy cards the current path was much smaller: 32x32 pal4 encoded about
+  `563` bytes versus `1507` base64 bytes for QOI plus compression; 64x64 pal4 encoded about `1786`
+  bytes versus `5503`. A QOI path would only become interesting if the image model changed toward
+  uncompressed truecolor, and that would undo the current palette model.
 - **A browser page must not reimplement LibCompress.** Byte identity with our deflate/huffman +
   `sub`/`rle` prefilters is a large brittle surface and a mismatch is invisible until a decode
   fails. The page quantizes and previews (it needs the palette anyway), then emits PF1; the

@@ -362,6 +362,71 @@ local function sendPlan(target, id, pieces)
 	end
 end
 
+function Comm.transferEstimate(img, desc, peerCapability)
+	if not img then
+		return nil, "no image to send"
+	end
+
+	local serialized, why = ns.Image.serialize(img)
+	if not serialized then
+		return nil, why
+	end
+
+	local capability = math.min(tonumber(peerCapability) or Comm.capability, Comm.capability)
+	if capability < 1 then
+		capability = 1
+	end
+
+	local compressed = ns.Codec.Compress(serialized, capability, "auto")
+	if not compressed then
+		return nil, "the image cannot be compressed"
+	end
+
+	local encoded = ns.Codec.Encode(compressed)
+	if not encoded then
+		return nil, "the image cannot be encoded"
+	end
+
+	local chunks = math.ceil(#encoded / MAX_CHUNK)
+	local pieces = planPieces(desc or "")
+	local id = string.rep("x", ID_LEN)
+	local wireBytes = #encoded + (ID_LEN + 3) * chunks
+
+	wireBytes = wireBytes + #control("S", {
+		"t=" .. id,
+		"c=" .. capability,
+		"n=" .. chunks,
+		"len=" .. #encoded,
+	})
+	wireBytes = wireBytes + #control("H", {
+		"t=" .. id,
+		"w=" .. img.w,
+		"h=" .. img.h,
+		"fmt=" .. img.fmt,
+		"sum=" .. ns.Codec.ChecksumHex(serialized),
+		"n=" .. chunks,
+		"len=" .. #encoded,
+		"c=" .. capability,
+		"p=" .. #pieces,
+	})
+	for i = 1, #pieces do
+		wireBytes = wireBytes + #control("T", { "t=" .. id, "i=" .. i }) + 1 + #pieces[i]
+	end
+
+	return {
+		capability = capability,
+		serialized = #serialized,
+		compressed = #compressed,
+		encoded = #encoded,
+		chunks = chunks,
+		planPieces = #pieces,
+		controls = 2,
+		messages = chunks + 2 + #pieces,
+		wireBytes = wireBytes,
+		over = (#encoded > MAX_PAYLOAD or chunks > MAX_CHUNKS),
+	}
+end
+
 local function onQuery(sender, fields)
 	local id = fields.t
 	if type(id) ~= "string" or #id ~= ID_LEN then
@@ -1320,6 +1385,15 @@ function Comm.selfTest(check)
 	check("comm/an escaped newline decodes for the viewer",
 		ns.Util.planDecode(escaped) == "one\ntwo\\three", "|" .. ns.Util.planDecode(escaped) .. "|")
 	check("comm/empty plan has no pieces", #planPieces("") == 0, "unexpected pieces")
+
+	local wire = Comm.transferEstimate(ns.Image.testCard(32, 32), "one plan line")
+	check("comm/transfer estimate counts data chunks",
+		wire ~= nil and wire.chunks == math.ceil(wire.encoded / MAX_CHUNK), wire and wire.chunks or "no estimate")
+	check("comm/transfer estimate counts control, data and plan messages",
+		wire ~= nil and wire.messages == wire.chunks + wire.controls + wire.planPieces, wire and wire.messages or "no estimate")
+	local emptyWire = Comm.transferEstimate(ns.Image.testCard(16, 16), "")
+	check("comm/transfer estimate has no plan messages for an empty plan",
+		emptyWire ~= nil and emptyWire.planPieces == 0, emptyWire and emptyWire.planPieces or "no estimate")
 
 	local idA, idB = newId(), newId()
 	check("comm/transfer ids differ", idA ~= idB, "same id")

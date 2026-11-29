@@ -83,7 +83,7 @@ lua globals.lua
 
 Expected:
 
-- `775 passed, 0 failed`
+- `780 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
@@ -91,7 +91,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `775 passed, 0 failed`; expected globals are correct.
+- Offline: expected `780 passed, 0 failed`; expected globals are correct.
 - Full PF1 export/import is confirmed in game locally: `/pf export`, paste into `/pf import`, press
   **Import**, and the editor opens with the imported card/description while import closes.
 - `/pf import` now uses the user's proven DevForge pattern in game: `route basic`,
@@ -107,13 +107,16 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
   menu items, the stored-card tooltip line, inspect *View PhotoFinger*, and a real request transfer.
 - Editor: the window has been seen and several paths work in game, but later rounds such as picker
   sessions, ladder details, description caret/paste behavior, and import/editor interaction still
-  depend on the detailed notes in `docs/CURRENT.md`.
+  depend on the detailed notes in `docs/CURRENT.md`. The status line now shows wire message count;
+  color runs stay in advanced tooltip detail.
+- QOI was evaluated offline against the current palette + zlib + base64 pipeline. QOI did not win for
+  the current card model, especially after quantizing to pal4/pal8; do not replace PF1 with QOI now.
 
 ## Next move
 
-The docs split is done. The next practical in-game step is the local PF1 round trip: `/pf export`,
-copy the text, `/pf import`, paste it, press **Import**, and confirm the editor opens with the
-imported card and description while the import window closes. If that works, move to the editor visual
-checklist: color ladder, picker session, description caret/paste, then the two-account peer transfer.
-Do not spend more effort on font rendering unless the user wants visual PF1 alignment; correctness
-already works.
+The next in-game check is the new editor wire-cost line: open `/pf edit`, confirm the status line
+shows `about N messages about M chars`, hover the status line for the control/data/plan breakdown,
+paint/type, and after about 3 seconds confirm the message count updates without showing color runs in
+normal mode. Then continue the editor visual checklist: color ladder, picker session, description
+caret/paste behavior, and the two-account peer transfer. Do not spend more effort on QOI unless a new
+image model makes truecolor/QOI competitive; the current palette model wins offline.

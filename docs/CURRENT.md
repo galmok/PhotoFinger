@@ -8,11 +8,17 @@ in-game/offline state changes.
 The docs split is complete and the local PF1 round trip is **confirmed in game**: `/pf export`, copy
 the text, `/pf import`, paste it, press **Import**, and the editor opens with the imported card and
 description while the import window closes. Nothing saves until the user presses **Save** in the
-editor.
+editor. The editor status line now shows the wire message count as well as the paste cost; color
+runs stay in advanced tooltip detail. Offline: `780 passed, 0 failed`.
 
-Next: continue the editor visual checklist: color ladder, picker session, description caret/paste
-behavior, then the two-account peer transfer. Do not chase monospaced import font rendering unless
-the user wants visual PF1 alignment.
+QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
+the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
+palette quantization, compression and base64 than QOI RGBA + base64, and QOI + compression was also
+larger in the checked samples. Do not replace PF1 with QOI unless the image model changes toward
+truecolor without palette quantization. Next in-game: confirm the editor status line's new wire-message
+count. Then continue the editor visual checklist: color ladder, picker session, description caret/paste
+behavior, then the two-account peer transfer. Do not chase monospaced import font rendering unless the
+user wants visual PF1 alignment.
 
 ## Status
 
@@ -715,7 +721,22 @@ the user wants visual PF1 alignment.
     line breaks, so wrapped base64 lines still import correctly. Do not supply a custom font unless
     the user wants visual alignment. If needed, a tiny `/pf editor` diagnostic could report the font
     object the import box selected, but that is lower priority than the editor visual checklist.
-    Offline: **775 passed, 0 failed**.
+    Offline: **780 passed, 0 failed**.
+- **Editor wire cost visibility.** The editor status line now says
+  `about N messages about M chars`. The tooltip breaks that number down as
+  `wire: N messages: 2 control + X data chunks + Y plan pieces`, using the sender's response shape:
+  one `S`, one `H`, base64 `D` chunks capped at 244 encoded payload bytes each, then one `T` frame per
+  200-byte plan piece. Color runs remain advanced tooltip detail. The estimate is cached on open and
+  refreshed about three seconds after card or description changes through the editor `OnUpdate`.
+  `Comm.transferEstimate()` is the public estimate; `Editor.transferEstimate()` and
+  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **780 passed, 0 failed**.
+- **QOI evaluation.** A temporary offline benchmark encoded the add-on's 16/32/64 test cards, flat
+  cards and noisy truecolor cards as QOI RGBA, verified decode, then compared base64 QOI bytes with
+  the current sender estimate. QOI wins only as raw pixels for flat images before compression; once
+  the current format is serialized, compressed and base64 encoded, the current palette path is smaller.
+  For noisy 32x32 pal4 the current encoded payload was `563` bytes versus `1507` base64 bytes for
+  QOI + compression; for noisy 64x64 pal4 it was `1786` versus `5503`. Keep PF1 as the wire format and
+  keep palette quantization as the size lever.
 - **Import/export text surface scope correction.** The `/pf export` error
   `Report.lua:95: attempt to call a nil value` was **not** the old Blizzard helper itself: it was
   `fit()` resolving as a nil global inside the report `OnTextChanged` handler because `local function fit`
@@ -900,7 +921,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `775 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `780 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.

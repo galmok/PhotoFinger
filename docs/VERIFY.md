@@ -16,6 +16,9 @@ Offline, from `Tools/`:
         PHOTOFINGER=.. lua globals.lua
     awk -f duplocal.awk ../UI/Editor.lua | sort
 
+Expected offline results are `780 passed, 0 failed` and
+`NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`.
+
 `duplocal.awk` prints the names declared twice in a file, which is the luacheck 421/431 warning CI
 fails on and which no local tool otherwise catches; each pair is judged by whether both lines sit in
 the same function body. Run it over any module with a long selftest body.
