@@ -751,7 +751,9 @@ user wants visual PF1 alignment.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
 - **CurseForge project exists as a preview.** Project id is `1839761`, and the TOC now
   carries `## X-Curse-Project-ID: 1839761`. Automatic CurseForge packaging should remain
-  off on the project page; the GitHub Action is the packager. `CF_API_TOKEN` must be set as
+  off on the project page; the GitHub Action is the packager. Throwaway alpha tags have
+  proven the GitHub package/release path; the `CF_API_TOKEN` secret was empty during those
+  tests, so the CurseForge upload itself was skipped. `CF_API_TOKEN` must be set as
   a GitHub Actions secret before a tag can upload to the live CurseForge project.
 - **Phase L (LibCompress) is done and released**: r88, CurseForge project 14273, 943
   in-game checks passed. It delivers everything this addon needs:

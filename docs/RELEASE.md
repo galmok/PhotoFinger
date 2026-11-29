@@ -19,7 +19,10 @@ This file records the repository/package facts and the release procedure.
 - Locally the libraries sit in `Libs/` exactly where the packager will put them:
   `LibStub` and `ChatThrottleLib` are ordinary folders, `LibCompress` is the junction.
   Nothing in `Libs/` is committed.
-- CI: hex escape guard, luacheck (warnings fail the build), packager on tag.
+- CI: hex escape guard, luacheck (warnings fail the build), packager on tag. The
+  packager path has been validated with throwaway alpha tags: the package and GitHub
+  release upload worked, but `CF_API_TOKEN` was empty, so the CurseForge upload itself
+  was skipped.
 - The packager is a bash script, not a container, so `.pkgmeta` can be dry run on
   Git Bash from a throwaway clone (it needs `git` and `svn`, and `-z` because there is
   no `zip`): clone, tag it, then
