@@ -749,10 +749,10 @@ user wants visual PF1 alignment.
   `ScrollingEdit_OnCursorChanged` and `ScrollingEdit_OnUpdate` globals are not used.
 - **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
   CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
-- **No CurseForge project yet.** `## X-Curse-Project-ID:` is deliberately absent from
-  the TOC and `CF_API_TOKEN` is not set as an Actions secret. Creating the project and
-  adding the id is one of the last steps; until then the packager only publishes a
-  GitHub release.
+- **CurseForge project exists as a preview.** Project id is `1839761`, and the TOC now
+  carries `## X-Curse-Project-ID: 1839761`. Automatic CurseForge packaging should remain
+  off on the project page; the GitHub Action is the packager. `CF_API_TOKEN` must be set as
+  a GitHub Actions secret before a tag can upload to the live CurseForge project.
 - **Phase L (LibCompress) is done and released**: r88, CurseForge project 14273, 943
   in-game checks passed. It delivers everything this addon needs:
   `CompressDeflate/Zlib/Gzip`, `sub`/`rle` prefilters, `fcs32String`/`fcs32Hex`,

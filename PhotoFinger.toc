@@ -4,6 +4,7 @@
 ## Notes: Sends a small bitmap and a line of text to another player and displays it.
 ## Author: Galmok at Stormrage-EU (Horde)
 ## Version: @project-version@
+## X-Curse-Project-ID: 1839761
 ## SavedVariables: PhotoFingerDB
 ## IconTexture: Interface\Icons\INV_Enchant_DustIllusion
 ## X-Category: Utility

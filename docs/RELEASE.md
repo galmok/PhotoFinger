@@ -35,8 +35,9 @@ This file records the repository/package facts and the release procedure.
 
 Same procedure as LibCompress, once the CurseForge project exists:
 
-1. Create the project, put `## X-Curse-Project-ID: <id>` in the TOC and set the
-   `CF_API_TOKEN` Actions secret.
+1. The CurseForge project now exists in preview: project id `1839761`. The TOC carries
+   `## X-Curse-Project-ID: 1839761`; set `CF_API_TOKEN` as the Actions secret before the
+   first real upload.
 2. Update `CHANGELOG.md`; it is the release text (`manual-changelog` in `.pkgmeta`).
 3. Run the offline checks and a green `/pf selftest` in game.
 4. `git tag -a rNN-alpha -m "..." && git push origin rNN-alpha`, verify the upload,
