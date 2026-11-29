@@ -29,7 +29,6 @@ local FORMAT_CAP = { pal8 = 255, pal4 = 15 }
 local FORMAT_WORD = { rgb24 = "truecolor", pal8 = "8-bit", pal4 = "4-bit" }
 local UNDO_DEPTH = 24
 local PLAN_LIMIT = 512 -- the protocol's own .plan ceiling
-local CHUNK = 244     -- the wire's payload after the 11 byte D frame header
 
 local PADDING = 12
 local HEADER = 26
@@ -51,7 +50,6 @@ local PLAN_LABEL_ROW = 14
 local PLAN_MIN_ROWS = 2
 local PLAN_MAX_ROWS = 5
 local PLAN_LINE_HEIGHT = 16
-local PLAN_SCROLLBAR = 18
 
 local TOOLS = { "pencil", "fill", "erase" }
 local TOOL_LABEL = { pencil = "Pencil", fill = "Fill", erase = "Erase" }
@@ -1720,11 +1718,11 @@ function Editor.addNextColour()
 			end
 		end
 		if not haveIt then
-			local index, why = Editor.addColour(crayon[1], crayon[2], crayon[3])
+			local index, addWhy = Editor.addColour(crayon[1], crayon[2], crayon[3])
 			if index then
-				return index, why
+				return index, addWhy
 			end
-			return nil, why
+			return nil, addWhy
 		end
 	end
 	return nil, "every color in the box is already in the swatch row"
@@ -2716,74 +2714,74 @@ local function importScrollToCaret(_, x, y, height)
 end
 
 local function importBasicFrame()
-	local ok, frame = pcall(CreateFrame, "Frame", nil, UIParent, "BasicFrameTemplateWithInset")
+	local ok, win = pcall(CreateFrame, "Frame", nil, UIParent, "BasicFrameTemplateWithInset")
 	if not ok then
-		return nil, tostring(frame)
+		return nil, tostring(win)
 	end
-	if type(frame) ~= "table" then
+	if type(win) ~= "table" then
 		return nil, "BasicFrameTemplateWithInset did not create a frame"
 	end
-	if type(frame.TitleText) ~= "table" or type(frame.InsetBg) ~= "table" then
-		if type(frame.Hide) == "function" then
-			pcall(frame.Hide, frame)
+	if type(win.TitleText) ~= "table" or type(win.InsetBg) ~= "table" then
+		if type(win.Hide) == "function" then
+			pcall(win.Hide, win)
 		end
 		return nil, "the template did not answer TitleText and InsetBg"
 	end
-	return frame
+	return win
 end
 
-local function importConfigureFrame(frame, basic)
-	frame:SetSize(IMPORT.WIDTH, IMPORT.HEIGHT)
-	frame:SetPoint("CENTER")
-	frame:SetFrameStrata("DIALOG")
+local function importConfigureFrame(win, basic)
+	win:SetSize(IMPORT.WIDTH, IMPORT.HEIGHT)
+	win:SetPoint("CENTER")
+	win:SetFrameStrata("DIALOG")
 	if not basic then
-		frame:SetBackdrop(ns.dialogBackdrop)
+		win:SetBackdrop(ns.dialogBackdrop)
 	end
-	importCall(frame, "SetToplevel", true)
-	importCall(frame, "SetClampedToScreen", true)
-	importCall(frame, "SetMovable", true)
-	importCall(frame, "EnableMouse", true)
-	pcall(frame.RegisterForDrag, frame, "LeftButton")
-	if basic and type(frame.TitleText) == "table" then
-		importCall(frame.TitleText, "SetText", "Import PhotoFinger")
+	importCall(win, "SetToplevel", true)
+	importCall(win, "SetClampedToScreen", true)
+	importCall(win, "SetMovable", true)
+	importCall(win, "EnableMouse", true)
+	pcall(win.RegisterForDrag, win, "LeftButton")
+	if basic and type(win.TitleText) == "table" then
+		importCall(win.TitleText, "SetText", "Import PhotoFinger")
 	end
-	if basic and type(frame.CloseButton) == "table" then
-		importCall(frame.CloseButton, "SetScript", "OnClick", function()
+	if basic and type(win.CloseButton) == "table" then
+		importCall(win.CloseButton, "SetScript", "OnClick", function()
 			Editor.closeImport()
 		end)
 	end
-	importCall(frame, "SetScript", "OnDragStart", frame.StartMoving)
-	importCall(frame, "SetScript", "OnDragStop", frame.StopMovingOrSizing)
-	importCall(frame, "SetScript", "OnMouseDown", function(self)
+	importCall(win, "SetScript", "OnDragStart", win.StartMoving)
+	importCall(win, "SetScript", "OnDragStop", win.StopMovingOrSizing)
+	importCall(win, "SetScript", "OnMouseDown", function(self)
 		self:Raise()
 	end)
 end
 
-local function importTitleString(frame)
-	local titleString = frame:CreateFontString(nil, "OVERLAY")
+local function importTitleString(win)
+	local titleString = win:CreateFontString(nil, "OVERLAY")
 	if type(titleString.SetFontObject) == "function" then
 		local font = _G.GameFontNormalLarge or _G.GameFontHighlight or _G.GameFontNormal
 		if font then
 			pcall(titleString.SetFontObject, titleString, font)
 		end
 	end
-	titleString:SetPoint("TOPLEFT", frame, "TOPLEFT", IMPORT.SIDE, -IMPORT.SIDE)
-	titleString:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -IMPORT.SIDE, -IMPORT.SIDE)
+	titleString:SetPoint("TOPLEFT", win, "TOPLEFT", IMPORT.SIDE, -IMPORT.SIDE)
+	titleString:SetPoint("TOPRIGHT", win, "TOPRIGHT", -IMPORT.SIDE, -IMPORT.SIDE)
 	titleString:SetJustifyH("CENTER")
 	titleString:SetText("Import PhotoFinger")
 	importUI.title = titleString
 	return titleString
 end
 
-local function importHintString(frame)
-	local hintString = frame:CreateFontString(nil, "OVERLAY")
+local function importHintString(win)
+	local hintString = win:CreateFontString(nil, "OVERLAY")
 	if type(hintString.SetFontObject) == "function" then
 		local font = _G.GameFontHighlightSmall or _G.GameFontHighlight or _G.GameFontNormal
 		if font then
 			pcall(hintString.SetFontObject, hintString, font)
 		end
 	end
-	hintString:SetPoint("BOTTOM", frame, "BOTTOM", 0, IMPORT.HINT_Y)
+	hintString:SetPoint("BOTTOM", win, "BOTTOM", 0, IMPORT.HINT_Y)
 	hintString:SetText("Ctrl+V to paste PF1 text; Import opens it in the editor.")
 	return hintString
 end
@@ -2910,7 +2908,7 @@ function Editor.importText(text)
 		return nil, "the import text is empty"
 	end
 
-	local ran, img, desc, why = pcall(ns.Image.fromImportPFText, bytes)
+	local ran, img, desc = pcall(ns.Image.fromImportPFText, bytes)
 	if not ran then
 		return nil, tostring(img)
 	end
