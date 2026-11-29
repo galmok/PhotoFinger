@@ -214,11 +214,7 @@ local function lower(name)
 end
 
 local function shortName(name)
-	local dash = name:find("-", 1, true)
-	if dash then
-		return name:sub(1, dash - 1)
-	end
-	return name
+	return ns.Util.playerLookup(name) or name
 end
 
 function Comm.isFriend(name)
@@ -246,17 +242,17 @@ local function rosterNames()
 
 	local names = {}
 	local function add(name)
-		if type(name) ~= "string" or name == "" then
+		local display = shortName(name)
+		if type(display) ~= "string" or display == "" then
 			return
 		end
-		names[lower(name)] = true
-		names[lower(shortName(name))] = true
+		names[lower(display)] = true
 	end
 
 	local inRaid = _G.IsInRaid and IsInRaid()
 	local members = _G.GetNumGroupMembers and GetNumGroupMembers() or 0
 	for i = 1, members do
-		add(UnitName(inRaid and ("raid" .. i) or ("party" .. i)))
+		add(ns.Util.unitLookup(inRaid and ("raid" .. i) or ("party" .. i)))
 	end
 
 	if _G.IsInGuild and IsInGuild() and _G.GetNumGuildMembers then
@@ -289,7 +285,8 @@ function Comm.allowed(sender)
 	end
 
 	local names = rosterNames()
-	local allowed = names[lower(sender)] or names[lower(shortName(sender))]
+	local wanted = shortName(sender)
+	local allowed = names[lower(sender)] or names[lower(wanted)]
 	if policy == "group" or policy == "guild" then
 		return allowed and true or false
 	end
@@ -882,12 +879,13 @@ ns.RegisterCommand("request", "ask a player for their PhotoFinger", function(inp
 		ns.Util.Errorf("usage: /pf request <name>")
 		return
 	end
-	local id, why = Comm.request(input, false)
+	local target = ns.Util.playerTarget(input) or input
+	local id, why = Comm.request(target, false)
 	if not id then
 		ns.Util.Errorf("%s", tostring(why))
 		return
 	end
-	ns.Util.Printf("asked %s (transfer %s).", input, id)
+	ns.Util.Printf("asked %s (transfer %s).", target, id)
 end)
 
 ns.RegisterCommand("plan", "ask a player for just their plan text", function(input)
@@ -895,12 +893,13 @@ ns.RegisterCommand("plan", "ask a player for just their plan text", function(inp
 		ns.Util.Errorf("usage: /pf plan <name>")
 		return
 	end
-	local id, why = Comm.request(input, true)
+	local target = ns.Util.playerTarget(input) or input
+	local id, why = Comm.request(target, true)
 	if not id then
 		ns.Util.Errorf("%s", tostring(why))
 		return
 	end
-	ns.Util.Printf("asked %s for their plan (transfer %s).", input, id)
+	ns.Util.Printf("asked %s for their plan (transfer %s).", target, id)
 end)
 
 ns.RegisterCommand("who", "list the PhotoFingers held in memory", function()
@@ -1401,6 +1400,23 @@ function Comm.selfTest(check)
 
 	check("comm/realm names are reduced", shortName("Galmk-Stormrage") == "Galmk", shortName("Galmk-Stormrage"))
 	check("comm/bare names are left alone", shortName("Galmk") == "Galmk", shortName("Galmk"))
+
+	local forever = { RegionalUniqueNamesEnabled = function() return true end }
+	check("comm/forever request targets turn a typed hyphen into a space",
+		ns.Util.playerTarget("Asha-Brightvale", forever) == "Asha Brightvale",
+		tostring(ns.Util.playerTarget("Asha-Brightvale", forever)))
+	check("comm/forever lookup names keep the surname",
+		ns.Util.playerLookup("Asha-Brightvale", forever) == "Asha Brightvale",
+		tostring(ns.Util.playerLookup("Asha-Brightvale", forever)))
+	check("comm/forever unit names combine the surname",
+		ns.Util.unitLookup("pfForever", {
+			RegionalUniqueNamesEnabled = function() return true end,
+			UnitNameUnmodified = function() return "Asha", "Brightvale" end,
+		}) == "Asha Brightvale",
+		tostring(ns.Util.unitLookup("pfForever", {
+			RegionalUniqueNamesEnabled = function() return true end,
+			UnitNameUnmodified = function() return "Asha", "Brightvale" end,
+		})))
 
 	for _, scenario in ipairs(Comm.scenarios) do
 		local ok, detail = Comm.simulate(scenario)

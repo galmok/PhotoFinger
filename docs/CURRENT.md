@@ -9,7 +9,13 @@ The docs split is complete and the local PF1 round trip is **confirmed in game**
 the text, `/pf import`, paste it, press **Import**, and the editor opens with the imported card and
 description while the import window closes. Nothing saves until the user presses **Save** in the
 editor. The editor status line now shows the wire message count as well as the paste cost; color
-runs stay in advanced tooltip detail. Offline: `780 passed, 0 failed`.
+runs stay in advanced tooltip detail. Chat player-link menu support is implemented offline through
+`MENU_UNIT_FRIEND`, `MENU_UNIT_FRIEND_OFFLINE`, and name-only contexts; the visible chat right-click
+menu still needs an in-game check. WoW Forever two-name request handling is also implemented offline:
+`RegionalUniqueNamesEnabled()`, `UnitNameUnmodified`, `contextData.name`/`contextData.surname`, and
+space targets for Forever names are wired through `Util`, `Menu`, `Comm`, and slash commands. This
+still needs a Forever in-game check; `/pf request First-Last` must now ask the space-separated full
+name rather than the first name. Offline: `792 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -166,6 +172,12 @@ user wants visual PF1 alignment.
   items appear **only** for self and for other friendly players - nothing on pets, creatures
   or other targets, which is the intended behaviour. Still unchecked there: the conditional
   *View PhotoFinger* / *Forget PhotoFinger* items.
+- **Chat-name menu support is implemented offline.** `UI/Menu.lua` now registers
+  `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, and `PFMenu.contextName(contextData)` accepts a
+  name-only context so a player link in chat can produce *Request PhotoFinger* even though the menu
+  context has a name and no live unit token. This comes from `UnitPopupManager:OpenMenu`, which tags
+  `UnitPopup_OpenMenu("FRIEND")` as `MENU_UNIT_FRIEND`. It still needs an in-game check on an actual
+  chat player link.
 - **Menu items now close the menu.** *View my PhotoFinger* passed `PFMenu.viewSelf` straight
   to `CreateButton`, that function returns `true`, and the menu stayed open behind the
   Viewer - the client reads the onClick return value as its instruction for the menu. Every
@@ -721,7 +733,7 @@ user wants visual PF1 alignment.
     line breaks, so wrapped base64 lines still import correctly. Do not supply a custom font unless
     the user wants visual alignment. If needed, a tiny `/pf editor` diagnostic could report the font
     object the import box selected, but that is lower priority than the editor visual checklist.
-    Offline: **780 passed, 0 failed**.
+    Offline: **792 passed, 0 failed**.
 - **Editor wire cost visibility.** The editor status line now says
   `about N messages about M chars`. The tooltip breaks that number down as
   `wire: N messages: 2 control + X data chunks + Y plan pieces`, using the sender's response shape:
@@ -729,7 +741,7 @@ user wants visual PF1 alignment.
   200-byte plan piece. Color runs remain advanced tooltip detail. The estimate is cached on open and
   refreshed about three seconds after card or description changes through the editor `OnUpdate`.
   `Comm.transferEstimate()` is the public estimate; `Editor.transferEstimate()` and
-  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **780 passed, 0 failed**.
+  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **792 passed, 0 failed**.
 - **QOI evaluation.** A temporary offline benchmark encoded the add-on's 16/32/64 test cards, flat
   cards and noisy truecolor cards as QOI RGBA, verified decode, then compared base64 QOI bytes with
   the current sender estimate. QOI wins only as raw pixels for flat images before compression; once
@@ -922,7 +934,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `780 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `792 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.

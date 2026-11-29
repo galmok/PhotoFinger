@@ -150,9 +150,19 @@ decision, not an implementation detail:
    `MENU_CONTECTS_MENU` have no `_UNIT_` - so never assume a tag name and never "correct"
    one: read it and use it verbatim. The last two also fire without an explicit
    right-click, so a tag is not proof of a context menu.
-   Not yet observed: guild roster, party and raid (SetRoleButtons names `MENU_UNIT_PARTY`
-   and `MENU_UNIT_RAID_PLAYER`); registering a tag that does not exist is harmless,
-   because `ModifyMenu` against an unknown tag does nothing at all.
+    Not yet observed: guild roster, party and raid (SetRoleButtons names `MENU_UNIT_PARTY`
+    and `MENU_UNIT_RAID_PLAYER`); registering a tag that does not exist is harmless,
+    because `ModifyMenu` against an unknown tag does nothing at all.
+
+    Source reading closes the chat-link gap without inventing a tag.
+    `Blizzard_UIPanels_Game/Mainline/ItemRefHandlers.lua` sends a right-click on a player chat
+    link to `FriendsFrame_ShowDropdown(name, 1, ...)`, and `FriendsFrame_ShowDropdown` ends in
+    `UnitPopup_OpenMenu("FRIEND", contextData)`. `Blizzard_UnitPopupShared/UnitPopupShared.lua`
+    tags that menu as `"MENU_UNIT_"..which`, so the chat/friend menu tags are
+    `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`. The context carries a player name (and
+    may split a realm into `contextData.name` and `contextData.server`), not necessarily a live
+    unit token. This is source evidence; the tag and the visible item still need an in-game
+    chat-link check.
 
    The framework is used for far more than right-click menus: opening profession windows,
    reputation tabs, currencies and even crossing the safe-zone boundary all print tags, and
@@ -160,11 +170,19 @@ decision, not an implementation detail:
    **no items go on the enemy-player or pet menus** - you cannot request a card from a
    hostile player and a pet is not a player.
 
-   `UnitName(unit)` returns the name without the realm, and `Store` keys and `Comm.request`
-   both use that short name, which is also what `C_FriendList` wants. Cross-realm requests
-   are therefore unproven territory: if they fail, look there first, and do not fix it by
-   mixing `UnitName`'s second return value into the keys without checking what the addon
-   channel and the friend list expect.
+    `UnitName(unit)` returns the name without the realm on retail, and retail `Store` keys use
+    that short name because `C_FriendList` wants it. Cross-realm requests are still unproven
+    territory: if they fail, look there first, and do not fix it by mixing `UnitName`'s second
+    return value into the keys without checking what the addon channel and the friend list expect.
+
+    WoW Forever is different: regional unique names are two-part character names, not realm
+    suffixes. Forever source (`Blizzard_UnitPopupShared/UnitPopupShared.lua`) sets
+    `contextData.name` and `contextData.surname` from `UnitNameUnmodified(unit)` for unit menus,
+    and only splits a name-only context when `RegionalUniqueNamesEnabled()` is false. The addon
+    now keeps the second name for Forever through `Util.unitLookup`, `Util.playerLookup`, and
+    `Util.playerTarget`; `/pf request First-Last` becomes a space target there. In-game confirmation
+    is still required because the exact client whisper target for two-name players was inferred
+    from the name model and needs a real request check.
 
    The `ModifyMenu` callback runs **every time the menu opens**, which is what makes
    conditional items possible: check `Store.lookup(name)` inside the callback and only

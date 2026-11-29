@@ -323,7 +323,8 @@ function Browser.rerequest()
 	if not entry then
 		return nil, "nothing is selected"
 	end
-	local id, why = ns.Comm.request(entry.name)
+	local target = ns.Util.playerTarget(entry.name) or entry.name
+	local id, why = ns.Comm.request(target)
 	if not id then
 		return nil, why
 	end

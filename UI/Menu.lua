@@ -8,13 +8,18 @@ ns.Menu = PFMenu
 -- Tags read off the client, never guessed. Menu.ModifyMenu does nothing at all for a
 -- tag no menu sets, so an invented name is a silently missing item. MENU_UNIT_PARTY
 -- and MENU_UNIT_RAID_PLAYER are named by SetRoleButtons rather than observed here,
--- which is harmless: registering a tag nobody uses costs nothing.
+-- which is harmless: registering a tag nobody uses costs nothing. The FRIEND tags come
+-- from UnitPopupManager:OpenMenu, which tags UnitPopup_OpenMenu("FRIEND") menus as
+-- "MENU_UNIT_"..which; chat player links open that FRIEND menu with a name context and
+-- usually no unit token.
 local TAGS = {
 	"MENU_UNIT_SELF",
 	"MENU_UNIT_PLAYER",
 	"MENU_UNIT_TARGET",
 	"MENU_UNIT_PARTY",
 	"MENU_UNIT_RAID_PLAYER",
+	"MENU_UNIT_FRIEND",
+	"MENU_UNIT_FRIEND_OFFLINE",
 }
 
 PFMenu.tags = TAGS
@@ -52,37 +57,66 @@ function PFMenu.isFriendlyPlayer(unit, api)
 	return api.UnitIsFriend("player", unit) == true
 end
 
--- nil unless the menu is about a friendly player we can name: a pet, a creature, an enemy,
--- a unit that is not there, or a menu whose context carries no unit at all
+-- nil unless the menu is about a friendly player we can name from a unit token: a pet, a
+-- creature, an enemy, a unit that is not there, or no unit at all. Name-only contexts are
+-- handled by `PFMenu.contextName` below.
 function PFMenu.playerName(unit, api)
 	if not PFMenu.isFriendlyPlayer(unit, api) then
 		return nil
 	end
-	local name = (api or _G).UnitName
-	if type(name) ~= "function" then
+	return ns.Util.unitLookup(unit, api)
+end
+
+-- chat links and friend lists use a name context rather than a live unit token. A context
+-- with a bad or hostile unit still gets no item; a name-only context is allowed because
+-- Blizzard only opens these menus for player links
+function PFMenu.contextName(contextData, api)
+	if type(contextData) ~= "table" then
 		return nil
 	end
-	return name(unit)
+	local unit = contextData.unit
+	if type(unit) == "string" and unit ~= "" then
+		return PFMenu.playerName(unit, api)
+	end
+
+	local first = contextData.name
+	if type(first) ~= "string" or first == "" then
+		return nil
+	end
+	if ns.Util.regionalUniqueNames(api) then
+		local second = contextData.surname
+		if type(second) == "string" and second ~= "" then
+			first = first .. " " .. second
+		end
+	end
+	return ns.Util.playerLookup(first, api)
 end
 
 function PFMenu.isSelf(unit)
 	return UnitIsUnit ~= nil and UnitIsUnit(unit or "", "player") == true
 end
 
+function PFMenu.isSelfName(name, api)
+	local wanted = ns.Util.playerLookup(name, api)
+	local mine = ns.Util.unitLookup("player", api)
+	return wanted ~= nil and mine ~= nil and string.lower(wanted) == string.lower(mine)
+end
+
 --------------------------------------------------------------------------------
 -- actions
 
-function PFMenu.request(name)
-	local id, why = ns.Comm.request(name)
+function PFMenu.request(name, api)
+	local target = ns.Util.playerTarget(name, api) or name
+	local id, why = ns.Comm.request(target)
 	if not id then
 		if why == "queued" then
-			ns.Util.Printf("%s will be asked as soon as the client accepts addon messages.", name)
+			ns.Util.Printf("%s will be asked as soon as the client accepts addon messages.", target)
 		else
-			ns.Util.Errorf("could not ask %s: %s", name, tostring(why))
+			ns.Util.Errorf("could not ask %s: %s", target, tostring(why))
 		end
 		return nil, why
 	end
-	ns.Util.Printf("asked %s for a PhotoFinger.", name)
+	ns.Util.Printf("asked %s for a PhotoFinger.", target)
 	return id
 end
 
@@ -123,7 +157,7 @@ end
 local function itemsFor(unit, name)
 	local items = {}
 
-	if PFMenu.isSelf(unit) then
+	if PFMenu.isSelf(unit) or PFMenu.isSelfName(name) then
 		if ns.Store.profileImage() then
 			items[#items + 1] = { label = "View my PhotoFinger", onClick = PFMenu.viewSelf }
 		end
@@ -166,7 +200,7 @@ function PFMenu.populate(tag, contextData, description)
 	end
 
 	local unit = contextData and contextData.unit
-	local name = PFMenu.playerName(unit)
+	local name = PFMenu.contextName(contextData)
 	if not name then
 		return 0
 	end
@@ -287,6 +321,11 @@ function PFMenu.selfTest(check)
 
 	check("menu/the tags are registered once",
 		PFMenu.registered() == true and PFMenu.register() == false, "not registered")
+	local registeredTags = table.concat(PFMenu.tags, ",")
+	check("menu/chat friend menus are registered",
+		registeredTags:find("MENU_UNIT_FRIEND", 1, true) ~= nil
+			and registeredTags:find("MENU_UNIT_FRIEND_OFFLINE", 1, true) ~= nil,
+		registeredTags)
 	check("menu/the client callback survives a nil description",
 		pcall(PFMenu.onPopulate, nil, nil, nil) == true, "raised")
 
@@ -294,6 +333,12 @@ function PFMenu.selfTest(check)
 	local function open(unit)
 		local d = description()
 		PFMenu.onPopulate(nil, d, unit and { unit = unit } or nil)
+		return d
+	end
+
+	local function openContext(contextData)
+		local d = description()
+		PFMenu.onPopulate(nil, d, contextData)
 		return d
 	end
 
@@ -339,6 +384,36 @@ function PFMenu.selfTest(check)
 		PFMenu.playerName("player", world) == "Self Name",
 		tostring(PFMenu.playerName("player", world)))
 
+	-- Forever keeps the surname as part of the character name, not as a realm suffix. This
+	-- world is intentionally separate: the retail world above has no regional unique names,
+	-- and the checks below still exercise the old realm-reducing behaviour.
+	local foreverWorld
+	foreverWorld = {
+		RegionalUniqueNamesEnabled = function() return true end,
+		UnitExists = function(u)
+			return u == "player" or u == "pfAlly" or u == "pfFoe"
+		end,
+		UnitIsPlayer = function(u) return true end,
+		UnitIsUnit = function(a, b) return a == b end,
+		UnitIsFriend = function(_, other) return other ~= "pfFoe" end,
+		UnitNameUnmodified = function(u)
+			if u == "player" then
+				return "Self", "Name"
+			elseif u == "pfAlly" then
+				return "An", "Ally"
+			end
+			return "An", "Enemy"
+		end,
+	}
+	check("menu/a forever unit keeps the surname",
+		PFMenu.playerName("pfAlly", foreverWorld) == "An Ally",
+		tostring(PFMenu.playerName("pfAlly", foreverWorld)))
+	check("menu/a forever chat context keeps a typed hyphen as a space",
+		PFMenu.contextName({ name = "Chat Peer-MoonGuard" }, foreverWorld) == "Chat Peer MoonGuard",
+		tostring(PFMenu.contextName({ name = "Chat Peer-MoonGuard" }, foreverWorld)))
+	check("menu/a forever self name keeps the surname",
+		PFMenu.isSelfName("Self Name", foreverWorld) == true, "not self")
+
 	-- the item logic runs against a fixed peer, not against whatever the player has
 	-- targeted: in game "target" can be nothing at all, and a check that depends on the
 	-- roster fails for reasons that have nothing to do with the menu
@@ -370,6 +445,10 @@ function PFMenu.selfTest(check)
 	local again = open("pfPeer")
 	check("menu/a stored image adds a view item",
 		#again.buttons == 2 and again.buttons[2].label == "View PhotoFinger", labels(again))
+	local chatStored = openContext({ name = PEER })
+	check("menu/a stored chat peer gets a view item too",
+		#chatStored.buttons == 2 and chatStored.buttons[2].label == "View PhotoFinger",
+		labels(chatStored))
 
 	ns.Store.setSetting("advanced", true)
 	local advanced = open("pfPeer")
@@ -389,6 +468,18 @@ function PFMenu.selfTest(check)
 	check("menu/a menu with no unit gets nothing",
 		#noUnit.buttons == 0 and noUnit.dividers == 0, labels(noUnit))
 
+	local emptyChat = openContext({})
+	check("menu/a chat context with no name gets nothing",
+		#emptyChat.buttons == 0 and emptyChat.dividers == 0, labels(emptyChat))
+
+	local chat = openContext({ name = "Chat Peer" })
+	check("menu/a chat name with no unit gets a request item",
+		chat.buttons[1] and chat.buttons[1].label == "Request PhotoFinger", labels(chat))
+
+	check("menu/a chat context name drops the realm",
+		PFMenu.contextName({ name = "Chat Peer-MoonGuard" }) == "Chat Peer",
+		tostring(PFMenu.contextName({ name = "Chat Peer-MoonGuard" })))
+
 	local ownCard = open("pfSelf")
 	check("menu/self is never offered a request from itself",
 		labels(ownCard) ~= "Request PhotoFinger", labels(ownCard))
@@ -403,6 +494,9 @@ function PFMenu.selfTest(check)
 	local mine = open("pfSelf")
 	check("menu/self with a card gets a view item",
 		mine.buttons[1] and mine.buttons[1].label == "View my PhotoFinger", labels(mine))
+	local chatSelf = openContext({ name = "Self Name" })
+	check("menu/a chat name for self gets the self item instead of a request",
+		labels(chatSelf) == "View my PhotoFinger", labels(chatSelf))
 
 	ns.Store.setSetting("menu", false)
 	local muted = open("pfPeer")

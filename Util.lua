@@ -281,6 +281,110 @@ function Util.planLineCount(text)
 	return count
 end
 
+local function regionalUniqueNames(api)
+	local check = (api or _G).RegionalUniqueNamesEnabled
+	return type(check) == "function" and check() == true
+end
+
+function Util.regionalUniqueNames(api)
+	return regionalUniqueNames(api)
+end
+
+local function untilDash(name)
+	local dash = string.find(name, "-", 1, true)
+	if dash then
+		return string.sub(name, 1, dash - 1)
+	end
+	return name
+end
+
+local function trimmed(name)
+	local trim = _G.strtrim
+	if type(trim) ~= "function" then
+		return name
+	end
+	return trim(name)
+end
+
+-- The string handed to SendChatMessage/ChatThrottleLib as the whisper target. Retail keeps
+-- realm suffixes alone, because a hyphen is how cross-realm targets are addressed. WoW Forever
+-- has regional two-name characters, where Blizzard expects the two names as one target with a
+-- space; a user typed hyphen is normalized to that space.
+function Util.playerTarget(name, api)
+	if type(name) ~= "string" then
+		return nil
+	end
+
+	local target = trimmed(name)
+	if target == "" then
+		return nil
+	end
+
+	if regionalUniqueNames(api) then
+		local dash = string.find(target, "-", 1, true)
+		if dash then
+			target = string.sub(target, 1, dash - 1) .. " " .. string.sub(target, dash + 1)
+		end
+		target = trimmed(string.gsub(target, "%s+", " "))
+		if target == "" then
+			return nil
+		end
+	end
+
+	return target
+end
+
+-- The name used for storage and menu lookup. It is deliberately not always the whisper target:
+-- retail realm suffixes are reduced here so the same character is one stored card, while Forever
+-- full two-name characters keep both names.
+function Util.playerLookup(name, api)
+	if type(name) ~= "string" then
+		return nil
+	end
+
+	if regionalUniqueNames(api) then
+		return Util.playerTarget(name, api)
+	end
+
+	local display = trimmed(untilDash(name))
+	if display == "" then
+		return nil
+	end
+	return display
+end
+
+-- Friendly/unit lookup. `UnitName` answers the short retail name, while Forever exposes the
+-- second name through `UnitNameUnmodified` (and usually the unit functions as a pair). Use the
+-- fuller API when it exists rather than pretending a Forever surname is a realm.
+function Util.unitLookup(unit, api)
+	api = api or _G
+	if type(unit) ~= "string" or unit == "" then
+		return nil
+	end
+
+	local getName = api.UnitNameUnmodified
+	if type(getName) ~= "function" then
+		getName = api.UnitName
+	end
+	if type(getName) ~= "function" then
+		return nil
+	end
+
+	local first, second = getName(unit)
+	if type(first) ~= "string" or first == "" then
+		return nil
+	end
+
+	if regionalUniqueNames(api) then
+		if type(second) == "string" and second ~= "" then
+			first = first .. " " .. second
+		end
+		return Util.playerTarget(first, api)
+	end
+
+	return Util.playerLookup(first, api)
+end
+
 function Util.Now()
 	if _G.debugprofilestop then
 		return _G.debugprofilestop()

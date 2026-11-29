@@ -348,7 +348,8 @@ program can hold a complete PhotoFinger backup.
    (all three need a peer who runs the add-on), and `UI/Editor.lua`, whose first increment
    (painter) is **done offline** and needs its in game look; the PF1 paste import and
    `Tools/pfedit.html` follow it.
-5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, clickable
-   chat links via `hooksecurefunc("SetItemRef")`, guarded 4th inspect tab
+5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, chat
+    player-link request menu via `MENU_UNIT_FRIEND` / `MENU_UNIT_FRIEND_OFFLINE` and name-only
+    contexts (offline; in-game chat link check pending), guarded 4th inspect tab
    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
    `Tools/pfedit.html`, README and release prep.

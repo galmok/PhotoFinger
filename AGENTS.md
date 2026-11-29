@@ -83,7 +83,7 @@ lua globals.lua
 
 Expected:
 
-- `780 passed, 0 failed`
+- `792 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
@@ -91,7 +91,12 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `780 passed, 0 failed`; expected globals are correct.
+- Offline: expected `792 passed, 0 failed`; expected globals are correct. Chat-name menu support is
+  implemented offline through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an
+  in-game check on a player link in chat.
+- WoW Forever two-name handling is implemented offline: menu and unit names use the second name when
+  `RegionalUniqueNamesEnabled()` is true, and `/pf request First-Last` normalizes to a space target.
+  This still needs a Forever in-game check.
 - Full PF1 export/import is confirmed in game locally: `/pf export`, paste into `/pf import`, press
   **Import**, and the editor opens with the imported card/description while import closes.
 - `/pf import` now uses the user's proven DevForge pattern in game: `route basic`,
@@ -114,9 +119,11 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Next move
 
-The next in-game check is the new editor wire-cost line: open `/pf edit`, confirm the status line
-shows `about N messages about M chars`, hover the status line for the control/data/plan breakdown,
-paint/type, and after about 3 seconds confirm the message count updates without showing color runs in
-normal mode. Then continue the editor visual checklist: color ladder, picker session, description
-caret/paste behavior, and the two-account peer transfer. Do not spend more effort on QOI unless a new
-image model makes truecolor/QOI competitive; the current palette model wins offline.
+The next in-game checks are the Forever two-name request path and the chat player-link menu: right-click
+a Forever player portrait and confirm the whisper target is the full two-name form with a space, and
+check `/pf request First-Last` no longer asks only the first name; then right-click a player name in
+chat and confirm the `MENU_UNIT_FRIEND` menu has a divider plus *Request PhotoFinger*. After that
+continue the editor visual checklist: wire-cost line, color ladder, picker session, description
+caret/paste behavior, and the two-account peer
+transfer. Do not spend more effort on QOI unless a new image model makes truecolor/QOI competitive;
+the current palette model wins offline.
