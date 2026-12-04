@@ -577,22 +577,24 @@ function Viewer.selfTest(check)
 	-- calls, so a typo here raises instead of silently doing nothing.
 	local entry = { name = "Tester", image = ns.Image.testCard(16, 16), desc = "hello" }
 	local expected = select(2, Viewer.runs(entry.image))
+	local poolBefore = Viewer.poolSize()
 	local opened = Viewer.showEntry(entry)
 	check("viewer/showEntry opens", opened == true, tostring(opened))
 	check("viewer/the frame is shown", Viewer.isOpen() == true, Viewer.isOpen())
 	check("viewer/the shown entry is remembered", Viewer.current() == entry, tostring(Viewer.current()))
-	check("viewer/the pool grew to the run count", Viewer.poolSize() == expected,
-		Viewer.poolSize() .. " textures against " .. expected .. " runs")
+	check("viewer/the pool covers the run count", Viewer.poolSize() == math.max(poolBefore, expected),
+		Viewer.poolSize() .. " textures against " .. expected .. " runs and " .. poolBefore
+			.. " existing textures")
 
-	local poolBefore = Viewer.poolSize()
+	local poolAfter = Viewer.poolSize()
 	Viewer.setZoom(2)
 	check("viewer/the zoom took", Viewer.zoom() == 2, Viewer.zoom())
 	check("viewer/repainting at another zoom does not grow the pool",
-		Viewer.poolSize() == poolBefore, Viewer.poolSize())
+		Viewer.poolSize() == poolAfter, Viewer.poolSize())
 
 	check("viewer/a smaller image is accepted", Viewer.showEntry(
 		{ name = "Small", image = ns.Image.testCard(4, 4), desc = "" }) == true, "rejected")
-	check("viewer/a smaller image reuses the pool", Viewer.poolSize() == poolBefore, Viewer.poolSize())
+	check("viewer/a smaller image reuses the pool", Viewer.poolSize() == poolAfter, Viewer.poolSize())
 
 	-- the controls the user actually touches. GetScript is the only supported way
 	-- back to a script the client installed, in game and out

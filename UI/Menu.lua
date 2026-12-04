@@ -146,6 +146,24 @@ function PFMenu.purge(name)
 	return true
 end
 
+function PFMenu.editSelf()
+	local ok, why = ns.Editor.open(nil)
+	if not ok then
+		ns.Util.Errorf("could not open the PhotoFinger editor: %s", tostring(why))
+		return nil, why
+	end
+	return ok
+end
+
+function PFMenu.browse()
+	local ok, why = ns.Browser.open()
+	if not ok then
+		ns.Util.Errorf("could not open the PhotoFinger browser: %s", tostring(why))
+		return nil, why
+	end
+	return ok
+end
+
 -- the client's own answer to "what should happen to the menu now", when it has one
 local function closeResponse()
 	local response = rawget(_G, "MenuResponse")
@@ -161,6 +179,10 @@ local function itemsFor(unit, name)
 		if ns.Store.profileImage() then
 			items[#items + 1] = { label = "View my PhotoFinger", onClick = PFMenu.viewSelf }
 		end
+		if not ns.addon.Locked() then
+			items[#items + 1] = { label = "Edit my PhotoFinger", onClick = PFMenu.editSelf }
+		end
+		items[#items + 1] = { label = "Browse PhotoFingers", onClick = PFMenu.browse }
 		return items
 	end
 
@@ -211,6 +233,16 @@ function PFMenu.populate(tag, contextData, description)
 	end
 
 	description:CreateDivider()
+
+	-- Blizzard's modern menu description makes a button into a submenu when children are
+	-- inserted into the returned element description. The unit popup menus use that for
+	-- radio/check/slider controls; a plain text button with child buttons is the same shape.
+	local target = description
+	local submenu = description:CreateButton("PhotoFinger")
+	if type(submenu) == "table" and type(submenu.CreateButton) == "function" then
+		target = submenu
+	end
+
 	for i = 1, #items do
 		local run = items[i].onClick
 		-- the client decides what happens to the menu from the return value of an onClick:
@@ -219,7 +251,7 @@ function PFMenu.populate(tag, contextData, description)
 		-- the menu open in game, because the first build returned true from View my
 		-- PhotoFinger, so every handler is wrapped: its own values are discarded and the
 		-- client's Close is handed back when the client has one.
-		description:CreateButton(items[i].label, function()
+		target:CreateButton(items[i].label, function()
 			run()
 			return closeResponse()
 		end)
@@ -293,11 +325,13 @@ function PFMenu.selfTest(check)
 	local said = { ns.Util.Print, ns.Util.Printf, ns.Util.Errorf }
 	ns.Util.Print, ns.Util.Printf, ns.Util.Errorf = function() end, function() end, function() end
 
-	local function description()
-		local d = { buttons = {}, dividers = 0 }
-		function d:CreateButton(label, onClick)
-			d.buttons[#d.buttons + 1] = { label = label, onClick = onClick }
-			return {}
+	local function description(label)
+		local d = { label = label, buttons = {}, dividers = 0 }
+		function d:CreateButton(buttonLabel, onClick)
+			local child = description(buttonLabel)
+			child.onClick = onClick
+			d.buttons[#d.buttons + 1] = child
+			return child
 		end
 		function d:CreateDivider()
 			d.dividers = d.dividers + 1
@@ -308,10 +342,27 @@ function PFMenu.selfTest(check)
 		return d
 	end
 
-	local function labels(d)
+	local function leafButtons(d)
 		local out = {}
-		for i = 1, #d.buttons do
-			out[i] = d.buttons[i].label
+		local function walk(desc)
+			for i = 1, #desc.buttons do
+				local button = desc.buttons[i]
+				if #button.buttons > 0 then
+					walk(button)
+				else
+					out[#out + 1] = button
+				end
+			end
+		end
+		walk(d)
+		return out
+	end
+
+	local function labels(d)
+		local buttons = leafButtons(d)
+		local out = {}
+		for i = 1, #buttons do
+			out[i] = buttons[i].label
 		end
 		return table.concat(out, ",")
 	end
@@ -344,15 +395,16 @@ function PFMenu.selfTest(check)
 
 	-- the resolution against the units this environment really has: "player" always
 	-- exists and is a player, and a token nobody defines never resolves anywhere
+	local harnessSelfName = PFMenu.playerName("player")
 	check("menu/the player unit resolves to a name",
-		type(PFMenu.playerName("player")) == "string", tostring(PFMenu.playerName("player")))
+		type(harnessSelfName) == "string", tostring(harnessSelfName))
 	check("menu/the player unit is self", PFMenu.isSelf("player") == true, "not self")
 	check("menu/an undefined unit token has no name",
 		PFMenu.playerName("pfNoSuchUnitToken") == nil,
 		tostring(PFMenu.playerName("pfNoSuchUnitToken")))
 	local missing = open("pfNoSuchUnitToken")
 	check("menu/a unit that is not there gets nothing",
-		#missing.buttons == 0 and missing.dividers == 0, labels(missing))
+		#leafButtons(missing) == 0 and missing.dividers == 0, labels(missing))
 
 	-- the friendly gate runs against a unit world the checks own. A harness unit token does
 	-- not exist in game, so a check written only against the fake global world would pass
@@ -432,53 +484,59 @@ function PFMenu.selfTest(check)
 	end
 
 	local other = open("pfPeer")
+	check("menu/the items are placed under a PhotoFinger submenu",
+		other.buttons[1] and other.buttons[1].label == "PhotoFinger", labels(other))
 	check("menu/an other player gets a request item",
-		other.buttons[1] and other.buttons[1].label == "Request PhotoFinger", labels(other))
+		leafButtons(other)[1] and leafButtons(other)[1].label == "Request PhotoFinger", labels(other))
 	check("menu/the items are separated from blizzard's by a divider",
 		other.dividers == 1, other.dividers)
 	check("menu/nothing else appears when there is nothing stored",
-		#other.buttons == 1, labels(other))
+		#leafButtons(other) == 1, labels(other))
 	check("menu/an item carries a click handler",
-		type(other.buttons[1] and other.buttons[1].onClick) == "function", "no handler")
+		type(leafButtons(other)[1] and leafButtons(other)[1].onClick) == "function", "no handler")
 
 	ns.Store.remember(PEER, card, "plan")
 	local again = open("pfPeer")
 	check("menu/a stored image adds a view item",
-		#again.buttons == 2 and again.buttons[2].label == "View PhotoFinger", labels(again))
+		#leafButtons(again) == 2 and leafButtons(again)[2].label == "View PhotoFinger",
+		labels(again))
 	local chatStored = openContext({ name = PEER })
 	check("menu/a stored chat peer gets a view item too",
-		#chatStored.buttons == 2 and chatStored.buttons[2].label == "View PhotoFinger",
+		#leafButtons(chatStored) == 2 and leafButtons(chatStored)[2].label == "View PhotoFinger",
 		labels(chatStored))
 
 	ns.Store.setSetting("advanced", true)
 	local advanced = open("pfPeer")
 	ns.Store.setSetting("advanced", false)
 	check("menu/advanced mode adds a purge item",
-		#advanced.buttons == 3 and advanced.buttons[3].label == "Forget PhotoFinger",
+		#leafButtons(advanced) == 3 and leafButtons(advanced)[3].label == "Forget PhotoFinger",
 		labels(advanced))
 
 	ns.Store.forget(PEER)
 	ns.Store.remember(PEER, nil, "plan only")
 	local planOnly = open("pfPeer")
 	check("menu/a plan only entry has no view item",
-		#planOnly.buttons == 1, labels(planOnly))
+		#leafButtons(planOnly) == 1, labels(planOnly))
 	ns.Store.forget(PEER)
 
 	local noUnit = open(nil)
 	check("menu/a menu with no unit gets nothing",
-		#noUnit.buttons == 0 and noUnit.dividers == 0, labels(noUnit))
+		#leafButtons(noUnit) == 0 and noUnit.dividers == 0, labels(noUnit))
 
 	local emptyChat = openContext({})
 	check("menu/a chat context with no name gets nothing",
-		#emptyChat.buttons == 0 and emptyChat.dividers == 0, labels(emptyChat))
+		#leafButtons(emptyChat) == 0 and emptyChat.dividers == 0, labels(emptyChat))
 
 	local chat = openContext({ name = "Chat Peer" })
 	check("menu/a chat name with no unit gets a request item",
-		chat.buttons[1] and chat.buttons[1].label == "Request PhotoFinger", labels(chat))
+		leafButtons(chat)[1] and leafButtons(chat)[1].label == "Request PhotoFinger", labels(chat))
 
-	check("menu/a chat context name drops the realm",
-		PFMenu.contextName({ name = "Chat Peer-MoonGuard" }) == "Chat Peer",
-		tostring(PFMenu.contextName({ name = "Chat Peer-MoonGuard" })))
+	check("menu/a retail chat context name drops the realm",
+		PFMenu.contextName({ name = "Chat Peer-MoonGuard" }, world) == "Chat Peer",
+		tostring(PFMenu.contextName({ name = "Chat Peer-MoonGuard" }, world)))
+	check("menu/a forever chat context name turns a typed hyphen into a space",
+		PFMenu.contextName({ name = "Chat Peer-MoonGuard" }, foreverWorld) == "Chat Peer MoonGuard",
+		tostring(PFMenu.contextName({ name = "Chat Peer-MoonGuard" }, foreverWorld)))
 
 	local ownCard = open("pfSelf")
 	check("menu/self is never offered a request from itself",
@@ -486,22 +544,24 @@ function PFMenu.selfTest(check)
 
 	savedDB.profile = nil
 	local noProfile = open("pfSelf")
-	check("menu/self without a card gets nothing",
-		#noProfile.buttons == 0 and noProfile.dividers == 0, labels(noProfile))
+	check("menu/self without a card still gets edit and browse",
+		labels(noProfile) == "Edit my PhotoFinger,Browse PhotoFingers", labels(noProfile))
 	-- the profile is made here rather than trusted from the user's SavedVariables, so
 	-- the check means the same thing on a fresh character as on a developed one
 	ns.Store.setProfile(card, "selftest")
 	local mine = open("pfSelf")
-	check("menu/self with a card gets a view item",
-		mine.buttons[1] and mine.buttons[1].label == "View my PhotoFinger", labels(mine))
-	local chatSelf = openContext({ name = "Self Name" })
-	check("menu/a chat name for self gets the self item instead of a request",
-		labels(chatSelf) == "View my PhotoFinger", labels(chatSelf))
+	check("menu/self with a card gets view, edit and browse",
+		labels(mine) == "View my PhotoFinger,Edit my PhotoFinger,Browse PhotoFingers",
+		labels(mine))
+	local chatSelf = openContext({ name = harnessSelfName })
+	check("menu/a chat name for self gets the self items instead of a request",
+		labels(chatSelf) == "View my PhotoFinger,Edit my PhotoFinger,Browse PhotoFingers",
+		labels(chatSelf))
 
 	ns.Store.setSetting("menu", false)
 	local muted = open("pfPeer")
 	check("menu/the setting turns the items off",
-		#muted.buttons == 0, labels(muted))
+		#leafButtons(muted) == 0, labels(muted))
 
 	local command = ns.Commands.menu
 	check("menu/the client has a /pf menu command",
@@ -511,7 +571,7 @@ function PFMenu.selfTest(check)
 		local raised = pcall(command.handler, "")
 		local back = open("pfPeer")
 		check("menu/the command turns the items back on",
-			raised and #back.buttons == 1 and ns.Store.setting("menu", true) == true,
+			raised and #leafButtons(back) == 1 and ns.Store.setting("menu", true) == true,
 			labels(back) .. ", raised " .. tostring(raised))
 		check("menu/the command is not hidden behind development mode",
 			command.advanced == false, "it is development only")
@@ -549,6 +609,7 @@ function PFMenu.selfTest(check)
 	-- handler that hands back a value of its own leaves the menu open: the first build
 	-- returned true from View my PhotoFinger and the menu stayed up behind the Viewer
 	local savedView, savedViewSelf, savedPurge = PFMenu.view, PFMenu.viewSelf, PFMenu.purge
+	local savedEditSelf, savedBrowse = PFMenu.editSelf, PFMenu.browse
 	local savedCommRequest = ns.Comm.request
 	PFMenu.view = function()
 		return true
@@ -557,6 +618,12 @@ function PFMenu.selfTest(check)
 		return true
 	end
 	PFMenu.purge = function()
+		return true
+	end
+	PFMenu.editSelf = function()
+		return true
+	end
+	PFMenu.browse = function()
 		return true
 	end
 	ns.Comm.request = function()
@@ -582,8 +649,9 @@ function PFMenu.selfTest(check)
 
 	local function clickedWithoutAnswering(d)
 		local clicked, answered = 0, 0
-		for i = 1, #d.buttons do
-			local onClick = d.buttons[i].onClick
+		local buttons = leafButtons(d)
+		for i = 1, #buttons do
+			local onClick = buttons[i].onClick
 			if type(onClick) == "function" then
 				clicked = clicked + 1
 				if not handsBackNothing(onClick()) then
@@ -597,12 +665,13 @@ function PFMenu.selfTest(check)
 	local peerClicked, peerAnswered = clickedWithoutAnswering(peerMenu)
 	local selfClicked, selfAnswered = clickedWithoutAnswering(selfMenu)
 	check("menu/no item hands its own value back to the client",
-		peerClicked + selfClicked == 4 and peerAnswered + selfAnswered == 0,
+		peerClicked + selfClicked == 6 and peerAnswered + selfAnswered == 0,
 		(peerClicked + selfClicked) .. " clicked, "
 		.. (peerAnswered + selfAnswered) .. " answered back")
 
 	ns.Comm.request = savedCommRequest
 	PFMenu.view, PFMenu.viewSelf, PFMenu.purge = savedView, savedViewSelf, savedPurge
+	PFMenu.editSelf, PFMenu.browse = savedEditSelf, savedBrowse
 	ns.Store.forget(PEER)
 
 	PFMenu.playerName, PFMenu.isSelf = savedPlayerName, savedIsSelf

@@ -184,6 +184,13 @@ decision, not an implementation detail:
     is still required because the exact client whisper target for two-name players was inferred
     from the name model and needs a real request check.
 
+    The modern menu framework also supports ordinary submenus. Source reading from
+    `Blizzard_Menu/Menu.lua` and `Blizzard_Menu/MenuUtil.lua` confirms it: element descriptions
+    are child collections, an element with children reports `CanOpenSubmenu()`, and `MenuUtil`
+    attaches `CreateButton`, `CreateDivider`, and similar inserters to the element description
+    returned by `CreateButton`. The add-on now nests its unit-menu actions under a top-level
+    `PhotoFinger` button; the in-game visual submenu behavior still needs a check.
+
    The `ModifyMenu` callback runs **every time the menu opens**, which is what makes
    conditional items possible: check `Store.lookup(name)` inside the callback and only
    create `View PhotoFinger` when there is something to view. Still to be settled before

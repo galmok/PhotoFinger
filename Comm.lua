@@ -213,8 +213,8 @@ local function lower(name)
 	return name:lower()
 end
 
-local function shortName(name)
-	return ns.Util.playerLookup(name) or name
+local function shortName(name, api)
+	return ns.Util.playerLookup(name, api) or name
 end
 
 function Comm.isFriend(name)
@@ -1398,7 +1398,9 @@ function Comm.selfTest(check)
 	check("comm/transfer ids differ", idA ~= idB, "same id")
 	check("comm/transfer ids are the right length", #idA == ID_LEN, #idA)
 
-	check("comm/realm names are reduced", shortName("Galmk-Stormrage") == "Galmk", shortName("Galmk-Stormrage"))
+	local retail = { RegionalUniqueNamesEnabled = function() return false end }
+	check("comm/realm names are reduced on retail",
+		shortName("Galmk-Stormrage", retail) == "Galmk", shortName("Galmk-Stormrage", retail))
 	check("comm/bare names are left alone", shortName("Galmk") == "Galmk", shortName("Galmk"))
 
 	local forever = { RegionalUniqueNamesEnabled = function() return true end }
