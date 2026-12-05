@@ -1,5 +1,12 @@
 # Changelog
 
+## r04-alpha
+
+Friends-policy checks are broader: the add-on now accepts the chat sender name, target spelling, and
+storage spelling when matching the friend list, and scans `C_FriendList.GetFriendInfoByIndex` as a
+fallback so cross-realm names and WoW Forever two-name friends can match. Use `/pf policy everyone`
+to test without relying on friend/guild/party state. Offline checks: `808 passed, 0 failed`.
+
 ## r03-alpha
 
 Protocol v3. Each saved PhotoFinger now has a 16 character `gid`; requests include the last `gid` they

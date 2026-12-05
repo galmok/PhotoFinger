@@ -222,18 +222,74 @@ local function shortName(name, api)
 	return ns.Util.playerLookup(name, api) or name
 end
 
-function Comm.isFriend(name)
-	local wanted = shortName(name)
+local function addUnique(list, seen, value)
+	if type(value) ~= "string" or value == "" or seen[value] then
+		return
+	end
+	seen[value] = true
+	list[#list + 1] = value
+end
+
+local function nameCandidates(name, api)
+	local list, seen = {}, {}
+	addUnique(list, seen, name)
+	addUnique(list, seen, ns.Util.playerTarget(name, api))
+	addUnique(list, seen, ns.Util.playerLookup(name, api))
+	return list
+end
+
+local function lowerName(name)
+	return tostring(name):lower()
+end
+
+local function friendMatches(sender, candidate, api)
+	if sender == candidate then
+		return true
+	end
+	local left = ns.Util.playerLookup(sender, api)
+	local right = ns.Util.playerLookup(candidate, api)
+	return left ~= nil and right ~= nil and lowerName(left) == lowerName(right)
+end
+
+function Comm.isFriend(name, api)
+	if type(name) ~= "string" or name == "" then
+		return false
+	end
+
 	if _G.C_FriendList and C_FriendList.GetFriendInfo then
-		local ok, info = pcall(C_FriendList.GetFriendInfo, wanted)
-		if ok and info then
-			return true
+		for _, candidate in ipairs(nameCandidates(name, api)) do
+			local ok, info = pcall(C_FriendList.GetFriendInfo, candidate)
+			if ok and info then
+				return true
+			end
 		end
 	end
+
 	if _G.IsRealFriend then
-		local ok, result = pcall(IsRealFriend, wanted)
-		return ok and result and true or false
+		for _, candidate in ipairs(nameCandidates(name, api)) do
+			local ok, result = pcall(IsRealFriend, candidate)
+			if ok and result then
+				return true
+			end
+		end
 	end
+
+	-- Blizzard's by-name lookup is picky about the exact form stored in the friend list:
+	-- retail cross-realm entries carry the realm, WoW Forever entries use two names, and the
+	-- chat sender string is not always the same spelling. Scanning the list gives the
+	-- friends policy a second chance before it refuses.
+	if _G.C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
+		local okCount, count = pcall(C_FriendList.GetNumFriends)
+		if okCount and count then
+			for i = 1, count do
+				local ok, info = pcall(C_FriendList.GetFriendInfoByIndex, i)
+				if ok and info and type(info.name) == "string" and friendMatches(name, info.name, api) then
+					return true
+				end
+			end
+		end
+	end
+
 	return false
 end
 
@@ -1524,6 +1580,28 @@ function Comm.selfTest(check)
 			RegionalUniqueNamesEnabled = function() return true end,
 			UnitNameUnmodified = function() return "Asha", "Brightvale" end,
 		})))
+
+	local savedFriendList = _G.C_FriendList
+	_G.C_FriendList = {
+		GetFriendInfo = function() return nil end,
+		GetNumFriends = function() return 2 end,
+		GetFriendInfoByIndex = function(i)
+			local list = {
+				{ name = "Galmk-Stormrage" },
+				{ name = "Asha Brightvale" },
+			}
+			return list[i]
+		end,
+	}
+	check("comm/friend policy matches cross realm chat names",
+		Comm.isFriend("Galmk-Stormrage", retail) == true, "cross realm friend missed")
+	check("comm/friend policy matches short retail names",
+		Comm.isFriend("Galmk", retail) == true, "short retail friend missed")
+	check("comm/friend policy matches forever two-name friends",
+		Comm.isFriend("Asha-Brightvale", forever) == true, "forever friend missed")
+	check("comm/friend policy does not match strangers",
+		Comm.isFriend("Someone", retail) == false, "stranger accepted")
+	_G.C_FriendList = savedFriendList
 
 	for _, scenario in ipairs(Comm.scenarios) do
 		local ok, detail = Comm.simulate(scenario)
