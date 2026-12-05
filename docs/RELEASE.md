@@ -40,7 +40,8 @@ Same procedure as LibCompress, once the CurseForge project exists:
 1. The CurseForge project now exists in preview: project id `1839761`. The TOC carries
    `## X-Curse-Project-ID: 1839761`. `CF_API_TOKEN` is set as the Actions secret and the
    first real alpha upload `r01-alpha` succeeded; `r02-alpha` was uploaded successfully from
-   CI run `47377952224`, and protocol v3 `r03-alpha` from CI run `47535062214`.
+   CI run `47377952224`, protocol v3 `r03-alpha` from CI run `47535062214`, and friends-policy
+   lookup fix `r04-alpha` from CI run `47541897822`.
 2. Update `CHANGELOG.md`; it is the release text (`manual-changelog` in `.pkgmeta`).
 3. Run the offline checks and a green `/pf selftest` in game.
 4. `git tag -a rNN-alpha -m "..." && git push origin rNN-alpha`, verify the upload,
