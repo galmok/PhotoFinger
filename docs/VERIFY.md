@@ -16,7 +16,7 @@ Offline, from `Tools/`:
         PHOTOFINGER=.. lua globals.lua
     awk -f duplocal.awk ../UI/Editor.lua | sort
 
-Expected offline results are `794 passed, 0 failed` and
+Expected offline results are `804 passed, 0 failed` and
 `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`.
 
 `duplocal.awk` prints the names declared twice in a file, which is the luacheck 421/431 warning CI
@@ -56,8 +56,11 @@ do not loosen the harness.
 In game: `/reload`, `/pf selftest report` (or `/pf selftest` then `/pf report` for the copyable
 failure list), `/pf codecprobe` for the exact failing editor payload through direct LibCompress,
 base64 and logged encoding, `/pf inject` for protocol, combat and partial-data
-paths (`/pf inject round keep` then `/pf who` and `/pf stats`), a two-account
-request/round-trip run with `/pf stats` chunk counters, and a `/reload` persistence check.
+paths (`/pf inject round keep` then `/pf who` and `/pf stats`, plus `/pf inject unchanged keep` for
+the `gid` short answer; plain `inject` scenarios do not update `/pf stats` unless they use `keep`), a
+two-account
+request/round-trip run with `/pf stats` chunk counters, then request the same player again and expect
+the `unchanged` counter to rise instead of another full transfer, and a `/reload` persistence check.
 For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
 the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. For the
 Browser: `/pf browse`, then select a row, `View`, `Copy`, `Re-request` and `Purge`, and check the

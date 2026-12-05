@@ -82,6 +82,53 @@ function Util.ContainsByte(bytes, wanted)
 	return false
 end
 
+Util.GUID_LEN = 16
+
+local GUID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+local guidSeeded = false
+
+local function guidSeed()
+	local seed = 0
+	if _G.GetTime then
+		seed = seed + math.floor((_G.GetTime() or 0) * 1000)
+	end
+	if _G.time then
+		seed = seed + math.floor(_G.time())
+	end
+	if _G.debugprofilestop then
+		seed = seed + math.floor(_G.debugprofilestop())
+	end
+	return seed % 2147483647
+end
+
+function Util.NewGuid(length)
+	if not guidSeeded then
+		guidSeeded = true
+		math.randomseed(guidSeed())
+	end
+
+	length = length or Util.GUID_LEN
+	local out = {}
+	for i = 1, length do
+		local pick = math.random(1, #GUID_ALPHABET)
+		out[i] = GUID_ALPHABET:sub(pick, pick)
+	end
+	return table.concat(out)
+end
+
+function Util.IsGuid(value, length)
+	length = length or Util.GUID_LEN
+	if type(value) ~= "string" or #value ~= length then
+		return false
+	end
+	for i = 1, length do
+		if string.find(GUID_ALPHABET, value:sub(i, i), 1, true) == nil then
+			return false
+		end
+	end
+	return true
+end
+
 function Util.PrintableOnly(bytes)
 	for i = 1, #bytes do
 		local value = bytes:byte(i)
@@ -392,8 +439,15 @@ function Util.Now()
 	return GetTime() * 1000
 end
 
--- GetTime() resets every session, so anything that outlives a reload needs server time
+-- GetTime() resets every session, so anything that outlives a reload needs wall time. Prefer the
+-- realm clock when present; it is the only clock the add-on has that two clients should agree on.
 function Util.stamp()
+	if _G.GetServerTime then
+		local ok, server = pcall(_G.GetServerTime)
+		if ok and type(server) == "number" and server > 0 then
+			return math.floor(server)
+		end
+	end
 	if _G.time then
 		return math.floor(_G.time())
 	end

@@ -265,7 +265,7 @@ program can hold a complete PhotoFinger backup.
   than on the face of the UI.
 
 
-## Protocol v2
+## Protocol v3
 
 - Prefix `PhotoFinger` (11 characters), whisper only. Every frame goes through
   ChatThrottleLib at `BULK` with a per-peer `queueName` of `PhotoFinger:<name>`. CTL
@@ -275,31 +275,36 @@ program can hold a complete PhotoFinger backup.
   pair** (`floor((i-1)/255)+1`, `((i-1)%255)+1`), not a big endian integer: a plain
   16 bit index puts a literal NUL in the high byte of every frame under 256 chunks, and
   NUL is illegal on the addon channel. This only showed up in the harness.
-- Control frames are printable: `<OP> v=2 t=<id>[ k=v]...`. One byte opcode, single
+- Control frames are printable: `<OP> v=3 t=<id>[ k=v]...`. One byte opcode, single
   space separated fields. `T` is the exception: everything after the fields is free text.
 - Opcodes and their fields:
-  - `Q v=2 t=<id> c=<cap>[ p=1]` - request; `p=1` asks for the `.plan` text only.
-  - `S v=2 t=<id> c=<cap> n=<chunks> len=<bytes>` - responder accepts and announces size.
-  - `H v=2 t=<id> w= h= fmt= sum= n= len= c= p=` - image header, ahead of the chunks;
+  - `Q v=3 t=<id> c=<cap>[ p=1][ gid=<last seen guid>]` - request; `p=1` asks for the
+    `.plan` text only. If the sender's current profile has the same `gid`, it answers with
+    `U` instead of sending the profile again.
+  - `S v=3 t=<id> c=<cap> n=<chunks> len=<bytes> gid=<current guid>` - responder accepts
+    and announces size.
+  - `H v=3 t=<id> w= h= fmt= sum= gid= n= len= c= p=` - image header, ahead of the chunks;
     `p=` is the number of `T` pieces that follow, so completion needs all chunks and all
     plan pieces.
   - `D<id><index><payload>` - one chunk.
-  - `T v=2 t=<id> i=<piece> <text>` - `.plan`. 512 characters does not fit in one 255
+  - `T v=3 t=<id> i=<piece> <text>` - `.plan`. 512 characters does not fit in one 255
     byte message, so the plan is split into pieces of at most 200 characters.
-  - `K v=2 t=<id>` - complete, checksum verified.
-  - `N v=2 t=<id> r=<reason>` - refuse or abort.
-- Reasons: `busy policy combat locked size version rate sum timeout unknown`.
+  - `U v=3 t=<id>` - unchanged; the requester already offered the sender's current `gid`.
+  - `K v=3 t=<id>` - complete, checksum verified.
+  - `N v=3 t=<id> r=<reason>` - refuse or abort.
+- Reasons: `busy policy combat locked size version rate sum guid timeout unknown`.
 - `emit` is the single choke point and asserts, in order: length, no NUL, not locked
   down, internal limiter. The lockdown check lives there rather than in the transport so
   it still holds when the transport is replaced by the harness.
-- Flow: `Q` -> `S` -> `H` -> `D`* -> `T`; the requester runs `fcs32` over the
+- Flow: `Q` -> `U` or `S` -> `H` -> `D`* -> `T`; the requester runs `fcs32` over the
   concatenated chunk payloads and answers `K`, or `N r=sum`. A `T` whose image fails is
-  discarded.
+  discarded. `U` ends the request without a transfer when the `gid` already matches.
 - Payload bytes are `Encode(Compress(Image.serialize(img), min(both capabilities),
   "auto"))` through the addon encode table. Capability 1 is the floor; `c=` carries
   `LibCompress.COMPRESS_CAPABILITY`.
 - Limits: 64 KB payload, 1024 chunks, 2 concurrent inbound transfers, 30 second timeout,
-  2 second per sender reply cooldown, duplicate suppression by checksum.
+  2 second per sender reply cooldown, duplicate suppression by checksum, sender-side cache
+  suppression by profile `gid`.
 - `Comm.transport` is replaceable, which is what lets the whole state machine run in the
   offline harness and under `/pf inject` with a single account.
 - Policy: request/response only, unsolicited `H`/`D`/`T` dropped unless a request is
@@ -315,8 +320,9 @@ program can hold a complete PhotoFinger backup.
 
 ## Storage
 
-- `PhotoFingerDB = { version, profile = { w, h, fmt, image, desc, sum, updated },
-  settings, layout }`.
+- `PhotoFingerDB = { version, profile = { w, h, fmt, gid, image, desc, sum, updated },
+  settings, layout }`. `gid` is a 16 character profile/version id used by the wire protocol.
+  Saving the same image and plan keeps the same `gid`; saving a changed profile makes a new one.
 - `profile.image` is `ToBase64(Compress(Serialize(img), "max", "auto"))`, and the record
   carries `enc = "b64"`, so SavedVariables stays printable text. `"max"` is correct here
   because there is no peer; on the wire the capability must come from the handshake. Older
@@ -332,8 +338,8 @@ program can hold a complete PhotoFinger backup.
 1. **done** - `Image` (packing, validation, median cut) and `Store` (profile, migration,
    memory-only received cache), `/pf profile`, `/pf testcard`, `/pf purge`. Selftest is
    now a suite registry: 143 checks offline, 0 failed.
-2. **done offline** - `Comm` v2, combat gate, `/pf inject` with eight scenarios
-   (`round plan corrupt truncated oversize unsolicited locked limiter`), `/pf stats`,
+2. **done offline** - `Comm` v3, combat gate, `/pf inject` with nine scenarios
+   (`round plan unchanged corrupt truncated oversize unsolicited locked limiter`), `/pf stats`,
    `/pf policy`, `/pf request`, `/pf plan`, `/pf who`.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /

@@ -75,6 +75,7 @@ function PF.new(image, desc, opts)
 		desc = PF.normalizePlan(desc, opts.planLimit),
 		key = opts.key,
 		name = opts.name,
+		gid = opts.gid,
 		when = opts.when or opts.updated,
 		sum = opts.sum,
 		source = opts.source,
@@ -105,6 +106,7 @@ function PF.fromEntry(entry)
 	return PF.new(entry.image, entry.desc, {
 		key = entry.key,
 		name = entry.name,
+		gid = entry.gid,
 		when = entry.when or entry.updated,
 		sum = entry.sum,
 		source = entry.source or "received",
@@ -193,6 +195,7 @@ function PF.copyForEditing(source)
 	return PF.new(copied, pf.desc, {
 		key = pf.key,
 		name = pf.name,
+		gid = pf.gid,
 		when = pf.when,
 		sum = pf.sum,
 		source = "edit",
@@ -239,6 +242,12 @@ function PF.selfTest(check)
 	local twin = PF.new(ns.Image.copy(base), "one\\ntwo", { name = "B", when = 20 })
 	check("pf/equal image and plan compare equal", PF.equals(raw, twin) and raw:equals(twin), "not equal")
 	check("pf/name and timestamp do not decide identity", PF.equals(raw, twin), "metadata made them differ")
+
+	local gidA, gidB = ns.Util.NewGuid(), ns.Util.NewGuid()
+	local withGid = PF.new(ns.Image.copy(base), "one\\ntwo", { name = "G", gid = gidA })
+	check("pf/gid is carried on a PF", withGid.gid == gidA, tostring(withGid.gid))
+	local otherGid = PF.new(ns.Image.copy(base), "one\\ntwo", { name = "H", gid = gidB })
+	check("pf/gid does not decide identity", PF.equals(withGid, otherGid), "a guid made cards differ")
 
 	local other = ns.Image.copy(base)
 	ns.Image.setIndex(other, 1, 2)

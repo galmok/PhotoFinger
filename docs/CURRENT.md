@@ -17,7 +17,9 @@ space targets for Forever names are wired through `Util`, `Menu`, `Comm`, and sl
 still needs a Forever in-game check; `/pf request First-Last` must now ask the space-separated full
 name rather than the first name. The right-click items are now under a `PhotoFinger` submenu; self
 offers *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse PhotoFingers* offline, and this needs
-an in-game submenu check. Offline: `794 passed, 0 failed`.
+an in-game submenu check. Protocol v3 adds a saved profile `gid`, sends that `gid` with responses, and
+lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Offline:
+`804 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -40,7 +42,8 @@ user wants visual PF1 alignment.
   `79e2dc0f` both offline and in game, so the canonical form does not depend on the
   environment; the offline profile record is now 472 B through base64, and the in game
   record depends on the codec chosen for the payload.
-- **Phase 2 is done and verified in game.** `Comm.lua` implements protocol v2, the
+- **Phase 2 is done and verified in game.** `Comm.lua` implements protocol v3 with profile
+  `gid` cache suppression, the
   responder and requester state machines, the policy gate, the combat gate and
   `/pf inject`. Offline: 188 passed, 0 failed. In game: 188 passed, 0 failed in 184 ms,
   and `/pf inject round keep` then `/pf who` and `/pf stats` shows a complete transfer
@@ -735,7 +738,7 @@ user wants visual PF1 alignment.
     line breaks, so wrapped base64 lines still import correctly. Do not supply a custom font unless
     the user wants visual alignment. If needed, a tiny `/pf editor` diagnostic could report the font
     object the import box selected, but that is lower priority than the editor visual checklist.
-    Offline: **794 passed, 0 failed**.
+    Offline: **804 passed, 0 failed**.
 - **Editor wire cost visibility.** The editor status line now says
   `about N messages about M chars`. The tooltip breaks that number down as
   `wire: N messages: 2 control + X data chunks + Y plan pieces`, using the sender's response shape:
@@ -743,7 +746,7 @@ user wants visual PF1 alignment.
   200-byte plan piece. Color runs remain advanced tooltip detail. The estimate is cached on open and
   refreshed about three seconds after card or description changes through the editor `OnUpdate`.
   `Comm.transferEstimate()` is the public estimate; `Editor.transferEstimate()` and
-  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **794 passed, 0 failed**.
+  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **804 passed, 0 failed**.
 - **QOI evaluation.** A temporary offline benchmark encoded the add-on's 16/32/64 test cards, flat
   cards and noisy truecolor cards as QOI RGBA, verified decode, then compared base64 QOI bytes with
   the current sender estimate. QOI wins only as raw pixels for flat images before compression; once
@@ -936,7 +939,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `794 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `804 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The open item before a release is a real
 two-account `/pf request` run - the owner has no second account, so this needs a fresh one
 or a willing friend.

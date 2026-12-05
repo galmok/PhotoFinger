@@ -3,7 +3,7 @@ local _, ns = ...
 local Store = {}
 ns.Store = Store
 
-local DB_VERSION = 1
+local DB_VERSION = 2
 local STORE_ENCODING_B64 = "b64"
 local PLAN_LIMIT = 512
 
@@ -53,7 +53,21 @@ function Store.init()
 		PhotoFingerDB.settings = PhotoFingerDB.settings or {}
 		PhotoFingerDB.layout = PhotoFingerDB.layout or {}
 	end
+
+	if PhotoFingerDB.profile and not ns.Util.IsGuid(PhotoFingerDB.profile.gid) then
+		PhotoFingerDB.profile.gid = ns.Util.NewGuid()
+	end
 	return PhotoFingerDB
+end
+
+function Store.ensureProfileGuid(profile)
+	if type(profile) ~= "table" then
+		return nil
+	end
+	if not ns.Util.IsGuid(profile.gid) then
+		profile.gid = ns.Util.NewGuid()
+	end
+	return profile.gid
 end
 
 -- SavedVariables holds printable text only: the serialized image is compressed with
@@ -61,7 +75,8 @@ end
 -- first choice, but its escape tables are a channel encoding, and at least one Deflate payload
 -- came back corrupted in game; base64 has no escape characters and no decode-stage ordering to
 -- get wrong. The record says which encoding it uses so the older logged records can still load.
-function Store.encode(img, desc)
+function Store.encode(img, desc, opts)
+	opts = opts or {}
 	local serialized, serializeError = ns.Image.serialize(img)
 	if not serialized then
 		return nil, serializeError
@@ -89,6 +104,7 @@ function Store.encode(img, desc)
 		w = img.w,
 		h = img.h,
 		fmt = img.fmt,
+		gid = opts.gid or ns.Util.NewGuid(),
 		image = encoded,
 		enc = STORE_ENCODING_B64,
 		sum = ns.Codec.ChecksumHex(serialized),
@@ -133,9 +149,14 @@ function Store.profile()
 end
 
 function Store.setProfile(img, desc)
+	local current = Store.profile()
 	local encoded, encodeError = Store.encode(img, desc)
 	if not encoded then
 		return nil, encodeError
+	end
+	if current and ns.Util.IsGuid(current.gid) and current.sum == encoded.sum
+		and (current.desc or "") == (encoded.desc or "") then
+		encoded.gid = current.gid
 	end
 	-- the record is read back before it replaces the profile: a card that cannot be decoded from
 	-- what was just written is not a saved PhotoFinger, and saying so now is worth more than a
@@ -172,6 +193,7 @@ function Store.profilePF()
 
 	return ns.PF.fromImage(img, record.desc, {
 		name = "You",
+		gid = record.gid,
 		when = record.updated,
 		sum = record.sum,
 		source = "profile",
@@ -267,7 +289,7 @@ function Store.setSetting(key, value)
 	return value
 end
 
-function Store.remember(name, img, desc)
+function Store.remember(name, img, desc, gid)
 	local key = Store.key(name)
 	if not key then
 		return nil, "no sender name"
@@ -283,6 +305,7 @@ function Store.remember(name, img, desc)
 	local entry = {
 		key = key,
 		name = strtrim(name),
+		gid = gid,
 		image = img,
 		desc = desc,
 		sum = serialized and ns.Codec.ChecksumHex(serialized),
@@ -480,8 +503,20 @@ function Store.selfTest(check)
 			check("store keeps the description", profile.desc == "hello", tostring(profile.desc))
 			check("store keeps the checksum", profile.sum == ns.Codec.ChecksumHex(before), tostring(profile.sum))
 			check("stored profile is printable text", ns.Util.PrintableOnly(stored.image), "binary in SavedVariables")
-			check("store/a new profile carries its own encoding field",
-				stored.enc == "b64", tostring(stored.enc))
+		check("store/a new profile carries its own encoding field",
+			stored.enc == "b64", tostring(stored.enc))
+		check("store/a new profile carries a guid", stored and ns.Util.IsGuid(stored.gid),
+			tostring(stored and stored.gid))
+
+		local sameGuid, sameGuidWhy = Store.setProfile(card, "hello")
+		check("store/saving the same profile keeps the guid",
+			sameGuid ~= nil and sameGuid.gid == stored.gid,
+			tostring(sameGuidWhy) .. " " .. tostring(sameGuid and sameGuid.gid))
+
+		local changedGuid, changedGuidWhy = Store.setProfile(card, "changed")
+		check("store/saving a changed plan makes a new guid",
+			changedGuid ~= nil and ns.Util.IsGuid(changedGuid.gid) and changedGuid.gid ~= stored.gid,
+			tostring(changedGuidWhy) .. " " .. tostring(changedGuid and changedGuid.gid))
 		end
 
 		-- the shape the editor saves: a 32x32 8-bit card whose palette is mostly unused colors. The
@@ -702,10 +737,15 @@ function Store.selfTest(check)
 			ranUnknown and tostring(unknownLine):find("nothing received", 1, true) ~= nil,
 			tostring(unknownLine))
 
+		local guidPeer = Store.remember("GuidPeer", card, "guid test", ns.Util.NewGuid())
+		check("store/received entries can carry a guid", guidPeer ~= nil and ns.Util.IsGuid(guidPeer.gid),
+			tostring(guidPeer and guidPeer.gid))
+
 		local purgeCopies = Store.purge()
 		check("store/copy tests leave the received cache empty",
 			purgeCopies >= 1 and Store.lookup("copypeer") == nil
-				and Store.lookup("textpeer") == nil, tostring(purgeCopies))
+				and Store.lookup("textpeer") == nil and Store.lookup("guidpeer") == nil,
+			tostring(purgeCopies))
 		check("store/the copy checks put the chat functions back",
 			ns.Util.Printf == plainPrintf and ns.Util.Print == plainPrint
 				and ns.Util.Errorf == plainErrorf, "a muted function was left installed")

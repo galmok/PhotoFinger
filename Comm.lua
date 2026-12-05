@@ -3,9 +3,10 @@ local _, ns = ...
 local Comm = {}
 ns.Comm = Comm
 
-local VERSION = 2
+local VERSION = 3
 local MAX_MESSAGE = 255
 local ID_LEN = 8
+local GUID_LEN = ns.Util.GUID_LEN
 local MAX_CHUNK = 244
 local MAX_PAYLOAD = 65536
 local MAX_CHUNKS = 1024
@@ -30,7 +31,7 @@ Comm.limits = {
 Comm.stats = {
 	sent = 0, received = 0,
 	bytesSent = 0, bytesReceived = 0,
-	ok = 0, failed = 0, duplicates = 0,
+	ok = 0, failed = 0, duplicates = 0, unchanged = 0,
 	malformed = 0, dropped = 0, refused = 0, sendFailed = 0,
 	reasons = {},
 }
@@ -121,7 +122,7 @@ local function control(opcode, fields)
 	return table.concat(parts, " ")
 end
 
--- "<OP> v=2 k=v k=v"; returns the opcode, the fields and the byte offset just
+-- "<OP> v=3 k=v k=v"; returns the opcode, the fields and the byte offset just
 -- past the last parsed field
 local function parseFrame(message)
 	local opcode = message:sub(1, 1)
@@ -185,6 +186,10 @@ local function splitBytes(bytes, piece)
 end
 
 local idCounter = 0
+
+local function validGid(value)
+	return ns.Util.IsGuid(value, GUID_LEN)
+end
 
 local function newId()
 	idCounter = idCounter + 1
@@ -387,6 +392,7 @@ function Comm.transferEstimate(img, desc, peerCapability)
 	local chunks = math.ceil(#encoded / MAX_CHUNK)
 	local pieces = planPieces(desc or "")
 	local id = string.rep("x", ID_LEN)
+	local gid = string.rep("g", GUID_LEN)
 	local wireBytes = #encoded + (ID_LEN + 3) * chunks
 
 	wireBytes = wireBytes + #control("S", {
@@ -394,6 +400,7 @@ function Comm.transferEstimate(img, desc, peerCapability)
 		"c=" .. capability,
 		"n=" .. chunks,
 		"len=" .. #encoded,
+		"gid=" .. gid,
 	})
 	wireBytes = wireBytes + #control("H", {
 		"t=" .. id,
@@ -401,6 +408,7 @@ function Comm.transferEstimate(img, desc, peerCapability)
 		"h=" .. img.h,
 		"fmt=" .. img.fmt,
 		"sum=" .. ns.Codec.ChecksumHex(serialized),
+		"gid=" .. gid,
 		"n=" .. chunks,
 		"len=" .. #encoded,
 		"c=" .. capability,
@@ -451,10 +459,21 @@ local function onQuery(sender, fields)
 		return refuse(sender, id, "locked")
 	end
 
+	if fields.gid ~= nil and not validGid(fields.gid) then
+		return refuse(sender, id, "guid")
+	end
+
 	local profile = ns.Store.profile()
 	if not profile then
 		return refuse(sender, id, "unknown")
 	end
+	local gid = ns.Store.ensureProfileGuid(profile)
+
+	if validGid(fields.gid) and fields.gid == gid then
+		emit(sender, control("U", { "t=" .. id }))
+		return
+	end
+
 	local img = ns.Store.decode(profile)
 	if not img then
 		return refuse(sender, id, "unknown")
@@ -473,6 +492,7 @@ local function onQuery(sender, fields)
 			"c=" .. Comm.capability,
 			"n=" .. #pieces,
 			"len=" .. planLen,
+			"gid=" .. gid,
 		}))
 		sendPlan(sender, id, pieces)
 		return
@@ -497,13 +517,20 @@ local function onQuery(sender, fields)
 	end
 
 	responses[id] = { target = sender, started = now, chunks = #chunks }
-	emit(sender, control("S", { "t=" .. id, "c=" .. capability, "n=" .. #chunks, "len=" .. #encoded }))
+	emit(sender, control("S", {
+		"t=" .. id,
+		"c=" .. capability,
+		"n=" .. #chunks,
+		"len=" .. #encoded,
+		"gid=" .. gid,
+	}))
 	emit(sender, control("H", {
 		"t=" .. id,
 		"w=" .. img.w,
 		"h=" .. img.h,
 		"fmt=" .. img.fmt,
 		"sum=" .. (profile.sum or ns.Image.checksumHex(img)),
+		"gid=" .. gid,
 		"n=" .. #chunks,
 		"len=" .. #encoded,
 		"c=" .. capability,
@@ -565,7 +592,7 @@ local function finishRequest(req)
 	if desc == "" then
 		desc = nil
 	end
-	ns.Store.remember(req.from, img, desc)
+	ns.Store.remember(req.from, img, desc, req.header.gid or req.gid)
 	requests[id] = nil
 	Comm.stats.ok = Comm.stats.ok + 1
 	return img, sum, duplicate
@@ -594,8 +621,15 @@ local function onStart(sender, fields)
 		Comm.stats.failed = Comm.stats.failed + 1
 		return
 	end
+	if fields.gid ~= nil and not validGid(fields.gid) then
+		refuse(sender, req.id, "guid")
+		requests[req.id] = nil
+		Comm.stats.failed = Comm.stats.failed + 1
+		return
+	end
 	req.phase = "announced"
 	req.expectedPieces = n
+	req.gid = fields.gid
 end
 
 local function onHeader(sender, fields)
@@ -630,6 +664,18 @@ local function onHeader(sender, fields)
 		Comm.stats.failed = Comm.stats.failed + 1
 		return
 	end
+	if not validGid(fields.gid) then
+		refuse(sender, req.id, "guid")
+		requests[req.id] = nil
+		Comm.stats.failed = Comm.stats.failed + 1
+		return
+	end
+	if req.gid ~= nil and req.gid ~= fields.gid then
+		refuse(sender, req.id, "guid")
+		requests[req.id] = nil
+		Comm.stats.failed = Comm.stats.failed + 1
+		return
+	end
 	if p > MAX_CHUNKS then
 		refuse(sender, req.id, "size")
 		requests[req.id] = nil
@@ -644,7 +690,7 @@ local function onHeader(sender, fields)
 	end
 
 	req.header = {
-		w = w, h = h, fmt = fields.fmt, sum = fields.sum,
+		w = w, h = h, fmt = fields.fmt, sum = fields.sum, gid = fields.gid,
 		n = n, len = len, capability = tonumber(fields.c) or 1, p = p,
 	}
 	req.parts = {}
@@ -716,7 +762,7 @@ local function onText(sender, fields, message)
 	if req.planOnly then
 		if req.textCount == req.expectedPieces then
 			local desc = table.concat(req.text, "")
-			ns.Store.remember(req.from, nil, desc)
+			ns.Store.remember(req.from, nil, desc, req.gid)
 			requests[id] = nil
 			Comm.stats.ok = Comm.stats.ok + 1
 		end
@@ -732,6 +778,16 @@ local function onOk(sender, fields)
 		return
 	end
 	responses[fields.t] = nil
+end
+
+local function onUnchanged(sender, fields)
+	local req = requests[fields.t]
+	if not req or req.from ~= sender then
+		Comm.stats.dropped = Comm.stats.dropped + 1
+		return
+	end
+	requests[fields.t] = nil
+	Comm.stats.unchanged = Comm.stats.unchanged + 1
 end
 
 local function onNot(sender, fields)
@@ -758,6 +814,7 @@ local HANDLERS = {
 	S = onStart,
 	H = onHeader,
 	T = onText,
+	U = onUnchanged,
 	K = onOk,
 	N = onNot,
 }
@@ -814,6 +871,10 @@ function Comm.request(name, planOnly)
 	local fields = { "t=" .. id, "c=" .. Comm.capability }
 	if planOnly then
 		fields[#fields + 1] = "p=1"
+	end
+	local last = ns.Store.lookup(name)
+	if last and validGid(last.gid) then
+		fields[#fields + 1] = "gid=" .. last.gid
 	end
 	emit(name, control("Q", fields))
 	return id
@@ -925,8 +986,8 @@ ns.RegisterCommand("stats", "show the transfer counters", function()
 	local outbound, inbound = Comm.pending()
 	ns.Util.Printf("frames %d sent / %d received, %d B out / %d B in",
 		stats.sent, stats.received, stats.bytesSent, stats.bytesReceived)
-	ns.Util.Printf("transfers %d ok, %d failed, %d duplicates, %d in flight (%d out / %d in)",
-		stats.ok, stats.failed, stats.duplicates, outbound + inbound, outbound, inbound)
+	ns.Util.Printf("transfers %d ok, %d unchanged, %d failed, %d duplicates, %d in flight (%d out / %d in)",
+		stats.ok, stats.unchanged, stats.failed, stats.duplicates, outbound + inbound, outbound, inbound)
 	ns.Util.Printf("dropped %d, malformed %d, refused %d, send failures %d",
 		stats.dropped, stats.malformed, stats.refused, stats.sendFailed)
 	local reasons = {}
@@ -961,13 +1022,13 @@ end)
 local SIM_PEER = "Injectpeer"
 local SIM_ID = "inject01"
 
-Comm.scenarios = { "round", "plan", "corrupt", "truncated", "oversize", "unsolicited", "locked", "limiter" }
+Comm.scenarios = { "round", "plan", "unchanged", "corrupt", "truncated", "oversize", "unsolicited", "locked", "limiter" }
 
 local function freshStats()
 	return {
 		sent = 0, received = 0,
 		bytesSent = 0, bytesReceived = 0,
-		ok = 0, failed = 0, duplicates = 0,
+		ok = 0, failed = 0, duplicates = 0, unchanged = 0,
 		malformed = 0, dropped = 0, refused = 0, sendFailed = 0,
 		reasons = {},
 	}
@@ -1041,6 +1102,40 @@ local function runScenario(scenario, profile)
 		end
 		if accepted < 8 then
 			return "the limiter only let " .. accepted .. " through, expected at least the 8 token bucket"
+		end
+		return true
+	end
+
+	if scenario == "unchanged" then
+		local gid = profile and profile.gid
+		if not validGid(gid) then
+			return "the sender profile has no guid"
+		end
+		local uFrames, unchangedErr = capture(SIM_PEER, {
+			"t=" .. SIM_ID,
+			"c=" .. Comm.capability,
+			"gid=" .. gid,
+		})
+		if not uFrames then
+			return unchangedErr
+		end
+		responses[SIM_ID] = nil
+		if #uFrames ~= 1 or uFrames[1]:sub(1, 1) ~= "U" then
+			return "the sender did not answer with exactly one U frame"
+		end
+		requests[SIM_ID] = {
+			id = SIM_ID,
+			from = SIM_PEER,
+			started = GetTime(),
+			phase = "query",
+		}
+		local unchangedBefore = Comm.stats.unchanged
+		Comm.receive(SIM_PEER, uFrames[1])
+		if requests[SIM_ID] then
+			return "the requester did not close the transfer after U"
+		end
+		if Comm.stats.unchanged <= unchangedBefore then
+			return "U did not count as unchanged"
 		end
 		return true
 	end
@@ -1126,6 +1221,9 @@ local function runScenario(scenario, profile)
 		if not entry.desc or entry.desc == "" then
 			return "the plan text was lost"
 		end
+		if not validGid(entry.gid) then
+			return "the received entry did not carry the sender guid"
+		end
 		local acknowledged = false
 		for i = 1, #simSent do
 			if simSent[i]:sub(1, 1) == "K" then
@@ -1148,6 +1246,9 @@ local function runScenario(scenario, profile)
 		end
 		if not entry.desc or entry.desc == "" then
 			return "the plan text is empty"
+		end
+		if not validGid(entry.gid) then
+			return "the plan only entry did not carry the sender guid"
 		end
 		return true
 	end
@@ -1295,7 +1396,7 @@ function Comm.selfTest(check)
 	local frame = control("H", { "t=abcd1234", "w=32", "h=32", "fmt=pal8", "sum=deadbeef", "n=5", "len=368", "c=2", "p=1" })
 	local opcode, fields = parseFrame(frame)
 	check("comm/control frame opcode", opcode == "H", opcode)
-	check("comm/control frame version", fields.v == "2", fields.v)
+	check("comm/control frame version", fields.v == "3", fields.v)
 	check("comm/control frame id", fields.t == "abcd1234", fields.t)
 	check("comm/control frame fmt", fields.fmt == "pal8", fields.fmt)
 	check("comm/control frame sum", fields.sum == "deadbeef", fields.sum)
@@ -1397,6 +1498,10 @@ function Comm.selfTest(check)
 	local idA, idB = newId(), newId()
 	check("comm/transfer ids differ", idA ~= idB, "same id")
 	check("comm/transfer ids are the right length", #idA == ID_LEN, #idA)
+
+	check("comm/guids are length checked", validGid(string.rep("A", GUID_LEN)) and not validGid(string.rep("A", GUID_LEN - 1)),
+		"guid length accepted wrongly")
+	check("comm/guids are alphabet checked", not validGid(string.rep(" ", GUID_LEN)), "space guid accepted")
 
 	local retail = { RegionalUniqueNamesEnabled = function() return false end }
 	check("comm/realm names are reduced on retail",

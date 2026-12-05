@@ -1,5 +1,14 @@
 # Changelog
 
+## r03-alpha
+
+Protocol v3. Each saved PhotoFinger now has a 16 character `gid`; requests include the last `gid` they
+received, and a peer holding the same profile answers with `U`/unchanged instead of sending the full
+card again. This avoids repeated full transfers when nothing changed and gives a stronger identity than
+the 32-bit checksum. Both sides must use r03-alpha or newer; v2 peers will be refused as version
+mismatches. SavedVariables is migrated by adding a `gid` to the existing profile. Offline checks:
+`804 passed, 0 failed`.
+
 ## r02-alpha
 
 Right-click menus now place their actions under a `PhotoFinger` submenu. Your own portrait menu adds

@@ -13,7 +13,7 @@ phase narratives here; move them to the right doc.
 - `docs/CURRENT.md` - read before continuing implementation. This has the detailed current state,
   exact unresolved items, and next moves.
 - `docs/VERIFY.md` - read before calling a phase done or asking for an in-game check.
-- `docs/DESIGN.md` - architecture, image model, PF1, protocol v2, storage, Viewer/Browser/Editor
+- `docs/DESIGN.md` - architecture, image model, PF1, protocol v3, storage, Viewer/Browser/Editor
   design, and phase plan.
 - `docs/WOW-API.md` - WoW client API probes and decisions: menu, tooltip, inspect, options, edit
   boxes, scroll frames, window chrome, import/export text surfaces, codec probes.
@@ -83,7 +83,7 @@ lua globals.lua
 
 Expected:
 
-- `794 passed, 0 failed`
+- `804 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
@@ -91,9 +91,11 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `794 passed, 0 failed`; expected globals are correct. Chat-name menu support is
-  implemented offline through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an
-  in-game check on a player link in chat.
+- Offline: expected `804 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
+  `gid`, sends it in `Q`/`S`/`H`, stores it in saved and received entries, and answers a matching
+  request with `U`/unchanged instead of a full transfer. Chat-name menu support is implemented offline
+  through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an in-game check on a
+  player link in chat.
 - WoW Forever two-name handling is implemented offline: menu and unit names use the second name when
   `RegionalUniqueNamesEnabled()` is true, and `/pf request First-Last` normalizes to a space target.
   This still needs a Forever in-game check.
@@ -128,6 +130,6 @@ Browse; right-click a Forever player portrait and confirm the whisper target is 
 with a space and `/pf request First-Last` no longer asks only the first name; then right-click a player
 name in chat and confirm the `MENU_UNIT_FRIEND` menu has a divider plus the *Request PhotoFinger* item.
 After that continue the editor visual checklist: wire-cost line, color ladder, picker session, description
-caret/paste behavior, and the two-account peer
-transfer. Do not spend more effort on QOI unless a new image model makes truecolor/QOI competitive;
+caret/paste behavior, `/pf inject unchanged keep`, and the two-account peer transfer plus re-request
+`unchanged` counter. Do not spend more effort on QOI unless a new image model makes truecolor/QOI competitive;
 the current palette model wins offline.
