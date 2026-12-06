@@ -80,12 +80,14 @@ $env:LIBCOMPRESS="../Libs/LibCompress/LibCompress.lua"
 $env:PHOTOFINGER=".."
 lua run.lua
 lua globals.lua
+node test_pfedit.mjs
 ```
 
 Expected:
 
 - `826 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
+- `pfedit core checks passed`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
 short count line. Also run the duplicate-local scan for long selftest bodies when CI is next touched.
@@ -132,10 +134,10 @@ The next peer-transfer check is to install `r07-alpha` on both accounts, run `/p
 both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
 check mutual friend/guild/party state.
 
-The next UI checks are the self submenu, direct target menu items, optional received persistence,
-Browser **Delete**, selftest silence, the Forever two-name request path, and the chat
-player-link menu: right-click your own portrait and confirm the `PhotoFinger` submenu includes View, Edit
-and Browse; right-click a Forever player portrait and confirm the whisper target is the full two-name form
+The next UI checks are optional received persistence, the Forever two-name request path, and the chat
+player-link menu. The self submenu, direct target menu items, toast placement and selftest silence were
+confirmed by the user. For persistence, enable **Keep received PhotoFingers**, receive a PF, `/reload`,
+and confirm it remains in Browser. For the chat menu: right-click a player
 with a space and `/pf request First-Last` no longer asks only the first name; then right-click a player
 name in chat and confirm the `MENU_UNIT_FRIEND` menu has a divider plus the *Request PhotoFinger* item.
 After that continue the editor visual checklist: wire-cost line, color ladder, picker session, description

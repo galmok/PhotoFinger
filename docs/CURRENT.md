@@ -27,7 +27,8 @@ font and vertical placement fixes. GUID generation now guards missing random-see
 Forever selftest raised on `math.randomseed`. Received PhotoFingers can now optionally persist in
 SavedVariables (`persistReceived`, default off), and the Browser action is a selected `Delete` rather
 than a `Purge`. The selftest sets `ns.selfTesting`, which keeps Notify from printing or auto-opening
-windows during checks. Offline: `826 passed, 0 failed`.
+windows during checks. `Tools/pfedit.html` now converts common image files to/from PF1 text and
+can save PNG/JPEG/WebP. Offline: `826 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -995,4 +996,6 @@ eyedropper, and the native description caret after click; still open there is th
 print (`GetCursorPosition` with `GetEffectiveScale`/`GetLeft`/`GetBottom` - the pencil paints where the
 user clicks, but no probe has printed them). The PF1 **paste import** is now done offline as
 `Editor.importText` and a separate `/pf import` window, but it needs an in game look for the
-multiline paste ceiling and scroll child. Next are `Tools/pfedit.html`, then phase 5.
+multiline paste ceiling and scroll child. `Tools/pfedit.html` now has the first conversion
+surface: load/drag/paste an image, convert it to PF1, copy/download/import PF1, and save the
+current card as PNG/JPEG/WebP. Next are in-game editor checks, peer checks, then phase 5.

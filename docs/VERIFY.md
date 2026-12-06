@@ -15,9 +15,12 @@ Offline, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua globals.lua
     awk -f duplocal.awk ../UI/Editor.lua | sort
+    node test_pfedit.mjs
 
-Expected offline results are `826 passed, 0 failed` and
-`NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`.
+Expected offline results are `826 passed, 0 failed`,
+`NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`, and `pfedit core checks passed`. The Node check
+uses `Tools/print_pf1.lua` to produce a Lua-generated PF1 block and checks that the browser page's
+PF1 core parses, re-serializes and quantizes it correctly.
 
 `duplocal.awk` prints the names declared twice in a file, which is the luacheck 421/431 warning CI
 fails on and which no local tool otherwise catches; each pair is judged by whether both lines sit in

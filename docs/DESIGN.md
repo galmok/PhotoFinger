@@ -370,7 +370,8 @@ program can hold a complete PhotoFinger backup.
    (painter) is **done offline** and needs its in game look; the PF1 paste import and
    `Tools/pfedit.html` follow it.
 5. Extras: `/pf party` and `/pf guild` budgeted bulk fetch with progress line, chat
-    player-link request menu via `MENU_UNIT_FRIEND` / `MENU_UNIT_FRIEND_OFFLINE` and name-only
-    contexts (offline; in-game chat link check pending), guarded 4th inspect tab
-   (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
-   `Tools/pfedit.html`, README and release prep.
+     player-link request menu via `MENU_UNIT_FRIEND` / `MENU_UNIT_FRIEND_OFFLINE` and name-only
+     contexts (offline; in-game chat link check pending), guarded 4th inspect tab
+    (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
+    README and release prep. The first `Tools/pfedit.html` conversion surface is done: image
+    load/drag/paste, PF1 copy/import/download, and PNG/JPEG/WebP save.

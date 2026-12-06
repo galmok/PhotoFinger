@@ -1,0 +1,1067 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PhotoFinger Converter</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f7;
+      --panel: #ffffff;
+      --edge: #b8c0c9;
+      --ink: #17202a;
+      --muted: #536171;
+      --accent: #1768a6;
+      --danger: #a33333;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.35 system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    header {
+      padding: 14px 18px;
+      background: #102a43;
+      color: white;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 650;
+    }
+    header p {
+      margin: 4px 0 0;
+      color: #c8d6e5;
+      font-size: 13px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(340px, 420px) minmax(520px, 1fr);
+      gap: 14px;
+      padding: 14px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--edge);
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin: 10px 0;
+    }
+    label {
+      display: grid;
+      gap: 4px;
+      color: var(--muted);
+      font-weight: 650;
+      font-size: 12px;
+    }
+    input, select, button, textarea {
+      font: inherit;
+      color: var(--ink);
+    }
+    input[type="number"], input[type="text"], select, textarea {
+      border: 1px solid var(--edge);
+      border-radius: 4px;
+      padding: 6px;
+      background: #fbfcfd;
+    }
+    textarea {
+      width: 100%;
+      resize: vertical;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0;
+    }
+    button {
+      border: 1px solid var(--edge);
+      border-radius: 4px;
+      background: #eef3f7;
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    button:hover { background: #e2eaf2; }
+    button.primary {
+      background: var(--accent);
+      border-color: #0f4e7c;
+      color: white;
+    }
+    button.primary:hover { background: #12588d; }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 22px;
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .check input { margin: 0; }
+    .preview {
+      min-height: 310px;
+      display: grid;
+      gap: 10px;
+    }
+    .canvas-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 260px;
+      padding: 10px;
+      border: 1px dashed var(--edge);
+      border-radius: 5px;
+      background:
+        repeating-conic-gradient(#e7ebee 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px;
+    }
+    canvas {
+      image-rendering: pixelated;
+      background: transparent;
+    }
+    #status {
+      min-height: 20px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    #status.error { color: var(--danger); }
+    #pf1Text {
+      height: 280px;
+      font-family: ui-monospace, Consolas, Menlo, monospace;
+      font-size: 12px;
+      white-space: pre;
+      overflow: auto;
+    }
+    .note {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 8px 0 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>PhotoFinger Converter</h1>
+    <p>Convert ordinary images to PF1 text and back. Save or edit PF1 text, then paste it into <code>/pf import</code>.</p>
+  </header>
+
+  <main>
+    <section aria-label="Conversion controls">
+      <div class="row">
+        <button id="openImageButton" class="primary">Open image</button>
+        <button id="savePngButton">Save PNG</button>
+        <button id="saveJpegButton">Save JPEG</button>
+        <button id="saveWebpButton">Save WebP</button>
+      </div>
+      <input id="imageFileInput" type="file" accept="image/*" hidden>
+
+      <div class="grid">
+        <label>Width <input id="widthInput" type="number" min="1" max="64" value="32"></label>
+        <label>Height <input id="heightInput" type="number" min="1" max="64" value="32"></label>
+        <label>Format
+          <select id="formatSelect">
+            <option value="auto" selected>Auto (palette)</option>
+            <option value="pal8">pal8</option>
+            <option value="pal4">pal4</option>
+            <option value="rgb24">rgb24</option>
+          </select>
+        </label>
+        <label>Max colors
+          <select id="colorSelect">
+            <option value="auto" selected>Auto</option>
+            <option value="4">4</option>
+            <option value="16">16</option>
+            <option value="64">64</option>
+            <option value="128">128</option>
+            <option value="255">255</option>
+          </select>
+        </label>
+        <label>Zoom <input id="zoomInput" type="number" min="1" max="16" value="8"></label>
+        <div class="check"><input id="fitInput" type="checkbox" checked><label for="fitInput">Fit inside size</label></div>
+      </div>
+
+      <div class="row">
+        <button id="convertImageButton" class="primary">Convert loaded image</button>
+        <button id="blankButton">New blank card</button>
+      </div>
+
+      <label>PhotoFinger plan
+        <textarea id="planInput" rows="4" placeholder="Optional plan text"></textarea>
+      </label>
+
+      <div class="row">
+        <button id="copyButton" class="primary">Copy PF1</button>
+        <button id="downloadButton">Download PF1</button>
+        <button id="importButton" class="primary">Import PF1</button>
+        <button id="loadTextButton">Load text file</button>
+      </div>
+      <input id="textFileInput" type="file" accept=".txt,.pf1,text/plain" hidden>
+
+      <div id="status"></div>
+      <p class="note">Images are resized to a maximum of 64x64. PF1 supports rgb24, pal8 and pal4. Transparent pixels become index 0 in paletted formats.</p>
+    </section>
+
+    <section class="preview" aria-label="Preview">
+      <div class="canvas-wrap"><canvas id="previewCanvas" width="32" height="32"></canvas></div>
+      <textarea id="pf1Text" spellcheck="false" placeholder="PF1 text appears here"></textarea>
+    </section>
+  </main>
+
+<script>
+// PFEDIT_CORE_BEGIN
+const PFEdit = (function () {
+  const MIN_DIM = 1;
+  const MAX_DIM = 64;
+  const IMPORT_LIMIT = 65536;
+  const PLAN_LIMIT = 512;
+  const IMPORT_WRAP = 64;
+
+  const FORMAT_CODE = { rgb24: 1, pal8: 2, pal4: 3 };
+  const FORMAT_NAME = { 1: "rgb24", 2: "pal8", 3: "pal4" };
+  const MAX_COLORS = { rgb24: 0, pal8: 255, pal4: 15 };
+  const HEX = /^[0-9a-f]{8}$/;
+  const INT = /^[0-9]+$/;
+  const B64_CHAR = /^[A-Za-z0-9+/]$/;
+  const encoder = new TextEncoder();
+
+  let crcTable = null;
+  function buildCrcTable() {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      crcTable[n] = c >>> 0;
+    }
+  }
+
+  function crc32Hex(bytes) {
+    if (!crcTable) buildCrcTable();
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (((c ^ 0xFFFFFFFF) >>> 0).toString(16)).padStart(8, "0");
+  }
+
+  function expectedPixelBytes(fmt, w, h) {
+    if (fmt === "rgb24") return w * h * 3;
+    if (fmt === "pal8") return w * h;
+    if (fmt === "pal4") return Math.ceil(w * h / 2);
+    throw new Error("unknown format " + fmt);
+  }
+
+  function validateImage(image) {
+    if (!FORMAT_CODE[image.fmt]) throw new Error("unknown format");
+    if (!Number.isInteger(image.w) || !Number.isInteger(image.h)) throw new Error("bad dimensions");
+    if (image.w < MIN_DIM || image.w > MAX_DIM || image.h < MIN_DIM || image.h > MAX_DIM) {
+      throw new Error("dimensions must be between 1 and 64");
+    }
+    const want = expectedPixelBytes(image.fmt, image.w, image.h);
+    if (!image.pixels || image.pixels.length !== want) throw new Error("bad pixel length");
+    if (image.fmt === "rgb24") {
+      if (image.palette && image.palette.length) throw new Error("rgb24 cannot carry a palette");
+      return;
+    }
+    if (!image.palette || image.palette.length % 3 !== 0) throw new Error("bad palette");
+    const paletteCount = image.palette.length / 3;
+    if (paletteCount > MAX_COLORS[image.fmt]) throw new Error("too many palette colors");
+    for (let i = 0; i < image.w * image.h; i++) {
+      let idx;
+      if (image.fmt === "pal8") idx = image.pixels[i];
+      else idx = (i & 1) ? (image.pixels[i >> 1] & 0x0F) : ((image.pixels[i >> 1] >> 4) & 0x0F);
+      if (idx > paletteCount) throw new Error("pixel index outside palette");
+    }
+  }
+
+  function serializeImage(image) {
+    validateImage(image);
+    const head = image.fmt === "rgb24" ? 3 : 4;
+    const paletteBytes = image.palette ? image.palette.length : 0;
+    const out = new Uint8Array(head + paletteBytes + image.pixels.length);
+    out[0] = FORMAT_CODE[image.fmt];
+    out[1] = image.w;
+    out[2] = image.h;
+    let at = 3;
+    if (image.fmt !== "rgb24") {
+      out[at++] = image.palette.length / 3;
+      out.set(image.palette, at);
+      at += paletteBytes;
+    }
+    out.set(image.pixels, at);
+    return out;
+  }
+
+  function deserializeImage(bytes) {
+    if (bytes.length < 3) throw new Error("image bytes too short");
+    const fmt = FORMAT_NAME[bytes[0]];
+    if (!fmt) throw new Error("unknown image format code");
+    const w = bytes[1];
+    const h = bytes[2];
+    if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error("bad dimensions");
+    let palette = new Uint8Array(0);
+    let at = 3;
+    if (fmt !== "rgb24") {
+      if (bytes.length < 4) throw new Error("image bytes too short");
+      const paletteCount = bytes[3];
+      if (paletteCount > MAX_COLORS[fmt]) throw new Error("too many palette colors");
+      if (bytes.length < 4 + paletteCount * 3) throw new Error("truncated palette");
+      palette = bytes.slice(4, 4 + paletteCount * 3);
+      at = 4 + paletteCount * 3;
+    }
+    const pixels = bytes.slice(at);
+    const image = { fmt, w, h, pixels, palette };
+    validateImage(image);
+    return image;
+  }
+
+  function createCard(w, h, fmt) {
+    w = Math.max(MIN_DIM, Math.min(MAX_DIM, Number(w) || 32));
+    h = Math.max(MIN_DIM, Math.min(MAX_DIM, Number(h) || 32));
+    if (!FORMAT_CODE[fmt]) fmt = "pal8";
+    return {
+      fmt,
+      w,
+      h,
+      pixels: new Uint8Array(expectedPixelBytes(fmt, w, h)),
+      palette: new Uint8Array(0)
+    };
+  }
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      const end = Math.min(i + chunk, bytes.length);
+      for (let j = i; j < end; j++) binary += String.fromCharCode(bytes[j]);
+    }
+    return btoa(binary);
+  }
+
+  function base64ToBytes(text, limit) {
+    const chars = [];
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === " " || c === "\t" || c === "\r" || c === "\n") continue;
+      if (!B64_CHAR.test(c) && c !== "=") throw new Error("invalid base64 character");
+      chars.push(c);
+    }
+    let binary;
+    try {
+      binary = atob(chars.join(""));
+    } catch (err) {
+      throw new Error("invalid base64");
+    }
+    if (binary.length > (limit || IMPORT_LIMIT)) throw new Error("base64 payload is too large");
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i) & 0xFF;
+    return out;
+  }
+
+  function wrapBase64(body) {
+    const lines = [];
+    for (let i = 0; i < body.length; i += IMPORT_WRAP) lines.push(body.slice(i, i + IMPORT_WRAP));
+    return lines.join("\n");
+  }
+
+  function concatBytes(a, b) {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+
+  function utf8Valid(bytes) {
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function planEncode(text, limit) {
+    limit = limit || PLAN_LIMIT;
+    const source = String(text || "");
+    const out = [];
+    let bytes = 0;
+    for (const ch of source) {
+      const code = ch.codePointAt(0);
+      let piece = ch;
+      if (code === 92) piece = "\\\\";
+      else if (code === 10) piece = "\\n";
+      else if (code === 13) piece = "\\r";
+      else if (code === 9) piece = "\\t";
+      else if (code < 32 || code === 127) piece = " ";
+      const pieceBytes = encoder.encode(piece).length;
+      if (bytes + pieceBytes > limit) break;
+      out.push(piece);
+      bytes += pieceBytes;
+    }
+    return out.join("");
+  }
+
+  function planDecode(text) {
+    const source = String(text || "");
+    let out = "";
+    for (let i = 0; i < source.length; i++) {
+      const c = source[i];
+      if (c !== "\\") {
+        out += c;
+        continue;
+      }
+      const next = source[i + 1];
+      if (next === "n") { out += "\n"; i += 1; }
+      else if (next === "r") { out += "\r"; i += 1; }
+      else if (next === "t") { out += "\t"; i += 1; }
+      else if (next === "\\") { out += "\\"; i += 1; }
+      else out += c;
+    }
+    return out;
+  }
+
+  function parseHeader(line) {
+    const parts = line.trim().split(/\s+/);
+    if (!parts.length || parts[0] !== "PF1") return null;
+    const fields = {};
+    for (let i = 1; i < parts.length; i++) {
+      const eq = parts[i].indexOf("=");
+      if (eq <= 0) throw new Error("bad header field " + parts[i]);
+      const key = parts[i].slice(0, eq);
+      const value = parts[i].slice(eq + 1);
+      if (Object.prototype.hasOwnProperty.call(fields, key)) throw new Error("duplicate header field " + key);
+      fields[key] = value;
+    }
+    for (const key of ["fmt", "w", "h", "len"]) {
+      if (!INT.test(fields[key] || "")) throw new Error("bad header number " + key);
+    }
+    if (fields.pal && !INT.test(fields.pal)) throw new Error("bad header number pal");
+    if (fields.dlen && !INT.test(fields.dlen)) throw new Error("bad header number dlen");
+    const meta = {
+      fmt: Number(fields.fmt),
+      w: Number(fields.w),
+      h: Number(fields.h),
+      len: Number(fields.len),
+      pal: fields.pal ? Number(fields.pal) : null,
+      dlen: fields.dlen ? Number(fields.dlen) : 0,
+      sum: String(fields.sum || "").toLowerCase(),
+      dsum: fields.dsum ? String(fields.dsum).toLowerCase() : null
+    };
+    if (!FORMAT_NAME[meta.fmt]) throw new Error("unknown format code");
+    if (!HEX.test(meta.sum)) throw new Error("bad image checksum");
+    if (meta.dlen && !meta.dsum) throw new Error("missing description checksum");
+    if (meta.dsum && !HEX.test(meta.dsum)) throw new Error("bad description checksum");
+    return meta;
+  }
+
+  function isPF1Line(line) {
+    return /^PF1(\s|$)/.test(String(line).trim());
+  }
+
+  function parseImportText(text) {
+    const lines = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    let headerCount = 0;
+    let headerIndex = -1;
+    let headerLine = "";
+    for (let i = 0; i < lines.length; i++) {
+      if (isPF1Line(lines[i])) {
+        headerCount++;
+        headerIndex = i;
+        headerLine = lines[i].trim();
+      }
+    }
+    if (headerCount === 0) throw new Error("no PF1 header line");
+    if (headerCount > 1) throw new Error(headerCount + " PhotoFinger blocks in one text");
+
+    const meta = parseHeader(headerLine);
+    if (meta.w < MIN_DIM || meta.w > MAX_DIM || meta.h < MIN_DIM || meta.h > MAX_DIM) {
+      throw new Error("dimensions must be between 1 and 64");
+    }
+    if (meta.len > IMPORT_LIMIT || meta.len + meta.dlen > IMPORT_LIMIT) {
+      throw new Error("PF1 block is too large");
+    }
+    if (meta.dlen > PLAN_LIMIT) throw new Error("description is too large");
+    if (!meta.dlen && meta.dsum) throw new Error("description checksum without length");
+
+    const bytes = base64ToBytes(lines.slice(headerIndex + 1).join(""), meta.len + meta.dlen);
+    if (bytes.length !== meta.len + meta.dlen) {
+      throw new Error("PF1 block holds " + bytes.length + " bytes, header declared " + (meta.len + meta.dlen));
+    }
+    const imageBytes = bytes.slice(0, meta.len);
+    if (crc32Hex(imageBytes) !== meta.sum) throw new Error("image checksum mismatch");
+
+    const image = deserializeImage(imageBytes);
+    if (FORMAT_CODE[image.fmt] !== meta.fmt) throw new Error("header format disagrees with image bytes");
+    if (image.w !== meta.w || image.h !== meta.h) throw new Error("header size disagrees with image bytes");
+    if (meta.pal !== null && meta.pal !== image.palette.length / 3) throw new Error("header palette disagrees with image bytes");
+
+    let desc = "";
+    if (meta.dlen > 0) {
+      const descBytes = bytes.slice(meta.len, meta.len + meta.dlen);
+      if (crc32Hex(descBytes) !== meta.dsum) throw new Error("description checksum mismatch");
+      if (!utf8Valid(descBytes)) throw new Error("description is not valid UTF-8");
+      desc = new TextDecoder("utf-8").decode(descBytes);
+    }
+    return { image, desc, meta };
+  }
+
+  function toImportText(image, desc) {
+    image = image || createCard(32, 32, "pal8");
+    const imageBytes = serializeImage(image);
+    const descBytes = encoder.encode(desc || "");
+    if (descBytes.length > PLAN_LIMIT) throw new Error("description is too large");
+    if (imageBytes.length + descBytes.length > IMPORT_LIMIT) throw new Error("PF1 block is too large");
+    const header = [
+      "PF1",
+      "fmt=" + FORMAT_CODE[image.fmt],
+      "w=" + image.w,
+      "h=" + image.h,
+      "len=" + imageBytes.length,
+      "sum=" + crc32Hex(imageBytes)
+    ];
+    if (image.fmt !== "rgb24") header.push("pal=" + image.palette.length / 3);
+    if (descBytes.length) {
+      header.push("dlen=" + descBytes.length);
+      header.push("dsum=" + crc32Hex(descBytes));
+    }
+    const body = wrapBase64(bytesToBase64(concatBytes(imageBytes, descBytes)));
+    return header.join(" ") + "\n" + body + "\n";
+  }
+
+  function colorKey(r, g, b) {
+    return (r << 16) | (g << 8) | b;
+  }
+
+  function unpackColor(key) {
+    return [(key >> 16) & 255, (key >> 8) & 255, key & 255];
+  }
+
+  function uniqueColors(keys) {
+    const seen = new Set();
+    const out = [];
+    for (const key of keys) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(key);
+    }
+    return out;
+  }
+
+  function medianCut(keys, max) {
+    let boxes = [keys.map(unpackColor)];
+    while (boxes.length < max) {
+      let bestBox = -1;
+      let bestChannel = -1;
+      let bestRange = -1;
+      for (let b = 0; b < boxes.length; b++) {
+        if (boxes[b].length < 2) continue;
+        for (let ch = 0; ch < 3; ch++) {
+          let lo = 255;
+          let hi = 0;
+          for (const c of boxes[b]) {
+            if (c[ch] < lo) lo = c[ch];
+            if (c[ch] > hi) hi = c[ch];
+          }
+          const range = hi - lo;
+          if (range > bestRange) {
+            bestRange = range;
+            bestBox = b;
+            bestChannel = ch;
+          }
+        }
+      }
+      if (bestBox < 0 || bestRange <= 0) break;
+      const box = boxes.splice(bestBox, 1)[0];
+      box.sort((a, b) => a[bestChannel] - b[bestChannel]);
+      const mid = Math.ceil(box.length / 2);
+      boxes.push(box.slice(0, mid));
+      boxes.push(box.slice(mid));
+    }
+    const colors = [];
+    for (const box of boxes) {
+      if (!box.length) continue;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (const c of box) {
+        r += c[0];
+        g += c[1];
+        b += c[2];
+      }
+      colors.push(colorKey(Math.round(r / box.length), Math.round(g / box.length), Math.round(b / box.length)));
+    }
+    return uniqueColors(colors).slice(0, max);
+  }
+
+  function nearestColor(key, paletteKeys) {
+    let best = 0;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    const src = unpackColor(key);
+    for (let i = 0; i < paletteKeys.length; i++) {
+      const p = unpackColor(paletteKeys[i]);
+      const dr = src[0] - p[0];
+      const dg = src[1] - p[1];
+      const db = src[2] - p[2];
+      const distance = dr * dr + dg * dg + db * db;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  function rgb24FromData(w, h, data) {
+    const pixels = new Uint8Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) {
+      const src = i * 4;
+      const dst = i * 3;
+      if (data[src + 3] < 128) {
+        pixels[dst] = 0;
+        pixels[dst + 1] = 0;
+        pixels[dst + 2] = 0;
+      } else {
+        pixels[dst] = data[src];
+        pixels[dst + 1] = data[src + 1];
+        pixels[dst + 2] = data[src + 2];
+      }
+    }
+    return { fmt: "rgb24", w, h, pixels, palette: new Uint8Array(0) };
+  }
+
+  function imageDataToCard(w, h, data, fmt, requestedMax) {
+    if (fmt === "rgb24") return rgb24FromData(w, h, data);
+    if (fmt !== "pal8" && fmt !== "pal4") fmt = "pal8";
+    const max = Math.max(1, Math.min(MAX_COLORS[fmt], Number(requestedMax) || MAX_COLORS[fmt]));
+    const opaqueKeys = [];
+    for (let i = 0; i < w * h; i++) {
+      const src = i * 4;
+      if (data[src + 3] < 128) continue;
+      opaqueKeys.push(colorKey(data[src], data[src + 1], data[src + 2]));
+    }
+    let unique = uniqueColors(opaqueKeys);
+    let paletteKeys = unique.length <= max ? unique : medianCut(unique, max);
+    paletteKeys = uniqueColors(paletteKeys);
+    if (paletteKeys.length > max) paletteKeys = paletteKeys.slice(0, max);
+
+    const nearestBySource = new Map();
+    const used = new Set();
+    for (const key of unique) {
+      const best = nearestColor(key, paletteKeys);
+      nearestBySource.set(key, best);
+      used.add(best);
+    }
+
+    const compact = [];
+    const remap = new Array(paletteKeys.length + 1).fill(0);
+    for (let i = 0; i < paletteKeys.length; i++) {
+      if (used.has(i)) {
+        remap[i + 1] = compact.length + 1;
+        compact.push(paletteKeys[i]);
+      }
+    }
+
+    const palette = new Uint8Array(compact.length * 3);
+    for (let i = 0; i < compact.length; i++) {
+      const c = unpackColor(compact[i]);
+      palette[i * 3] = c[0];
+      palette[i * 3 + 1] = c[1];
+      palette[i * 3 + 2] = c[2];
+    }
+
+    if (fmt === "pal8") {
+      const pixels = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        const src = i * 4;
+        if (data[src + 3] < 128) continue;
+        const key = colorKey(data[src], data[src + 1], data[src + 2]);
+        pixels[i] = remap[nearestBySource.get(key) + 1];
+      }
+      return { fmt, w, h, pixels, palette };
+    }
+
+    const pixels = new Uint8Array(Math.ceil(w * h / 2));
+    for (let i = 0; i < w * h; i++) {
+      const src = i * 4;
+      if (data[src + 3] < 128) continue;
+      const key = colorKey(data[src], data[src + 1], data[src + 2]);
+      const idx = remap[nearestBySource.get(key) + 1];
+      if (idx === 0) continue;
+      const byte = i >> 1;
+      if ((i & 1) === 0) pixels[byte] |= (idx << 4) & 0xF0;
+      else pixels[byte] |= idx & 0x0F;
+    }
+    return { fmt, w, h, pixels, palette };
+  }
+
+  function cardToImageData(image) {
+    validateImage(image);
+    const data = new Uint8ClampedArray(image.w * image.h * 4);
+    const paletteCount = image.palette.length / 3;
+    for (let i = 0; i < image.w * image.h; i++) {
+      const dst = i * 4;
+      if (image.fmt === "rgb24") {
+        data[dst] = image.pixels[i * 3];
+        data[dst + 1] = image.pixels[i * 3 + 1];
+        data[dst + 2] = image.pixels[i * 3 + 2];
+        data[dst + 3] = 255;
+        continue;
+      }
+      let idx;
+      if (image.fmt === "pal8") idx = image.pixels[i];
+      else idx = (i & 1) ? (image.pixels[i >> 1] & 0x0F) : ((image.pixels[i >> 1] >> 4) & 0x0F);
+      if (idx === 0) {
+        data[dst + 3] = 0;
+        continue;
+      }
+      if (idx > paletteCount) {
+        data[dst + 3] = 0;
+        continue;
+      }
+      const src = (idx - 1) * 3;
+      data[dst] = image.palette[src];
+      data[dst + 1] = image.palette[src + 1];
+      data[dst + 2] = image.palette[src + 2];
+      data[dst + 3] = 255;
+    }
+    return { width: image.w, height: image.h, data };
+  }
+
+  return {
+    MIN_DIM,
+    MAX_DIM,
+    IMPORT_LIMIT,
+    PLAN_LIMIT,
+    IMPORT_WRAP,
+    FORMAT_CODE,
+    FORMAT_NAME,
+    MAX_COLORS,
+    createCard,
+    validateImage,
+    serializeImage,
+    deserializeImage,
+    toImportText,
+    parseImportText,
+    planEncode,
+    planDecode,
+    crc32Hex,
+    bytesToBase64,
+    base64ToBytes,
+    imageDataToCard,
+    cardToImageData
+  };
+})();
+if (typeof window !== "undefined") window.PFEdit = PFEdit;
+if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
+// PFEDIT_CORE_END
+
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    openImageButton: $("openImageButton"),
+    imageFileInput: $("imageFileInput"),
+    savePngButton: $("savePngButton"),
+    saveJpegButton: $("saveJpegButton"),
+    saveWebpButton: $("saveWebpButton"),
+    widthInput: $("widthInput"),
+    heightInput: $("heightInput"),
+    formatSelect: $("formatSelect"),
+    colorSelect: $("colorSelect"),
+    zoomInput: $("zoomInput"),
+    fitInput: $("fitInput"),
+    convertImageButton: $("convertImageButton"),
+    blankButton: $("blankButton"),
+    planInput: $("planInput"),
+    copyButton: $("copyButton"),
+    downloadButton: $("downloadButton"),
+    importButton: $("importButton"),
+    loadTextButton: $("loadTextButton"),
+    textFileInput: $("textFileInput"),
+    status: $("status"),
+    previewCanvas: $("previewCanvas"),
+    pf1Text: $("pf1Text")
+  };
+
+  const state = {
+    card: PFEdit.createCard(32, 32, "pal8"),
+    sourceImage: null,
+    sourceW: 0,
+    sourceH: 0,
+    sourceName: ""
+  };
+
+  function setStatus(message, isError) {
+    els.status.textContent = message || "";
+    els.status.className = isError ? "error" : "";
+  }
+
+  function integerInput(input, fallback) {
+    const value = Number(input.value);
+    if (!Number.isInteger(value)) return fallback;
+    return value;
+  }
+
+  function chosenFormat() {
+    const value = els.formatSelect.value;
+    if (value === "auto") return "pal8";
+    if (PFEdit.FORMAT_CODE[value]) return value;
+    return "pal8";
+  }
+
+  function chosenColors() {
+    if (els.colorSelect.value === "auto") return null;
+    return Number(els.colorSelect.value) || null;
+  }
+
+  function sourceBaseName() {
+    if (state.sourceName) return state.sourceName.replace(/\.[^.]+$/, "");
+    return "photofinger";
+  }
+
+  function renderPreview() {
+    const image = PFEdit.cardToImageData(state.card);
+    const canvas = els.previewCanvas;
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const imageData = ctx.createImageData(image.width, image.height);
+    imageData.data.set(image.data);
+    ctx.putImageData(imageData, 0, 0);
+
+    const zoom = Math.max(1, Math.min(16, integerInput(els.zoomInput, 8)));
+    canvas.style.width = Math.max(canvas.width * zoom, 16) + "px";
+    canvas.style.height = Math.max(canvas.height * zoom, 16) + "px";
+  }
+
+  function refreshPF1() {
+    try {
+      const desc = PFEdit.planEncode(els.planInput.value);
+      const text = PFEdit.toImportText(state.card, desc);
+      els.pf1Text.value = text;
+      const imageBytes = PFEdit.serializeImage(state.card).length;
+      const planBytes = new TextEncoder().encode(desc).length;
+      setStatus(state.card.w + "x" + state.card.h + " " + state.card.fmt + ", " + imageBytes + " image bytes, " + planBytes + " plan bytes, " + text.length + " chars.");
+    } catch (err) {
+      setStatus(err.message || String(err), true);
+    }
+  }
+
+  function drawSourceToImageData() {
+    const w = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.widthInput, 32)));
+    const h = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.heightInput, 32)));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = state.sourceW > w || state.sourceH > h;
+
+    if (els.fitInput.checked) {
+      const scale = Math.min(w / state.sourceW, h / state.sourceH);
+      const drawW = Math.max(1, Math.round(state.sourceW * scale));
+      const drawH = Math.max(1, Math.round(state.sourceH * scale));
+      ctx.drawImage(state.sourceImage, Math.floor((w - drawW) / 2), Math.floor((h - drawH) / 2), drawW, drawH);
+    } else {
+      ctx.drawImage(state.sourceImage, 0, 0, w, h);
+    }
+
+    els.widthInput.value = w;
+    els.heightInput.value = h;
+    return ctx.getImageData(0, 0, w, h);
+  }
+
+  function loadImageFile(file) {
+    if (!file || !file.type.startsWith("image/")) {
+      setStatus("Please choose an image file.", true);
+      return;
+    }
+    state.sourceName = file.name || "photofinger";
+    const image = new Image();
+    image.onload = () => {
+      state.sourceImage = image;
+      state.sourceW = image.naturalWidth;
+      state.sourceH = image.naturalHeight;
+      setStatus("Loaded " + file.name + " (" + state.sourceW + "x" + state.sourceH + ").");
+      convertLoadedImage();
+      URL.revokeObjectURL(image.src);
+    };
+    image.onerror = () => setStatus("Could not decode " + file.name, true);
+    image.src = URL.createObjectURL(file);
+  }
+
+  function convertLoadedImage() {
+    if (!state.sourceImage || !state.sourceImage.complete) {
+      setStatus("No image has been loaded yet.", true);
+      return;
+    }
+    const image = drawSourceToImageData();
+    const fmt = chosenFormat();
+    state.card = PFEdit.imageDataToCard(image.width, image.height, image.data, fmt, chosenColors());
+    renderPreview();
+    refreshPF1();
+  }
+
+  function importText(text) {
+    const parsed = PFEdit.parseImportText(text);
+    state.card = parsed.image;
+    els.planInput.value = PFEdit.planDecode(parsed.desc || "");
+    state.sourceImage = null;
+    state.sourceW = 0;
+    state.sourceH = 0;
+    els.widthInput.value = state.card.w;
+    els.heightInput.value = state.card.h;
+    els.formatSelect.value = state.card.fmt;
+    renderPreview();
+    refreshPF1();
+    setStatus("Imported " + state.card.w + "x" + state.card.h + " " + state.card.fmt + ".");
+  }
+
+  function downloadBlob(blob, filename) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function makeCanvas(transparentBackground) {
+    const image = PFEdit.cardToImageData(state.card);
+    const canvas = document.createElement("canvas");
+    canvas.width = state.card.w;
+    canvas.height = state.card.h;
+    const ctx = canvas.getContext("2d");
+    if (!transparentBackground) {
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    const imageData = ctx.createImageData(image.width, image.height);
+    imageData.data.set(image.data);
+    ctx.putImageData(imageData, 0, 0);
+    return canvas;
+  }
+
+  function saveRaster(type, extension, flatten) {
+    const canvas = makeCanvas(!flatten);
+    const name = sourceBaseName() + "." + extension;
+    try {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          setStatus("This browser cannot save " + extension + ".", true);
+          return;
+        }
+        downloadBlob(blob, name);
+        setStatus("Saved " + name + ".");
+      }, type, 0.92);
+    } catch (err) {
+      setStatus("Could not save " + extension + ": " + (err.message || err), true);
+    }
+  }
+
+  function importFromTextFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      els.pf1Text.value = String(reader.result || "");
+      try {
+        importText(els.pf1Text.value);
+      } catch (err) {
+        setStatus(err.message || String(err), true);
+      }
+    };
+    reader.onerror = () => setStatus("Could not read " + (file.name || "file"), true);
+    reader.readAsText(file);
+  }
+
+  els.openImageButton.addEventListener("click", () => els.imageFileInput.click());
+  els.imageFileInput.addEventListener("change", (e) => loadImageFile(e.target.files && e.target.files[0]));
+  els.convertImageButton.addEventListener("click", convertLoadedImage);
+  els.blankButton.addEventListener("click", () => {
+    const w = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.widthInput, 32)));
+    const h = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.heightInput, 32)));
+    state.card = PFEdit.createCard(w, h, chosenFormat());
+    state.sourceImage = null;
+    renderPreview();
+    refreshPF1();
+    setStatus("Created a blank " + w + "x" + h + " " + state.card.fmt + " card.");
+  });
+  els.planInput.addEventListener("input", refreshPF1);
+  els.formatSelect.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
+  els.colorSelect.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
+  els.widthInput.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
+  els.heightInput.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
+  els.fitInput.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : null);
+  els.zoomInput.addEventListener("input", renderPreview);
+  els.copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(els.pf1Text.value);
+      setStatus("PF1 text copied.");
+    } catch (err) {
+      setStatus("Clipboard copy failed; select the PF1 text and copy manually.", true);
+    }
+  });
+  els.downloadButton.addEventListener("click", () => {
+    downloadBlob(new Blob([els.pf1Text.value], { type: "text/plain" }), sourceBaseName() + ".pf1");
+    setStatus("PF1 text downloaded.");
+  });
+  els.importButton.addEventListener("click", () => {
+    try {
+      importText(els.pf1Text.value);
+    } catch (err) {
+      setStatus(err.message || String(err), true);
+    }
+  });
+  els.loadTextButton.addEventListener("click", () => els.textFileInput.click());
+  els.textFileInput.addEventListener("change", (e) => importFromTextFile(e.target.files && e.target.files[0]));
+  els.savePngButton.addEventListener("click", () => saveRaster("image/png", "png", false));
+  els.saveJpegButton.addEventListener("click", () => saveRaster("image/jpeg", "jpg", true));
+  els.saveWebpButton.addEventListener("click", () => saveRaster("image/webp", "webp", false));
+
+  document.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files.length) e.preventDefault();
+  });
+  document.addEventListener("drop", (e) => {
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    e.preventDefault();
+    if (file.type.startsWith("image/")) loadImageFile(file);
+    else importFromTextFile(file);
+  });
+  document.addEventListener("paste", (e) => {
+    const file = e.clipboardData && e.clipboardData.files && e.clipboardData.files[0];
+    if (file && file.type.startsWith("image/")) {
+      e.preventDefault();
+      loadImageFile(file);
+      return;
+    }
+    const text = e.clipboardData && e.clipboardData.getData ? e.clipboardData.getData("text/plain") : "";
+    if (text && PFEdit.parseImportText) {
+      try {
+        PFEdit.parseImportText(text);
+        e.preventDefault();
+        els.pf1Text.value = text;
+        importText(text);
+      } catch (err) {
+        // Not a PF1 paste; leave the normal paste behavior alone.
+      }
+    }
+  });
+
+  renderPreview();
+  refreshPF1();
+  setStatus("Ready. Load an image, set the plan, then copy or import PF1 text.");
+})();
+</script>
+</body>
+</html>
