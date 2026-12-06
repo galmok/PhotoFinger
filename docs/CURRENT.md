@@ -769,8 +769,9 @@ user wants visual PF1 alignment.
 - **CurseForge project exists as a preview.** Project id is `1839761`, and the TOC now
   carries `## X-Curse-Project-ID: 1839761`. Automatic CurseForge packaging should remain
   off on the project page; the GitHub Action is the packager. The full packager path is
-  proven, and `r01-alpha`, `r02-alpha`, protocol v3 `r03-alpha` and friends-policy fix `r04-alpha`
-  have been deployed to the CurseForge preview project with `CF_API_TOKEN` set as a GitHub Actions secret.
+  proven, and `r01-alpha`, `r02-alpha`, protocol v3 `r03-alpha`, friends-policy fix `r04-alpha`,
+  and prefix-budget fix `r05-alpha` have been deployed to the CurseForge preview project with
+  `CF_API_TOKEN` set as a GitHub Actions secret.
 - **Phase L (LibCompress) is done and released**: r88, CurseForge project 14273, 943
   in-game checks passed. It delivers everything this addon needs:
   `CompressDeflate/Zlib/Gzip`, `sub`/`rle` prefilters, `fcs32String`/`fcs32Hex`,
@@ -941,8 +942,9 @@ To re-establish ground truth in one command, from `Tools/`:
 
 It should print `808 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The first real two-account request reached the
-peer add-on and refused with `policy`; the friends lookup is now broader, but the in-game mutual
-friend/guild/party behavior still needs confirmation.
+peer add-on and refused with `policy`; `/pf policy everyone` then made the basic peer path work.
+Friends-policy matching is now broader in r04, and r05 keeps sending inside the Blizzard prefix
+budget. Mutual friend/guild/party state still needs confirmation.
 
 Next up is phase 4: the options panel, its three checkboxes, its policy dropdown and the menu
 item that closes the menu are **confirmed in game**, as is `/pf menu` toggling the items.

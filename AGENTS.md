@@ -116,8 +116,9 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
   Viewer surface.
 - Still unverified by a real two-account peer: conditional *View PhotoFinger* / *Forget PhotoFinger*
   menu items, the stored-card tooltip line, inspect *View PhotoFinger*, and a full request transfer.
-  The first real request did reach the peer add-on and was refused by `policy`; `r04-alpha` broadens
-  friend-list matching, but mutual friend/guild/party state still needs confirmation.
+  The first real request did reach the peer add-on and was refused by `policy`; `/pf policy everyone`
+  made the basic peer path work. `r04-alpha` broadens friend-list matching, and `r05-alpha` tightens
+  sending against the prefix budget.
 - Editor: the window has been seen and several paths work in game, but later rounds such as picker
   sessions, ladder details, description caret/paste behavior, and import/editor interaction still
   depend on the detailed notes in `docs/CURRENT.md`. The status line now shows wire message count;
@@ -127,7 +128,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Next move
 
-The next peer-transfer check is to install `r04-alpha` on both accounts, run `/pf policy everyone` on
+The next peer-transfer check is to install `r05-alpha` on both accounts, run `/pf policy everyone` on
 both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
 check mutual friend/guild/party state.
 
