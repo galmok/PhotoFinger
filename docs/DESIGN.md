@@ -240,7 +240,10 @@ program can hold a complete PhotoFinger backup.
   stays quiet; the button prints the copied profile.
 - `Store.remember` dispatches `PhotoFingerReceived` on the existing event bus; the
   Browser refreshes when it hears that and it is open, so a finished transfer appears
-  without reopening the window.
+  without reopening the window. `UI/Notify.lua` also announces receives, refusals,
+  timeouts and unchanged answers. `UI/Options.lua` controls chat/toast notifications
+  (`notify`) and auto-opening the Viewer (`autoOpenViewer`); auto-open defaults on and
+  skips combat.
 - Selection is held as `selectedKey`, the entry's own `key`, not a name: entries carry
   `key` precisely so a purge or a rename cannot leave the UI pointing at the wrong
   person. `refresh` drops a selection whose entry is gone **before** painting, or a
@@ -349,7 +352,7 @@ program can hold a complete PhotoFinger backup.
    purge. **Done offline, Viewer confirmed in game.**
 4. Surfaces - see **Phase 4 surfaces** above for the ranking and the APIs. The unit
    right-click menu is **done and confirmed in game** (`UI/Menu.lua`), the options panel
-   (`UI/Options.lua`) with its three checkboxes and its policy dropdown is **done and confirmed
+   (`UI/Options.lua`) with its five checkboxes and its policy dropdown is **done and confirmed
    in game**, and the `GameTooltip` line (`UI/Tooltip.lua`) is hooked through the tooltip data
    collector, also **confirmed in game**. `UI/Inspect.lua` is done and **confirmed in game**,
    with its `PF` mark and its inset from the window edge settled by an in game look. Still open:

@@ -1,5 +1,13 @@
 # Changelog
 
+## r06-alpha
+
+Transfer results are now visible without opening the Browser first. PhotoFinger prints a short line
+and shows a small toast for received cards, refusals, timeouts and unchanged answers; Browser and
+Viewer status lines show progress while a transfer is waiting. The Viewer auto-opens for received
+image cards by default, but combat is respected. Two new options control notifications and auto-open.
+Offline checks: `812 passed, 0 failed`.
+
 ## r05-alpha
 
 Chat sending now keeps a Blizzard-friendly message budget and avoids stale ChatThrottleLib

@@ -355,6 +355,18 @@ function Browser.copySelected(mode)
 	return ns.Store.profilePF(), entry.name
 end
 
+function Browser.showStatus(message)
+	if not frame or not statusLine or not Browser.isOpen() then
+		return false
+	end
+	if type(message) ~= "string" or message == "" then
+		Browser.refresh()
+		return true
+	end
+	statusLine:SetText(message)
+	return true
+end
+
 function Browser.open(name)
 	build()
 	if name and name ~= "" then

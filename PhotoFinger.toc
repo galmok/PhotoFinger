@@ -26,6 +26,7 @@ Comm.lua
 UI\Viewer.lua
 UI\Editor.lua
 UI\Browser.lua
+UI\Notify.lua
 UI\Menu.lua
 UI\Tooltip.lua
 UI\Options.lua

@@ -184,6 +184,26 @@ function Options.register()
 			ns.Store.setSetting("tooltip", value and true or false)
 		end)
 
+	checkbox(PREFIX .. "Notify", "Show received and failed transfers",
+		"Prints a brief chat line and shows a small status toast when a request completes, is "
+		.. "refused, times out, or is already unchanged.",
+		function()
+			return ns.Store.setting("notify", true) == true
+		end,
+		function(value)
+			ns.Store.setSetting("notify", value and true or false)
+		end)
+
+	checkbox(PREFIX .. "AutoOpenViewer", "Open the viewer when a PhotoFinger arrives",
+		"Opens the Viewer automatically when a received PhotoFinger has an image. This is skipped "
+		.. "while you are in combat.",
+		function()
+			return ns.Store.setting("autoOpenViewer", true) == true
+		end,
+		function(value)
+			ns.Store.setSetting("autoOpenViewer", value and true or false)
+		end)
+
 	dropdown(PREFIX .. "Policy", "Who may ask for your PhotoFinger",
 		"PhotoFinger only ever answers a request, so this chooses whose requests are "
 		.. "answered; nobody can send you one unprompted.",
@@ -219,6 +239,8 @@ function Options.selfTest(check)
 	local savedMenu, savedAdvanced, savedPolicy = settings.menu, settings.advanced,
 		settings.policy
 	local savedTooltip = settings.tooltip
+	local savedNotify = settings.notify
+	local savedAutoOpen = settings.autoOpenViewer
 
 	check("options/the panel registered once",
 		Options.registered() == true and Options.register() == false, "not registered")
@@ -226,8 +248,8 @@ function Options.selfTest(check)
 		Options.handedOver() == true, "RegisterAddOnCategory never ran")
 
 	local list = Options.controls()
-	-- three checkboxes and one policy dropdown: the policy is one control, not one per value
-	check("options/every setting has a control", #list == 4, #list)
+	-- five checkboxes and one policy dropdown: the policy is one control, not one per value
+	check("options/every setting has a control", #list == 6, #list)
 
 	local function control(name)
 		for i = 1, #list do
@@ -287,6 +309,22 @@ function Options.selfTest(check)
 	tooltip.setter(true)
 	check("options/the tooltip checkbox writes the setting",
 		ns.Store.setting("tooltip", false) == true, "still off")
+
+	local notify = control(PREFIX .. "Notify")
+	ns.Store.setSetting("notify", false)
+	check("options/the notification checkbox reads the setting",
+		notify.getter() == false, "checked")
+	notify.setter(true)
+	check("options/the notification checkbox writes the setting",
+		ns.Store.setting("notify", false) == true, "still off")
+
+	local autoOpen = control(PREFIX .. "AutoOpenViewer")
+	ns.Store.setSetting("autoOpenViewer", false)
+	check("options/the auto-open checkbox reads the setting",
+		autoOpen.getter() == false, "checked")
+	autoOpen.setter(true)
+	check("options/the auto-open checkbox writes the setting",
+		ns.Store.setting("autoOpenViewer", false) == true, "still off")
 
 	-- one control for the policy, not one per value: five proxy checkboxes cannot be a
 	-- radio group, because the settings panel never refreshes the siblings
@@ -349,6 +387,8 @@ function Options.selfTest(check)
 	ns.Store.setSetting("advanced", savedAdvanced)
 	ns.Store.setSetting("policy", savedPolicy)
 	ns.Store.setSetting("tooltip", savedTooltip)
+	ns.Store.setSetting("notify", savedNotify)
+	ns.Store.setSetting("autoOpenViewer", savedAutoOpen)
 end
 
 ns.RegisterTests("options", Options.selfTest)

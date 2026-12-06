@@ -383,6 +383,14 @@ function Viewer.frame()
 	return frame
 end
 
+function Viewer.showStatus(message)
+	if type(message) ~= "string" or not frame or not statusLine or not frame:IsShown() then
+		return false
+	end
+	statusLine:SetText(message)
+	return true
+end
+
 function Viewer.step(delta)
 	if not shown then
 		return

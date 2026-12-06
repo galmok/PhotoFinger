@@ -84,7 +84,7 @@ lua globals.lua
 
 Expected:
 
-- `808 passed, 0 failed`
+- `812 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
@@ -92,7 +92,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `808 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
+- Offline: expected `812 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
   `gid`, sends it in `Q`/`S`/`H`, stores it in saved and received entries, and answers a matching
   request with `U`/unchanged instead of a full transfer. Chat-name menu support is implemented offline
   through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an in-game check on a
@@ -111,9 +111,9 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
   and scrollbar are confirmed working.
 - Import window is now `760` wide, matching report/export. The user observes the visible import font
   as not monospaced; this is cosmetic only unless visual alignment becomes important.
-- Confirmed in game: report/export, `/pf import`, right-click menu items and `/pf menu`, options
-  panel, policy dropdown, tooltip collector route and friendly gate, inspect `PF` button, and the
-  Viewer surface.
+- Confirmed in game: report/export, `/pf import`, right-click menu items and `/pf menu`, the older
+  options panel/policy dropdown, tooltip collector route and friendly gate, inspect `PF` button, and
+  the Viewer surface. The new notify/auto-open checkboxes and status toast need an in-game look.
 - Still unverified by a real two-account peer: conditional *View PhotoFinger* / *Forget PhotoFinger*
   menu items, the stored-card tooltip line, inspect *View PhotoFinger*, and a full request transfer.
   The first real request did reach the peer add-on and was refused by `policy`; `/pf policy everyone`
@@ -128,7 +128,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Next move
 
-The next peer-transfer check is to install `r05-alpha` on both accounts, run `/pf policy everyone` on
+The next peer-transfer check is to install `r06-alpha` on both accounts, run `/pf policy everyone` on
 both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
 check mutual friend/guild/party state.
 

@@ -42,6 +42,12 @@ local lastReply = {}
 local recentSums = {}
 local queuedRequests = {}
 
+local function dispatch(event, ...)
+	if ns.addon and ns.addon.Dispatch then
+		ns.addon.Dispatch(event, ...)
+	end
+end
+
 --------------------------------------------------------------------------------
 -- transport
 
@@ -410,6 +416,7 @@ local function scheduleTimeout(kind, id)
 				refuse(req.from, id, "timeout")
 				requests[id] = nil
 				Comm.stats.failed = Comm.stats.failed + 1
+				dispatch("PhotoFingerTimedOut", req.from)
 			end
 		elseif kind == "response" then
 			responses[id] = nil
@@ -638,6 +645,7 @@ local function finishRequest(req)
 		refuse(req.from, id, "sum")
 		requests[id] = nil
 		Comm.stats.failed = Comm.stats.failed + 1
+		dispatch("PhotoFingerRefused", req.from, "sum")
 		return
 	end
 
@@ -648,6 +656,7 @@ local function finishRequest(req)
 		refuse(req.from, id, "sum")
 		requests[id] = nil
 		Comm.stats.failed = Comm.stats.failed + 1
+		dispatch("PhotoFingerRefused", req.from, "sum")
 		return
 	end
 
@@ -656,6 +665,7 @@ local function finishRequest(req)
 		refuse(req.from, id, "sum")
 		requests[id] = nil
 		Comm.stats.failed = Comm.stats.failed + 1
+		dispatch("PhotoFingerRefused", req.from, "sum")
 		return
 	end
 
@@ -709,6 +719,8 @@ local function onStart(sender, fields)
 	req.phase = "announced"
 	req.expectedPieces = n
 	req.gid = fields.gid
+	dispatch("PhotoFingerProgress", sender,
+		string.format("PhotoFinger from %s: %d data chunks announced", tostring(sender), n))
 end
 
 local function onHeader(sender, fields)
@@ -777,6 +789,8 @@ local function onHeader(sender, fields)
 	req.text = {}
 	req.textCount = 0
 	req.phase = "image"
+	dispatch("PhotoFingerProgress", sender,
+		string.format("%s: %dx%d %s, %d chunks", tostring(sender), w, h, tostring(fields.fmt), n))
 end
 
 local function onData(sender, message)
@@ -803,6 +817,10 @@ local function onData(sender, message)
 
 	req.parts[index] = payload
 	req.got = req.got + 1
+	if req.header then
+		dispatch("PhotoFingerProgress", sender,
+			string.format("%s: image chunks %d/%d", tostring(sender), req.got, req.header.n))
+	end
 	maybeFinish(req)
 end
 
@@ -837,6 +855,8 @@ local function onText(sender, fields, message)
 
 	req.text[index] = message:sub(pos)
 	req.textCount = req.textCount + 1
+	dispatch("PhotoFingerProgress", sender,
+		string.format("%s: plan pieces %d/%d", tostring(sender), req.textCount, want))
 
 	if req.planOnly then
 		if req.textCount == req.expectedPieces then
@@ -867,6 +887,7 @@ local function onUnchanged(sender, fields)
 	end
 	requests[fields.t] = nil
 	Comm.stats.unchanged = Comm.stats.unchanged + 1
+	dispatch("PhotoFingerUnchanged", req.from)
 end
 
 local function onNot(sender, fields)
@@ -877,6 +898,7 @@ local function onNot(sender, fields)
 	if req and req.from == sender then
 		requests[fields.t] = nil
 		Comm.stats.failed = Comm.stats.failed + 1
+		dispatch("PhotoFingerRefused", req.from, reason)
 		return
 	end
 	local response = responses[fields.t]
@@ -956,6 +978,7 @@ function Comm.request(name, planOnly)
 		fields[#fields + 1] = "gid=" .. last.gid
 	end
 	emit(name, control("Q", fields))
+	dispatch("PhotoFingerRequest", name)
 	return id
 end
 

@@ -19,7 +19,9 @@ name rather than the first name. The right-click items are now under a `PhotoFin
 offers *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse PhotoFingers* offline, and this needs
 an in-game submenu check. Protocol v3 adds a saved profile `gid`, sends that `gid` with responses, and
 lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Friends policy
-lookup now scans friend entries so cross-realm and Forever names can match. Offline: `808 passed, 0 failed`.
+lookup now scans friend entries so cross-realm and Forever names can match. `UI/Notify.lua` announces
+received/failed transfers, refreshes open Browser/Viewer status lines, and auto-opens the Viewer outside
+combat by default. Offline: `812 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -738,7 +740,7 @@ user wants visual PF1 alignment.
     line breaks, so wrapped base64 lines still import correctly. Do not supply a custom font unless
     the user wants visual alignment. If needed, a tiny `/pf editor` diagnostic could report the font
     object the import box selected, but that is lower priority than the editor visual checklist.
-    Offline: **808 passed, 0 failed**.
+    Offline: **812 passed, 0 failed**.
 - **Editor wire cost visibility.** The editor status line now says
   `about N messages about M chars`. The tooltip breaks that number down as
   `wire: N messages: 2 control + X data chunks + Y plan pieces`, using the sender's response shape:
@@ -746,7 +748,7 @@ user wants visual PF1 alignment.
   200-byte plan piece. Color runs remain advanced tooltip detail. The estimate is cached on open and
   refreshed about three seconds after card or description changes through the editor `OnUpdate`.
   `Comm.transferEstimate()` is the public estimate; `Editor.transferEstimate()` and
-  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **808 passed, 0 failed**.
+  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **812 passed, 0 failed**.
 - **QOI evaluation.** A temporary offline benchmark encoded the add-on's 16/32/64 test cards, flat
   cards and noisy truecolor cards as QOI RGBA, verified decode, then compared base64 QOI bytes with
   the current sender estimate. QOI wins only as raw pixels for flat images before compression; once
@@ -940,7 +942,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `808 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `812 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The first real two-account request reached the
 peer add-on and refused with `policy`; `/pf policy everyone` then made the basic peer path work.
 Friends-policy matching is now broader in r04, and r05 keeps sending inside the Blizzard prefix
