@@ -1,5 +1,15 @@
 # Changelog
 
+## r07-alpha
+
+Selftest is now quiet: it no longer prints transfer messages or auto-opens the Viewer while the
+built-in checks run. GUID generation no longer fails on clients without `math.randomseed`, and the
+status toast now uses a visible dialog backdrop with better text placement. Target right-click menus
+are direct divider-separated items again, while your own menu keeps the `PhotoFinger` submenu.
+Received PhotoFingers can optionally be kept in SavedVariables through the new **Keep received
+PhotoFingers** option, capped at 200 entries; the Browser button is **Delete** for the selected entry.
+Offline checks: `826 passed, 0 failed`.
+
 ## r06-alpha
 
 Transfer results are now visible without opening the Browser first. PhotoFinger prints a short line
