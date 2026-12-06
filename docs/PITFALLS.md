@@ -19,6 +19,9 @@ Each of these cost a run.
 - A `CreateFontString(nil, "OVERLAY")` without a font template raises `Font not set` when the
   first `SetText` happens. Existing UI code either uses a template string such as
   `"GameFontNormal"` or applies a font object before writing text; new UI needs the same care.
+- A borderless notification frame can be created and shown without an error but still be too
+  subtle to see over ordinary UI. Status toasts need visible dialog chrome or an equivalent
+  opaque background, plus a high enough frame strata, before the behavior can be considered proven.
 - ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it. It is a
   global and another addon can load a newer copy after startup; do not keep calling an old cached
   table forever. Blizzard also throttles per addon prefix (10 burst, 1/s refill in instances;
