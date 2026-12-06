@@ -260,12 +260,15 @@ local function runSelfTest(showReport)
 		end
 	end
 
+	local savedSelfTesting = ns.selfTesting
+	ns.selfTesting = true
 	for _, suite in ipairs(testSuites) do
 		local ok, err = pcall(suite.fn, check)
 		if not ok then
 			check(suite.name, false, err)
 		end
 	end
+	ns.selfTesting = savedSelfTesting
 
 	local lines = {}
 	lines[#lines + 1] = string.format("PhotoFinger selftest, client %s, %s",

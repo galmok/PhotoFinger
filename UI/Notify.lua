@@ -63,11 +63,11 @@ local function build()
 end
 
 function Notify.notifyEnabled()
-	return ns.Store.setting("notify", true) == true
+	return not ns.selfTesting and ns.Store.setting("notify", true) == true
 end
 
 function Notify.autoOpenViewer()
-	return ns.Store.setting("autoOpenViewer", true) == true
+	return not ns.selfTesting and ns.Store.setting("autoOpenViewer", true) == true
 end
 
 function Notify.toast(message)

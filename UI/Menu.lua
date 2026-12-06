@@ -234,6 +234,15 @@ function PFMenu.populate(tag, contextData, description)
 
 	description:CreateDivider()
 
+	local target = description
+	local isSelf = PFMenu.isSelf(unit) or PFMenu.isSelfName(name)
+	if isSelf then
+		local submenu = description:CreateButton("PhotoFinger")
+		if type(submenu) == "table" and type(submenu.CreateButton) == "function" then
+			target = submenu
+		end
+	end
+
 	for i = 1, #items do
 		local run = items[i].onClick
 		-- the client decides what happens to the menu from the return value of an onClick:
@@ -242,7 +251,7 @@ function PFMenu.populate(tag, contextData, description)
 		-- the menu open in game, because the first build returned true from View my
 		-- PhotoFinger, so every handler is wrapped: its own values are discarded and the
 		-- client's Close is handed back when the client has one.
-		description:CreateButton(items[i].label, function()
+		target:CreateButton(items[i].label, function()
 			run()
 			return closeResponse()
 		end)
@@ -538,6 +547,9 @@ function PFMenu.selfTest(check)
 	local noProfile = open("pfSelf")
 	check("menu/self without a card still gets edit and browse",
 		labels(noProfile) == "Edit my PhotoFinger,Browse PhotoFingers", labels(noProfile))
+	check("menu/self uses a PhotoFinger submenu",
+		noProfile.buttons[1] and noProfile.buttons[1].label == "PhotoFinger"
+			and #noProfile.buttons[1].buttons == 2, labels(noProfile))
 	-- the profile is made here rather than trusted from the user's SavedVariables, so
 	-- the check means the same thing on a fresh character as on a developed one
 	ns.Store.setProfile(card, "selftest")
@@ -545,6 +557,9 @@ function PFMenu.selfTest(check)
 	check("menu/self with a card gets view, edit and browse",
 		labels(mine) == "View my PhotoFinger,Edit my PhotoFinger,Browse PhotoFingers",
 		labels(mine))
+	check("menu/the self submenu holds the self actions",
+		mine.buttons[1] and mine.buttons[1].label == "PhotoFinger"
+			and #mine.buttons[1].buttons == 3, labels(mine))
 	local chatSelf = openContext({ name = harnessSelfName })
 	check("menu/a chat name for self gets the self items instead of a request",
 		labels(chatSelf) == "View my PhotoFinger,Edit my PhotoFinger,Browse PhotoFingers",

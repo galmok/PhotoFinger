@@ -84,7 +84,7 @@ lua globals.lua
 
 Expected:
 
-- `824 passed, 0 failed`
+- `826 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
@@ -92,7 +92,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `824 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
+- Offline: expected `826 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
   `gid`, sends it in `Q`/`S`/`H`, stores it in saved and received entries, and answers a matching
   request with `U`/unchanged instead of a full transfer. Chat-name menu support is implemented offline
   through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an in-game check on a
@@ -100,9 +100,9 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 - WoW Forever two-name handling is implemented offline: menu and unit names use the second name when
   `RegionalUniqueNamesEnabled()` is true, and `/pf request First-Last` normalizes to a space target.
   This still needs a Forever in-game check.
-- Right-click menu items are placed directly after a divider, not under a `PhotoFinger` submenu. For
-  self the direct items are *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse PhotoFingers*;
-  target menus still need an in-game confirmation that the actions close the menu.
+- Target right-click menus place PhotoFinger actions directly after a divider. Self menus use a
+  `PhotoFinger` submenu containing *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse
+  PhotoFingers*; target menus still need an in-game confirmation that the actions close the menu.
 - Full PF1 export/import is confirmed in game locally: `/pf export`, paste into `/pf import`, press
   **Import**, and the editor opens with the imported card/description while import closes.
 - `/pf import` now uses the user's proven DevForge pattern in game: `route basic`,
@@ -132,9 +132,10 @@ The next peer-transfer check is to install `r06-alpha` on both accounts, run `/p
 both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
 check mutual friend/guild/party state.
 
-The next UI checks are the direct menu items, the Forever two-name request path, and the chat
-player-link menu: right-click your own portrait and confirm the direct items include View, Edit and
-Browse; right-click a Forever player portrait and confirm the whisper target is the full two-name form
+The next UI checks are the self submenu, direct target menu items, optional received persistence,
+Browser **Delete**, selftest silence, the Forever two-name request path, and the chat
+player-link menu: right-click your own portrait and confirm the `PhotoFinger` submenu includes View, Edit
+and Browse; right-click a Forever player portrait and confirm the whisper target is the full two-name form
 with a space and `/pf request First-Last` no longer asks only the first name; then right-click a player
 name in chat and confirm the `MENU_UNIT_FRIEND` menu has a divider plus the *Request PhotoFinger* item.
 After that continue the editor visual checklist: wire-cost line, color ladder, picker session, description

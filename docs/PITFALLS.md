@@ -25,6 +25,9 @@ Each of these cost a run.
 - Making received PhotoFingers persistent means SavedVariables can keep growing with every peer.
   Keep persistence opt in, clear the persisted records when the option is turned off, and cap the
   received cache instead of letting one account permanently collect every card it ever sees.
+- Suites call `Store.remember` for data setup, and `Store.remember` dispatches `PhotoFingerReceived`.
+  Notify must know when the selftest is running or those internal receives print chat lines and
+  auto-open Viewer windows while the checks are running.
 - ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it. It is a
   global and another addon can load a newer copy after startup; do not keep calling an old cached
   table forever. Blizzard also throttles per addon prefix (10 burst, 1/s refill in instances;

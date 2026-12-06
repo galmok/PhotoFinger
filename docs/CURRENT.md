@@ -15,9 +15,9 @@ menu still needs an in-game check. WoW Forever two-name request handling is also
 `RegionalUniqueNamesEnabled()`, `UnitNameUnmodified`, `contextData.name`/`contextData.surname`, and
 space targets for Forever names are wired through `Util`, `Menu`, `Comm`, and slash commands. This
 still needs a Forever in-game check; `/pf request First-Last` must now ask the space-separated full
-name rather than the first name. The right-click items are placed directly after a divider, not under a
-`PhotoFinger` submenu; self offers *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse
-PhotoFingers* offline, and target menus need an in-game action check. Protocol v3 adds a saved profile
+name rather than the first name. Target right-click items are placed directly after a divider, while
+self menus use a `PhotoFinger` submenu with *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse
+PhotoFingers*; target menus need an in-game action check. Protocol v3 adds a saved profile
 `gid`, sends that `gid` with responses, and
 lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Friends policy
 lookup now scans friend entries so cross-realm and Forever names can match. `UI/Notify.lua` announces
@@ -26,7 +26,8 @@ combat by default. The visible toast has a dialog/tooltip backdrop and was confi
 font and vertical placement fixes. GUID generation now guards missing random-seed functions after the
 Forever selftest raised on `math.randomseed`. Received PhotoFingers can now optionally persist in
 SavedVariables (`persistReceived`, default off), and the Browser action is a selected `Delete` rather
-than a `Purge`. Offline: `824 passed, 0 failed`.
+than a `Purge`. The selftest sets `ns.selfTesting`, which keeps Notify from printing or auto-opening
+windows during checks. Offline: `826 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -745,7 +746,7 @@ user wants visual PF1 alignment.
     line breaks, so wrapped base64 lines still import correctly. Do not supply a custom font unless
     the user wants visual alignment. If needed, a tiny `/pf editor` diagnostic could report the font
     object the import box selected, but that is lower priority than the editor visual checklist.
-    Offline: **824 passed, 0 failed**.
+    Offline: **826 passed, 0 failed**.
 - **Editor wire cost visibility.** The editor status line now says
   `about N messages about M chars`. The tooltip breaks that number down as
   `wire: N messages: 2 control + X data chunks + Y plan pieces`, using the sender's response shape:
@@ -753,7 +754,7 @@ user wants visual PF1 alignment.
   200-byte plan piece. Color runs remain advanced tooltip detail. The estimate is cached on open and
   refreshed about three seconds after card or description changes through the editor `OnUpdate`.
   `Comm.transferEstimate()` is the public estimate; `Editor.transferEstimate()` and
-  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **824 passed, 0 failed**.
+  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **826 passed, 0 failed**.
 - **QOI evaluation.** A temporary offline benchmark encoded the add-on's 16/32/64 test cards, flat
   cards and noisy truecolor cards as QOI RGBA, verified decode, then compared base64 QOI bytes with
   the current sender estimate. QOI wins only as raw pixels for flat images before compression; once
@@ -949,7 +950,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `824 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `826 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The first real two-account request reached the
 peer add-on and refused with `policy`; `/pf policy everyone` then made the basic peer path work.
 Friends-policy matching is now broader in r04, and r05 keeps sending inside the Blizzard prefix

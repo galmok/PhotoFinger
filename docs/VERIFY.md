@@ -16,7 +16,7 @@ Offline, from `Tools/`:
         PHOTOFINGER=.. lua globals.lua
     awk -f duplocal.awk ../UI/Editor.lua | sort
 
-Expected offline results are `824 passed, 0 failed` and
+Expected offline results are `826 passed, 0 failed` and
 `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`.
 
 `duplocal.awk` prints the names declared twice in a file, which is the luacheck 421/431 warning CI
@@ -69,17 +69,18 @@ the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. F
 Browser: `/pf browse`, then select a row, `View`, `Copy`, `Re-request` and `Delete`, and check the
 scrollbar once more than `VISIBLE_ROWS` entries exist. `Copy` was **confirmed in game**: it copies
 the selected received PhotoFinger as your own, prints a refusal when the result is already the same,
-and leaves the list intact. The selftest opens both windows and
-closes them again, so it deliberately leaves nothing on screen - use `/pf view me` and
+and leaves the list intact. The selftest should be quiet:
+it suppresses Notify during suites, opens any windows it needs and closes them again, and deliberately
+leaves nothing on screen - use `/pf view me` and
 `/pf browse` to look at them. For the menu: right-click another player and expect a
 divider plus direct items: *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
 that name and *Forget PhotoFinger* in advanced mode; right-click a player
 name in chat and expect the same direct items under Blizzard's `MENU_UNIT_FRIEND` menu, even when the menu
 context has only a player name and no live unit token; on WoW Forever, right-click a two-name player and
 confirm the request target keeps both names with a space, including `/pf request First-Last`
-normalizing to the space form; right-click your own portrait and expect direct items for
-*View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse PhotoFingers*. The menu must **close** when an
-item is clicked.
+normalizing to the space form; right-click your own portrait and expect a `PhotoFinger` submenu with
+*View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse PhotoFingers*. Target menus must stay direct,
+and the menu must **close** when an item is clicked.
 Nothing should appear for a pet or a creature, **nor for a hostile player unit** - the resolver
 refuses anything that is not a friendly player, and the menu and the tooltip share it. For the
 tooltip: hover a player who has sent a PhotoFinger and expect one line naming the size, format
