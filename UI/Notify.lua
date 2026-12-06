@@ -49,8 +49,8 @@ local function build()
 
 	text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	text:SetWordWrap(false)
-	text:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 14)
-	text:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -10, 14)
+	text:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 12)
+	text:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -10, 12)
 	text:SetJustifyH("CENTER")
 
 	frame:SetScript("OnUpdate", function(self)
