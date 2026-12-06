@@ -5,7 +5,15 @@ ns.Notify = Notify
 
 local TOAST_TIME = 4.5
 local TOAST_WIDTH = 430
-local TOAST_HEIGHT = 28
+local TOAST_HEIGHT = 36
+local TOAST_BACKDROP = {
+	bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+	tile = true,
+	tileSize = 16,
+	edgeSize = 12,
+	insets = { left = 4, right = 4, top = 4, bottom = 4 },
+}
 
 local frame
 local text
@@ -30,15 +38,20 @@ local function build()
 		return frame
 	end
 
-	frame = CreateFrame("Frame", nil, UIParent)
+	frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
 	frame:SetSize(TOAST_WIDTH, TOAST_HEIGHT)
 	frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 180)
+	frame:SetBackdrop(TOAST_BACKDROP)
+	frame:SetFrameStrata("DIALOG")
+	frame:SetToplevel(true)
+	frame:SetClampedToScreen(true)
 	frame:Hide()
 
-	text = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	text:SetWordWrap(false)
-	text:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 6, 6)
-	text:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 6)
+	text:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 8)
+	text:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -10, 8)
+	text:SetJustifyH("CENTER")
 
 	frame:SetScript("OnUpdate", function(self)
 		if expire and GetTime() > expire then
