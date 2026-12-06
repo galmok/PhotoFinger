@@ -16,7 +16,7 @@ Offline, from `Tools/`:
         PHOTOFINGER=.. lua globals.lua
     awk -f duplocal.awk ../UI/Editor.lua | sort
 
-Expected offline results are `812 passed, 0 failed` and
+Expected offline results are `824 passed, 0 failed` and
 `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`.
 
 `duplocal.awk` prints the names declared twice in a file, which is the luacheck 421/431 warning CI
@@ -61,9 +61,12 @@ the `gid` short answer; plain `inject` scenarios do not update `/pf stats` unles
 two-account
 request/round-trip run with `/pf stats` chunk counters, then request the same player again and expect
 the `unchanged` counter to rise instead of another full transfer, and a `/reload` persistence check.
+With **Keep received PhotoFingers** enabled in the options panel, a received PhotoFinger and its plan
+must still appear after `/reload`; `/pf purge` clears both the live cache and persisted records. With
+the option disabled, received entries remain live until reload but no persisted records are left.
 For the Viewer: `/pf testcard 64`, `/pf view me`, `/pf zoom 1` through `/pf zoom 16` and
 the mouse wheel, and `/pf next` / `/pf prev` after an `/pf inject round keep`. For the
-Browser: `/pf browse`, then select a row, `View`, `Copy`, `Re-request` and `Purge`, and check the
+Browser: `/pf browse`, then select a row, `View`, `Copy`, `Re-request` and `Delete`, and check the
 scrollbar once more than `VISIBLE_ROWS` entries exist. `Copy` was **confirmed in game**: it copies
 the selected received PhotoFinger as your own, prints a refusal when the result is already the same,
 and leaves the list intact. The selftest opens both windows and

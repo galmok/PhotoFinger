@@ -22,6 +22,9 @@ Each of these cost a run.
 - A borderless notification frame can be created and shown without an error but still be too
   subtle to see over ordinary UI. Status toasts need visible dialog chrome or an equivalent
   opaque background, plus a high enough frame strata, before the behavior can be considered proven.
+- Making received PhotoFingers persistent means SavedVariables can keep growing with every peer.
+  Keep persistence opt in, clear the persisted records when the option is turned off, and cap the
+  received cache instead of letting one account permanently collect every card it ever sees.
 - ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it. It is a
   global and another addon can load a newer copy after startup; do not keep calling an old cached
   table forever. Blizzard also throttles per addon prefix (10 burst, 1/s refill in instances;

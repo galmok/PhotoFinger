@@ -84,7 +84,7 @@ lua globals.lua
 
 Expected:
 
-- `812 passed, 0 failed`
+- `824 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 
 If the expected count changes, update `docs/CURRENT.md`, `docs/VERIFY.md` and this file only for the
@@ -92,7 +92,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `812 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
+- Offline: expected `824 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
   `gid`, sends it in `Q`/`S`/`H`, stores it in saved and received entries, and answers a matching
   request with `U`/unchanged instead of a full transfer. Chat-name menu support is implemented offline
   through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an in-game check on a

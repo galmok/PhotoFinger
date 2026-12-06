@@ -17,7 +17,7 @@ Browser.VISIBLE_ROWS = VISIBLE_ROWS
 Browser.MAX_ROWS = MAX_ROWS
 
 local frame, scrollFrame, scrollChild, title, statusLine
-local viewButton, copyButton, requestButton, purgeButton
+local viewButton, copyButton, requestButton, deleteButton
 local rows = {}
 local shown = {}
 local selectedKey = nil
@@ -192,16 +192,16 @@ local function build()
 		end
 	end)
 
-	purgeButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-	purgeButton:SetSize(64, 22)
-	purgeButton:SetPoint("BOTTOMLEFT", requestButton, "BOTTOMRIGHT", 4, 0)
-	purgeButton:SetText("Purge")
-	purgeButton:SetScript("OnClick", function()
-		local name = Browser.purgeSelected()
+	deleteButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	deleteButton:SetSize(64, 22)
+	deleteButton:SetPoint("BOTTOMLEFT", requestButton, "BOTTOMRIGHT", 4, 0)
+	deleteButton:SetText("Delete")
+	deleteButton:SetScript("OnClick", function()
+		local name = Browser.deleteSelected()
 		if not name then
 			ns.Util.Errorf("nothing is selected")
 		else
-			ns.Util.Printf("forgot %s.", name)
+			ns.Util.Printf("deleted %s.", name)
 		end
 	end)
 
@@ -287,7 +287,7 @@ function Browser.refresh()
 	viewButton:SetEnabled(hasSelection and hasImage(selectedKey))
 	copyButton:SetEnabled(hasSelection)
 	requestButton:SetEnabled(hasSelection)
-	purgeButton:SetEnabled(hasSelection)
+	deleteButton:SetEnabled(hasSelection)
 end
 
 function Browser.select(name)
@@ -331,7 +331,7 @@ function Browser.rerequest()
 	return id
 end
 
-function Browser.purgeSelected()
+function Browser.deleteSelected()
 	local entry = Browser.selected()
 	if not entry then
 		return nil, "nothing is selected"
@@ -512,15 +512,15 @@ function Browser.selfTest(check)
 		ns.Viewer.current() == Browser.selected(), "wrong entry")
 
 	local before = Browser.rowCount()
-	local forgot = Browser.purgeSelected()
-	check("browser/purge returns the name it forgot", forgot == "Alpha", tostring(forgot))
-	check("browser/purge drops a row", Browser.rowCount() == before - 1, Browser.rowCount())
-	check("browser/purge clears the selection", Browser.selected() == nil, "still selected")
-	check("browser/purge leaves the other entry",
+	local deleted = Browser.deleteSelected()
+	check("browser/delete returns the name it removed", deleted == "Alpha", tostring(deleted))
+	check("browser/delete drops a row", Browser.rowCount() == before - 1, Browser.rowCount())
+	check("browser/delete clears the selection", Browser.selected() == nil, "still selected")
+	check("browser/delete leaves the other entry",
 		Browser.rowCount() == 1 and Browser.entries()[1].name == "Beta", Browser.rowCount())
 
-	check("browser/purge with nothing selected is refused",
-		Browser.purgeSelected() == nil, "purged anyway")
+	check("browser/delete with nothing selected is refused",
+		Browser.deleteSelected() == nil, "deleted anyway")
 	check("browser/view with nothing selected is refused",
 		Browser.view() == nil, "viewed anyway")
 

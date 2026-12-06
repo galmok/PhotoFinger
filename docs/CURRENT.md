@@ -24,7 +24,9 @@ lookup now scans friend entries so cross-realm and Forever names can match. `UI/
 received/failed transfers, refreshes open Browser/Viewer status lines, and auto-opens the Viewer outside
 combat by default. The visible toast has a dialog/tooltip backdrop and was confirmed in game after the
 font and vertical placement fixes. GUID generation now guards missing random-seed functions after the
-Forever selftest raised on `math.randomseed`. Offline: `812 passed, 0 failed`.
+Forever selftest raised on `math.randomseed`. Received PhotoFingers can now optionally persist in
+SavedVariables (`persistReceived`, default off), and the Browser action is a selected `Delete` rather
+than a `Purge`. Offline: `824 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -743,7 +745,7 @@ user wants visual PF1 alignment.
     line breaks, so wrapped base64 lines still import correctly. Do not supply a custom font unless
     the user wants visual alignment. If needed, a tiny `/pf editor` diagnostic could report the font
     object the import box selected, but that is lower priority than the editor visual checklist.
-    Offline: **812 passed, 0 failed**.
+    Offline: **824 passed, 0 failed**.
 - **Editor wire cost visibility.** The editor status line now says
   `about N messages about M chars`. The tooltip breaks that number down as
   `wire: N messages: 2 control + X data chunks + Y plan pieces`, using the sender's response shape:
@@ -751,7 +753,7 @@ user wants visual PF1 alignment.
   200-byte plan piece. Color runs remain advanced tooltip detail. The estimate is cached on open and
   refreshed about three seconds after card or description changes through the editor `OnUpdate`.
   `Comm.transferEstimate()` is the public estimate; `Editor.transferEstimate()` and
-  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **812 passed, 0 failed**.
+  `Editor.refreshTransferCost()` are the UI wrappers. Offline: **824 passed, 0 failed**.
 - **QOI evaluation.** A temporary offline benchmark encoded the add-on's 16/32/64 test cards, flat
   cards and noisy truecolor cards as QOI RGBA, verified decode, then compared base64 QOI bytes with
   the current sender estimate. QOI wins only as raw pixels for flat images before compression; once
@@ -847,10 +849,12 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   `matches` `copyForEditing` `copyAsOwn`. PF objects are runtime wrappers over `Image` plus a
   normalized plan string. `PF.normalizePlan`, `PF.imagesEqual`, `PF.matchesImagePlan`,
   `PF.canonicalImageBytes` and `PF.imageChecksum` are the helpers behind identity.
-- `Store.lua` - `ns.Store`: `init` `profile` `setProfile` `profileImage` `description`
+- `Store.lua` - `ns.Store`: `init` `start` `profile` `setProfile` `profileImage` `description`
   `profilePF` `setProfilePF` `lookupPF` `copyReceivedAsOwn` `encode` `decode` `setting`
-  `setSetting` `remember` `lookup` `purge` `forget` `order`, and `Store.received` (memory only,
-  keyed by lowercased name). Entries are wrapped as `ns.PF` objects but keep their own
+  `setSetting` `persistEnabled` `saveReceived` `deleteReceived` `loadReceived`
+  `syncReceivedPersistence` `enforceReceivedLimit` `remember` `lookup` `purge` `forget` `order`,
+  and `Store.received` keyed by lowercased name. Received entries persist only when
+  `persistReceived` is enabled, capped at 200 entries. Entries are wrapped as `ns.PF` objects but keep their own
   `key`, so the UI can hold an identity rather than a name. `setProfile` decodes the record it
   just encoded and refuses with the reason when it does not read back, so an unreadable profile
   is never installed.
@@ -886,7 +890,7 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
   recorded in a module list, and the suite clicks each one, because a handler naming a function
   that does not exist only fails when a user presses it.
 - `UI/Browser.lua` - `ns.Browser`: `open` `close` `isOpen` `refresh` `entries`
-  `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `copySelected` `purgeSelected`
+  `rowCount` `select` `selectEntry` `selected` `view` `rerequest` `copySelected` `deleteSelected`
   `scrollHeight` `frame`, plus `ROW_H`/`VISIBLE_ROWS`/`MAX_ROWS`.
 - `UI/Menu.lua` - `ns.Menu`: `register` `registered` `populate` `onPopulate`
   `playerName` `isSelf` `isFriendlyPlayer` `request` `view` `viewSelf` `purge`, plus `tags`.
@@ -945,7 +949,7 @@ To re-establish ground truth in one command, from `Tools/`:
     LIBSTUB=../Libs/LibStub/LibStub.lua LIBCOMPRESS=../Libs/LibCompress/LibCompress.lua \
         PHOTOFINGER=.. lua run.lua
 
-It should print `812 passed, 0 failed`. If it does not, fix that before anything else.
+It should print `824 passed, 0 failed`. If it does not, fix that before anything else.
 The Viewer and the Browser are confirmed in game. The first real two-account request reached the
 peer add-on and refused with `policy`; `/pf policy everyone` then made the basic peer path work.
 Friends-policy matching is now broader in r04, and r05 keeps sending inside the Blizzard prefix

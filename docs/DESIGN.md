@@ -233,7 +233,7 @@ program can hold a complete PhotoFinger backup.
   The template puts its scrollbar just **outside** the right edge of the scroll frame, so
   the scroll frame is inset by `SCROLLBAR` or the bar hangs off the window.
 - Left click selects, right click selects **and** opens the Viewer. The footer has
-  `View`, `Copy`, `Re-request` and `Purge`, enabled when something is selected, with
+  `View`, `Copy`, `Re-request` and `Delete`, enabled when something is selected, with
   `View` additionally requiring an image so a plan-only entry cannot be "viewed". `Copy`
   uses `Store.copyReceivedAsOwn(..., "all")`, so it copies image and text when both exist,
   refuses when the result is already the user's stored profile, and the Browser API itself
@@ -242,14 +242,16 @@ program can hold a complete PhotoFinger backup.
   Browser refreshes when it hears that and it is open, so a finished transfer appears
   without reopening the window. `UI/Notify.lua` also announces receives, refusals,
   timeouts and unchanged answers. `UI/Options.lua` controls chat/toast notifications
-  (`notify`) and auto-opening the Viewer (`autoOpenViewer`); auto-open defaults on and
-  skips combat.
+  (`notify`), auto-opening the Viewer (`autoOpenViewer`), and received persistence
+  (`persistReceived`); auto-open defaults on, persistence defaults off, and auto-open skips
+  combat.
 - Selection is held as `selectedKey`, the entry's own `key`, not a name: entries carry
-  `key` precisely so a purge or a rename cannot leave the UI pointing at the wrong
+  `key` precisely so a delete/purge or a rename cannot leave the UI pointing at the wrong
   person. `refresh` drops a selection whose entry is gone **before** painting, or a
   stale key would highlight a row that no longer belongs to it.
 - `MAX_ROWS` is 64. Beyond that the list shows the newest 64 and the status line says
-  `N received, showing 64`; the cache is memory only, so a hard cap is honest.
+  `N received, showing 64`; the received cache itself is capped at 200 entries to keep the
+  optional SavedVariables list bounded.
 - `Browser.refresh()` populates `entries()` before the window exists but must not paint
   before `build()` has created `scrollChild`.
 
@@ -327,14 +329,21 @@ program can hold a complete PhotoFinger backup.
 ## Storage
 
 - `PhotoFingerDB = { version, profile = { w, h, fmt, gid, image, desc, sum, updated },
-  settings, layout }`. `gid` is a 16 character profile/version id used by the wire protocol.
-  Saving the same image and plan keeps the same `gid`; saving a changed profile makes a new one.
+  settings, layout, received }`. `gid` is a 16 character profile/version id used by the wire
+  protocol. Saving the same image and plan keeps the same `gid`; saving a changed profile makes
+  a new one.
 - `profile.image` is `ToBase64(Compress(Serialize(img), "max", "auto"))`, and the record
   carries `enc = "b64"`, so SavedVariables stays printable text. `"max"` is correct here
   because there is no peer; on the wire the capability must come from the handshake. Older
   records without `enc` are read through `DecodeLogged` for compatibility.
-- Received PhotoFingers are **memory only**, with `/pf purge`. Migrate from the old
-  `PhotofingerSavedBitmapData`, which is cleared once migrated.
+- Received PhotoFingers are live entries keyed by lowercased name. They persist in
+  `PhotoFingerDB.received` only when `settings.persistReceived` is enabled; disabled is the
+  default. A persisted image record uses the same `b64` encoding as the profile, and a plan-only
+  record uses `enc = "none"`. Turning persistence on writes the current live cache, turning it
+  off clears the persisted records, and the received cache is capped at 200 entries.
+- `Delete` in the Browser removes one selected entry from the live cache and, when persistence
+  is enabled, its persisted record. `/pf purge` clears the whole received cache. Migrate from the
+  old `PhotofingerSavedBitmapData`, which is cleared once migrated.
 
 
 ## Phases

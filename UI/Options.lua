@@ -204,6 +204,16 @@ function Options.register()
 			ns.Store.setSetting("autoOpenViewer", value and true or false)
 		end)
 
+	checkbox(PREFIX .. "PersistReceived", "Keep received PhotoFingers",
+		"Saves received PhotoFingers in SavedVariables so they survive a reload. This can make the "
+		.. "saved variables file larger, so it is off by default.",
+		function()
+			return ns.Store.setting("persistReceived", false) == true
+		end,
+		function(value)
+			ns.Store.setSetting("persistReceived", value and true or false)
+		end)
+
 	dropdown(PREFIX .. "Policy", "Who may ask for your PhotoFinger",
 		"PhotoFinger only ever answers a request, so this chooses whose requests are "
 		.. "answered; nobody can send you one unprompted.",
@@ -241,6 +251,7 @@ function Options.selfTest(check)
 	local savedTooltip = settings.tooltip
 	local savedNotify = settings.notify
 	local savedAutoOpen = settings.autoOpenViewer
+	local savedPersist = settings.persistReceived
 
 	check("options/the panel registered once",
 		Options.registered() == true and Options.register() == false, "not registered")
@@ -248,8 +259,8 @@ function Options.selfTest(check)
 		Options.handedOver() == true, "RegisterAddOnCategory never ran")
 
 	local list = Options.controls()
-	-- five checkboxes and one policy dropdown: the policy is one control, not one per value
-	check("options/every setting has a control", #list == 6, #list)
+	-- six checkboxes and one policy dropdown: the policy is one control, not one per value
+	check("options/every setting has a control", #list == 7, #list)
 
 	local function control(name)
 		for i = 1, #list do
@@ -326,6 +337,14 @@ function Options.selfTest(check)
 	check("options/the auto-open checkbox writes the setting",
 		ns.Store.setting("autoOpenViewer", false) == true, "still off")
 
+	local persist = control(PREFIX .. "PersistReceived")
+	ns.Store.setSetting("persistReceived", true)
+	check("options/the persistence checkbox reads the setting",
+		persist.getter() == true, "not checked")
+	persist.setter(false)
+	check("options/the persistence checkbox writes the setting",
+		ns.Store.setting("persistReceived", true) == false, "still on")
+
 	-- one control for the policy, not one per value: five proxy checkboxes cannot be a
 	-- radio group, because the settings panel never refreshes the siblings
 	local policy = control(PREFIX .. "Policy")
@@ -389,6 +408,7 @@ function Options.selfTest(check)
 	ns.Store.setSetting("tooltip", savedTooltip)
 	ns.Store.setSetting("notify", savedNotify)
 	ns.Store.setSetting("autoOpenViewer", savedAutoOpen)
+	ns.Store.setSetting("persistReceived", savedPersist)
 end
 
 ns.RegisterTests("options", Options.selfTest)

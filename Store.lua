@@ -3,12 +3,15 @@ local _, ns = ...
 local Store = {}
 ns.Store = Store
 
-local DB_VERSION = 2
+local DB_VERSION = 3
 local STORE_ENCODING_B64 = "b64"
+local STORE_ENCODING_NONE = "none"
 local PLAN_LIMIT = 512
+local RECEIVED_LIMIT = 200
 
--- received PhotoFingers are never written to disk
+-- the live cache always exists; disk persistence is opt in through the settings
 Store.received = {}
+local receivedLoaded = false
 
 function Store.key(name)
 	if type(name) ~= "string" then
@@ -47,6 +50,7 @@ function Store.init()
 			profile = migrated,
 			settings = {},
 			layout = {},
+			received = {},
 		}
 	elseif PhotoFingerDB.version ~= DB_VERSION then
 		PhotoFingerDB.version = DB_VERSION
@@ -54,6 +58,9 @@ function Store.init()
 		PhotoFingerDB.layout = PhotoFingerDB.layout or {}
 	end
 
+	if type(PhotoFingerDB.received) ~= "table" then
+		PhotoFingerDB.received = {}
+	end
 	if PhotoFingerDB.profile and not ns.Util.IsGuid(PhotoFingerDB.profile.gid) then
 		PhotoFingerDB.profile.gid = ns.Util.NewGuid()
 	end
@@ -109,7 +116,7 @@ function Store.encode(img, desc, opts)
 		enc = STORE_ENCODING_B64,
 		sum = ns.Codec.ChecksumHex(serialized),
 		desc = desc,
-		updated = ns.Util.stamp(),
+		updated = opts.updated or ns.Util.stamp(),
 	}
 end
 
@@ -284,9 +291,167 @@ function Store.setting(key, default)
 	return settings[key]
 end
 
+function Store.persistEnabled()
+	return Store.setting("persistReceived", false) == true
+end
+
 function Store.setSetting(key, value)
 	Store.init().settings[key] = value
+	if key == "persistReceived" and value ~= nil then
+		Store.syncReceivedPersistence(value and true or false)
+	end
 	return value
+end
+
+local function receivedKeyFor(entry, key)
+	return (entry and entry.key) or Store.key(entry and entry.name) or key
+end
+
+local function receivedRecord(entry, key)
+	if type(entry) ~= "table" then
+		return nil, "no received entry"
+	end
+
+	local entryKey = receivedKeyFor(entry, key)
+	if not entryKey then
+		return nil, "no received key"
+	end
+
+	if entry.image then
+		local record, encodeError = Store.encode(entry.image, entry.desc, {
+			gid = entry.gid,
+			updated = entry.when,
+		})
+		if not record then
+			return nil, encodeError
+		end
+		record.key = entryKey
+		record.name = entry.name
+		record.when = entry.when
+		return record
+	end
+
+	return {
+		key = entryKey,
+		name = entry.name,
+		gid = entry.gid,
+		desc = entry.desc,
+		sum = entry.sum,
+		enc = STORE_ENCODING_NONE,
+		when = entry.when,
+	}
+end
+
+function Store.decodeReceived(record)
+	if type(record) ~= "table" then
+		return nil, "not a received record"
+	end
+
+	local img
+	if record.enc ~= STORE_ENCODING_NONE then
+		local decoded, why = Store.decode(record)
+		if not decoded then
+			return nil, why
+		end
+		img = decoded
+		record = why
+	end
+
+	return ns.PF.fromEntry({
+		key = record.key,
+		name = record.name,
+		gid = record.gid,
+		image = img,
+		desc = record.desc,
+		sum = record.sum,
+		when = record.when or record.updated,
+		source = "stored",
+	})
+end
+
+function Store.saveReceived(key, entry)
+	local db = Store.init()
+	if not Store.persistEnabled() then
+		return nil, "received storage is disabled"
+	end
+
+	local record, why = receivedRecord(entry, key)
+	if not record then
+		return nil, why
+	end
+
+	db.received[record.key] = record
+	return record
+end
+
+function Store.deleteReceived(key)
+	local db = Store.init()
+	if type(db.received) ~= "table" or db.received[key] == nil then
+		return false
+	end
+	db.received[key] = nil
+	return true
+end
+
+function Store.loadReceived(force)
+	if receivedLoaded and not force then
+		return 0
+	end
+	receivedLoaded = true
+
+	local db = Store.init()
+	if not Store.persistEnabled() then
+		return 0
+	end
+
+	local loaded = 0
+	for key, record in pairs(db.received or {}) do
+		local entry, why = Store.decodeReceived(record)
+		if entry then
+			local entryKey = receivedKeyFor(entry, key)
+			entry.key = entryKey
+			Store.received[entryKey] = entry
+			loaded = loaded + 1
+		else
+			db.received[key] = nil
+		end
+	end
+	return loaded
+end
+
+function Store.syncReceivedPersistence(value)
+	local db = Store.init()
+	if value then
+		if type(db.received) ~= "table" then
+			db.received = {}
+		end
+		Store.loadReceived(true)
+		for key, entry in pairs(Store.received) do
+			Store.saveReceived(key, entry)
+		end
+	else
+		db.received = {}
+	end
+	return value
+end
+
+function Store.enforceReceivedLimit()
+	local ordered = Store.order()
+	if #ordered <= RECEIVED_LIMIT then
+		return 0
+	end
+
+	local dropped = 0
+	for i = RECEIVED_LIMIT + 1, #ordered do
+		local entry = ordered[i]
+		local key = receivedKeyFor(entry)
+		if key then
+			Store.received[key] = nil
+			Store.deleteReceived(key)
+			dropped = dropped + 1
+		end
+	end
+	return dropped
 end
 
 function Store.remember(name, img, desc, gid)
@@ -317,6 +482,11 @@ function Store.remember(name, img, desc, gid)
 		entry = ns.PF.fromEntry(entry)
 	end
 	Store.received[key] = entry
+	if Store.persistEnabled() then
+		Store.saveReceived(key, entry)
+	end
+	Store.enforceReceivedLimit()
+
 	-- the Browser listens for this so a finished transfer appears without a reopen
 	ns.addon.Dispatch("PhotoFingerReceived", Store.received[key])
 	return Store.received[key]
@@ -338,16 +508,19 @@ function Store.purge()
 	for key in pairs(Store.received) do
 		Store.received[key] = nil
 	end
+	Store.init().received = {}
 	return count
 end
 
 function Store.forget(name)
 	local key = Store.key(name)
-	if not key or not Store.received[key] then
+	if not key then
 		return false
 	end
+
+	local existed = Store.received[key] ~= nil
 	Store.received[key] = nil
-	return true
+	return Store.deleteReceived(key) or existed
 end
 
 -- newest first, with the name as the tiebreak so the order never depends on the
@@ -438,7 +611,7 @@ ns.RegisterCommand("testcard",
 		#profile.image)
 end, true)
 
-ns.RegisterCommand("purge", "drop every received PhotoFinger from memory", function()
+ns.RegisterCommand("purge", "drop every received PhotoFinger", function()
 	ns.Util.Print("dropped %d received PhotoFinger(s).", Store.purge())
 end)
 
@@ -471,6 +644,20 @@ ns.RegisterCommand("copy", "copy a received PhotoFinger as your own: copy <name>
 		tostring(name),
 		tostring(pf and pf:describe() or "saved"),
 		tostring(pf and pf:checksum() or "?"))
+end)
+
+function Store.start()
+	local db = Store.init()
+	return db, Store.loadReceived()
+end
+
+ns.addon.Subscribe("ADDON_LOADED", function(_, name)
+	if name == ns.addonName then
+		local ok, err = pcall(Store.start)
+		if not ok then
+			ns.Util.Errorf("could not load saved PhotoFingers: %s", tostring(err))
+		end
+	end
 end)
 
 function Store.selfTest(check)
@@ -748,7 +935,54 @@ function Store.selfTest(check)
 			tostring(purgeCopies))
 		check("store/the copy checks put the chat functions back",
 			ns.Util.Printf == plainPrintf and ns.Util.Print == plainPrint
-				and ns.Util.Errorf == plainErrorf, "a muted function was left installed")
+			and ns.Util.Errorf == plainErrorf, "a muted function was left installed")
+
+		local persisted = Store.init()
+		local persistBefore = Store.remember("PersistPeer", card, "persisted plan")
+		check("store/persist off does not write received records",
+			persisted.received["persistpeer"] == nil, "wrote anyway")
+
+		Store.setSetting("persistReceived", true)
+		check("store/persist on writes existing received records",
+			persisted.received["persistpeer"] ~= nil, "not saved")
+
+		Store.received = {}
+		local reloaded = Store.loadReceived(true)
+		local reloadEntry = Store.lookup("persistpeer")
+		check("store/persisted received entries reload",
+			reloaded == 1 and reloadEntry ~= nil, reloaded)
+		check("store/persist reload keeps the image",
+			reloadEntry ~= nil and reloadEntry.image ~= nil and reloadEntry.image.w == 16,
+			tostring(reloadEntry and reloadEntry.image and reloadEntry.image.w))
+		check("store/persist reload keeps the plan",
+			reloadEntry ~= nil and reloadEntry.desc == "persisted plan",
+			tostring(reloadEntry and reloadEntry.desc))
+
+		check("store/forget deletes a persisted record",
+			Store.forget("persistpeer") == true and persisted.received["persistpeer"] == nil,
+			"record survived")
+
+		Store.remember("PersistText", nil, "text only")
+		Store.received = {}
+		Store.loadReceived(true)
+		local textReload = Store.lookup("persisttext")
+		check("store/persisted plan only entries reload",
+			textReload ~= nil and textReload.image == nil and textReload.desc == "text only",
+			tostring(textReload and textReload.desc))
+		check("store/purge clears persisted received records",
+			Store.purge() >= 1 and persisted.received["persisttext"] == nil,
+			"record survived")
+
+		Store.remember("PersistOff", card, "off test")
+		Store.setSetting("persistReceived", false)
+		local hasSaved = false
+		for _ in pairs(persisted.received or {}) do
+			hasSaved = true
+		end
+		check("store/persist off clears saved received records", hasSaved == false, "left records")
+		check("store/persist off leaves the live cache until reload",
+			Store.lookup("persistoff") ~= nil, "live cache vanished")
+		Store.purge()
 
 		check("store stamp survives a session", ns.Util.stamp() > 1000000000, ns.Util.stamp())
 	end)
