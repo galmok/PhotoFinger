@@ -35,10 +35,10 @@ local function build()
 	frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 180)
 	frame:Hide()
 
-	text = frame:CreateFontString(nil, "OVERLAY")
+	text = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	text:SetWordWrap(false)
 	text:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 6, 6)
 	text:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -6, 6)
-	text:SetWordWrap(false)
 
 	frame:SetScript("OnUpdate", function(self)
 		if expire and GetTime() > expire then

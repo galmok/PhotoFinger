@@ -16,6 +16,9 @@ Each of these cost a run.
   generator when the standard random path is absent or unusable.
 - NUL is illegal on the addon channel, and that applies to binary protocol fields too. A
   plain 16 bit chunk index puts a NUL in the high byte of every frame under 256 chunks.
+- A `CreateFontString(nil, "OVERLAY")` without a font template raises `Font not set` when the
+  first `SetText` happens. Existing UI code either uses a template string such as
+  `"GameFontNormal"` or applies a font object before writing text; new UI needs the same care.
 - ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it. It is a
   global and another addon can load a newer copy after startup; do not keep calling an old cached
   table forever. Blizzard also throttles per addon prefix (10 burst, 1/s refill in instances;
