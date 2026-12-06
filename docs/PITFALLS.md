@@ -13,7 +13,10 @@ Each of these cost a run.
   in any `.lua` file; use decimal escapes.
 - NUL is illegal on the addon channel, and that applies to binary protocol fields too. A
   plain 16 bit chunk index puts a NUL in the high byte of every frame under 256 chunks.
-- ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it.
+- ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it. It is a
+  global and another addon can load a newer copy after startup; do not keep calling an old cached
+  table forever. Blizzard also throttles per addon prefix (10 burst, 1/s refill in instances;
+  whisper outside instances is documented as exempt), so message count matters as much as bytes.
 - `CHAT_MSG_ADDON_LOGGED` delivers `prefix, text, channel, sender` - the same first four
   arguments as `CHAT_MSG_ADDON`.
 - SavedVariables stays printable: store `ToBase64(Compress(...))` with `enc = "b64"`, not raw

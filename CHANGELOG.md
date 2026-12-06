@@ -1,5 +1,13 @@
 # Changelog
 
+## r05-alpha
+
+Chat sending now keeps a Blizzard-friendly message budget and avoids stale ChatThrottleLib
+references. The add-on resolves the current global `ChatThrottleLib` for every send, and its own
+limiter uses a 10-message burst with 1 message/sec in instances or 4 messages/sec outside instances.
+The per-prefix allowance is still Blizzard's responsibility, but this keeps PhotoFinger from trying
+to outrun it. Offline checks: `808 passed, 0 failed`.
+
 ## r04-alpha
 
 Friends-policy checks are broader: the add-on now accepts the chat sender name, target spelling, and

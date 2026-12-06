@@ -48,7 +48,8 @@ snapshot and rules needed to avoid immediate damage.
 
 - Addon channel prefix is at most 16 characters. Messages are at most 255 bytes. NUL is illegal,
   including in binary protocol fields. Every outbound byte uses ChatThrottleLib at `BULK` priority
-  with a per-peer queue name.
+  with a per-peer queue name; resolve `_G.ChatThrottleLib` at send time because another add-on can
+  replace the global after load.
 - Honour `AreOutgoingAddonChatMessagesRestricted()`, `ADDON_MESSAGE_LOCKDOWN`, combat lockdown and
   internal rate limiting.
 - Do not call `C_EncodingUtil` directly from add-on paths, including `/pf codecprobe` and

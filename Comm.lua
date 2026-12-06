@@ -45,7 +45,21 @@ local queuedRequests = {}
 --------------------------------------------------------------------------------
 -- transport
 
-local limiter = { tokens = 8, at = nil, bypass = false }
+-- Blizzard's prefix allowance is 10 messages with a 1/s refill, although the documented
+-- whisper exemption outside instances means this add-on can be faster while open world.
+-- CTL handles global bytes; this bucket keeps PhotoFinger's own message count sane.
+local LIMITER_BURST = 10
+local limiter = { tokens = LIMITER_BURST, at = nil, bypass = false }
+
+local function limiterRate()
+	if _G.IsInInstance then
+		local ok, inInstance = pcall(_G.IsInInstance)
+		if ok and inInstance then
+			return 1
+		end
+	end
+	return 4
+end
 
 local function limiterAllows()
 	if limiter.bypass then
@@ -55,7 +69,7 @@ local function limiterAllows()
 	if not limiter.at then
 		limiter.at = now
 	end
-	limiter.tokens = math.min(8, limiter.tokens + (now - limiter.at) * 8)
+	limiter.tokens = math.min(LIMITER_BURST, limiter.tokens + (now - limiter.at) * limiterRate())
 	limiter.at = now
 	if limiter.tokens < 1 then
 		return false
@@ -64,16 +78,25 @@ local function limiterAllows()
 	return true
 end
 
+local function ctl()
+	-- Other addons can replace the global ChatThrottleLib table with a newer copy
+	-- after PhotoFinger has already loaded. Resolve the current global each send so
+	-- an old cached reference does not keep running the old queue.
+	local current = _G.ChatThrottleLib or ns.addon.CTL
+	ns.addon.CTL = current
+	return current
+end
+
 local function defaultTransport(target, message, logged)
-	local ctl = ns.addon.CTL
-	if not ctl then
+	local lib = ctl()
+	if not lib then
 		return false, "ChatThrottleLib is not loaded"
 	end
-	if logged and not ctl.SendAddonMessageLogged then
+	if logged and not lib.SendAddonMessageLogged then
 		return false, "this ChatThrottleLib has no logged channel"
 	end
-	local method = logged and ctl.SendAddonMessageLogged or ctl.SendAddonMessage
-	local ok, err = pcall(method, ctl, "BULK", ns.prefix, message, "WHISPER", target, "PhotoFinger:" .. target)
+	local method = logged and lib.SendAddonMessageLogged or lib.SendAddonMessage
+	local ok, err = pcall(method, lib, "BULK", ns.prefix, message, "WHISPER", target, "PhotoFinger:" .. target)
 	if not ok then
 		return false, tostring(err)
 	end

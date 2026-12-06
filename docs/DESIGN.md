@@ -39,7 +39,8 @@ scope creep and another download gate).
 - Addon channel: prefix at most 16 characters, message at most 255 bytes, NUL illegal,
   10 messages per prefix then 1 per second refill. Every outbound byte goes through
   ChatThrottleLib at `BULK` priority with a per-peer `queueName`; assert 255 bytes
-  locally; keep a ~8 msg/s internal limiter as a can't-happen safety net.
+  locally; keep a token bucket as a can't-happen safety net: 10 burst, 1 msg/s in instances,
+  and 4 msg/s outside where the documented whisper exemption applies.
 - Honour `AreOutgoingAddonChatMessagesRestricted()` and `ADDON_MESSAGE_LOCKDOWN` with
   backoff and a friendly message.
 - The client has no pixel readback (`GetTexel` is gone), and image files cannot be read from
@@ -269,7 +270,9 @@ program can hold a complete PhotoFinger backup.
 
 - Prefix `PhotoFinger` (11 characters), whisper only. Every frame goes through
   ChatThrottleLib at `BULK` with a per-peer `queueName` of `PhotoFinger:<name>`. CTL
-  **errors** above 255 bytes, so assert the length locally before calling.
+  **errors** above 255 bytes, so assert the length locally before calling. CTL is global and
+  may be replaced with a newer copy after load, so `Comm.lua` resolves `_G.ChatThrottleLib`
+  at send time rather than trusting the cached table forever.
 - Data frames are compact binary: `D` + 8 byte transfer id + 2 byte chunk index + payload.
   Overhead is 11 bytes, so a chunk carries at most 244 bytes. The index is a **base 255
   pair** (`floor((i-1)/255)+1`, `((i-1)%255)+1`), not a big endian integer: a plain
