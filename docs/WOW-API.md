@@ -188,8 +188,8 @@ decision, not an implementation detail:
     `Blizzard_Menu/Menu.lua` and `Blizzard_Menu/MenuUtil.lua` confirms it: element descriptions
     are child collections, an element with children reports `CanOpenSubmenu()`, and `MenuUtil`
     attaches `CreateButton`, `CreateDivider`, and similar inserters to the element description
-    returned by `CreateButton`. The add-on now nests its unit-menu actions under a top-level
-    `PhotoFinger` button; the in-game visual submenu behavior still needs a check.
+    returned by `CreateButton`. The add-on now creates its unit-menu actions directly after a
+    divider because a target menu with only *Request PhotoFinger* does not need a submenu.
 
    The `ModifyMenu` callback runs **every time the menu opens**, which is what makes
    conditional items possible: check `Store.lookup(name)` inside the callback and only

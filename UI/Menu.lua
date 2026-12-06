@@ -234,15 +234,6 @@ function PFMenu.populate(tag, contextData, description)
 
 	description:CreateDivider()
 
-	-- Blizzard's modern menu description makes a button into a submenu when children are
-	-- inserted into the returned element description. The unit popup menus use that for
-	-- radio/check/slider controls; a plain text button with child buttons is the same shape.
-	local target = description
-	local submenu = description:CreateButton("PhotoFinger")
-	if type(submenu) == "table" and type(submenu.CreateButton) == "function" then
-		target = submenu
-	end
-
 	for i = 1, #items do
 		local run = items[i].onClick
 		-- the client decides what happens to the menu from the return value of an onClick:
@@ -251,7 +242,7 @@ function PFMenu.populate(tag, contextData, description)
 		-- the menu open in game, because the first build returned true from View my
 		-- PhotoFinger, so every handler is wrapped: its own values are discarded and the
 		-- client's Close is handed back when the client has one.
-		target:CreateButton(items[i].label, function()
+		description:CreateButton(items[i].label, function()
 			run()
 			return closeResponse()
 		end)
@@ -484,8 +475,9 @@ function PFMenu.selfTest(check)
 	end
 
 	local other = open("pfPeer")
-	check("menu/the items are placed under a PhotoFinger submenu",
-		other.buttons[1] and other.buttons[1].label == "PhotoFinger", labels(other))
+	check("menu/the items are placed directly in the menu",
+		other.buttons[1] and other.buttons[1].label == "Request PhotoFinger"
+			and #other.buttons[1].buttons == 0, labels(other))
 	check("menu/an other player gets a request item",
 		leafButtons(other)[1] and leafButtons(other)[1].label == "Request PhotoFinger", labels(other))
 	check("menu/the items are separated from blizzard's by a divider",

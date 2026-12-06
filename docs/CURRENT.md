@@ -15,14 +15,16 @@ menu still needs an in-game check. WoW Forever two-name request handling is also
 `RegionalUniqueNamesEnabled()`, `UnitNameUnmodified`, `contextData.name`/`contextData.surname`, and
 space targets for Forever names are wired through `Util`, `Menu`, `Comm`, and slash commands. This
 still needs a Forever in-game check; `/pf request First-Last` must now ask the space-separated full
-name rather than the first name. The right-click items are now under a `PhotoFinger` submenu; self
-offers *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse PhotoFingers* offline, and this needs
-an in-game submenu check. Protocol v3 adds a saved profile `gid`, sends that `gid` with responses, and
+name rather than the first name. The right-click items are placed directly after a divider, not under a
+`PhotoFinger` submenu; self offers *View my PhotoFinger*, *Edit my PhotoFinger*, and *Browse
+PhotoFingers* offline, and target menus need an in-game action check. Protocol v3 adds a saved profile
+`gid`, sends that `gid` with responses, and
 lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Friends policy
 lookup now scans friend entries so cross-realm and Forever names can match. `UI/Notify.lua` announces
 received/failed transfers, refreshes open Browser/Viewer status lines, and auto-opens the Viewer outside
-combat by default. GUID generation now guards missing random-seed functions after the Forever selftest
-raised on `math.randomseed`. Offline: `812 passed, 0 failed`.
+combat by default. The visible toast has a dialog/tooltip backdrop and was confirmed in game after the
+font and vertical placement fixes. GUID generation now guards missing random-seed functions after the
+Forever selftest raised on `math.randomseed`. Offline: `812 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
