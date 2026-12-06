@@ -778,8 +778,9 @@ user wants visual PF1 alignment.
   carries `## X-Curse-Project-ID: 1839761`. Automatic CurseForge packaging should remain
   off on the project page; the GitHub Action is the packager. The full packager path is
   proven, and `r01-alpha`, `r02-alpha`, protocol v3 `r03-alpha`, friends-policy fix `r04-alpha`,
-  prefix-budget fix `r05-alpha` and transfer notifications `r06-alpha` have been deployed to the
-  CurseForge preview project with `CF_API_TOKEN` set as a GitHub Actions secret.
+   prefix-budget fix `r05-alpha`, transfer notifications `r06-alpha` and selftest/menu/persistence
+   `r07-alpha` have been deployed to the CurseForge preview project with `CF_API_TOKEN` set as a
+   GitHub Actions secret.
 - **Phase L (LibCompress) is done and released**: r88, CurseForge project 14273, 943
   in-game checks passed. It delivers everything this addon needs:
   `CompressDeflate/Zlib/Gzip`, `sub`/`rle` prefilters, `fcs32String`/`fcs32Hex`,

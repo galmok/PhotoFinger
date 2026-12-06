@@ -406,7 +406,7 @@ function Store.loadReceived(force)
 
 	local loaded = 0
 	for key, record in pairs(db.received or {}) do
-		local entry, why = Store.decodeReceived(record)
+		local entry = Store.decodeReceived(record)
 		if entry then
 			local entryKey = receivedKeyFor(entry, key)
 			entry.key = entryKey
@@ -938,7 +938,7 @@ function Store.selfTest(check)
 			and ns.Util.Errorf == plainErrorf, "a muted function was left installed")
 
 		local persisted = Store.init()
-		local persistBefore = Store.remember("PersistPeer", card, "persisted plan")
+		Store.remember("PersistPeer", card, "persisted plan")
 		check("store/persist off does not write received records",
 			persisted.received["persistpeer"] == nil, "wrote anyway")
 

@@ -128,7 +128,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Next move
 
-The next peer-transfer check is to install `r06-alpha` on both accounts, run `/pf policy everyone` on
+The next peer-transfer check is to install `r07-alpha` on both accounts, run `/pf policy everyone` on
 both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
 check mutual friend/guild/party state.
 
