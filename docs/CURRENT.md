@@ -21,7 +21,8 @@ an in-game submenu check. Protocol v3 adds a saved profile `gid`, sends that `gi
 lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Friends policy
 lookup now scans friend entries so cross-realm and Forever names can match. `UI/Notify.lua` announces
 received/failed transfers, refreshes open Browser/Viewer status lines, and auto-opens the Viewer outside
-combat by default. Offline: `812 passed, 0 failed`.
+combat by default. GUID generation now guards missing random-seed functions after the Forever selftest
+raised on `math.randomseed`. Offline: `812 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,

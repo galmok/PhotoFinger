@@ -11,6 +11,9 @@ Each of these cost a run.
   silently returns two values. Pass `(s, o+1, o+3)`.
 - Lua 5.1 has no hex escapes: `\xc3` becomes the literal text `xc3`. CI rejects the escape
   in any `.lua` file; use decimal escapes.
+- The Forever 1.60.1 client raised `attempt to call a nil value` for `math.randomseed` while the
+  guid helpers ran. Never assume the random seed function exists: guard it and use a fallback
+  generator when the standard random path is absent or unusable.
 - NUL is illegal on the addon channel, and that applies to binary protocol fields too. A
   plain 16 bit chunk index puts a NUL in the high byte of every frame under 256 chunks.
 - ChatThrottleLib **errors** above 255 bytes, so assert the length before calling it. It is a

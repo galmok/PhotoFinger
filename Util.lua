@@ -86,31 +86,90 @@ Util.GUID_LEN = 16
 
 local GUID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 local guidSeeded = false
+local guidState
+local guidState2
+
+local function safeFloor(value)
+	if type(value) ~= "number" then
+		return 0
+	end
+	if math.floor then
+		return math.floor(value)
+	end
+	return value
+end
 
 local function guidSeed()
 	local seed = 0
 	if _G.GetTime then
-		seed = seed + math.floor((_G.GetTime() or 0) * 1000)
+		local ok, now = pcall(_G.GetTime)
+		if ok then
+			seed = seed + safeFloor((now or 0) * 1000)
+		end
 	end
 	if _G.time then
-		seed = seed + math.floor(_G.time())
+		local ok, now = pcall(_G.time)
+		if ok then
+			seed = seed + safeFloor(now)
+		end
 	end
 	if _G.debugprofilestop then
-		seed = seed + math.floor(_G.debugprofilestop())
+		local ok, now = pcall(_G.debugprofilestop)
+		if ok then
+			seed = seed + safeFloor(now)
+		end
 	end
-	return seed % 2147483647
+	seed = seed % 2147483647
+	return seed
+end
+
+local function seedGuid()
+	if guidSeeded then
+		return
+	end
+	guidSeeded = true
+
+	local seed = guidSeed()
+	if _G.math and type(_G.math.randomseed) == "function" then
+		pcall(_G.math.randomseed, seed)
+	end
+
+	guidState = seed
+	guidState2 = (seed + 12345) % 2147483647
+end
+
+local function guidNext()
+	seedGuid()
+	guidState = (guidState * 1103515245 + 12345) % 2147483647
+	guidState2 = (guidState2 * 69069 + 7) % 2147483647
+	return guidState + guidState2
+end
+
+local function guidRandom(max)
+	if _G.math and _G.math.random then
+		local ok, value = pcall(_G.math.random, 1, max)
+		if ok then
+			value = safeFloor(value)
+			if value >= 1 and value <= max then
+				return value
+			end
+		end
+	end
+
+	local value = safeFloor(guidNext() % max) + 1
+	if value < 1 or value > max then
+		return 1
+	end
+	return value
 end
 
 function Util.NewGuid(length)
-	if not guidSeeded then
-		guidSeeded = true
-		math.randomseed(guidSeed())
-	end
+	seedGuid()
 
 	length = length or Util.GUID_LEN
 	local out = {}
 	for i = 1, length do
-		local pick = math.random(1, #GUID_ALPHABET)
+		local pick = guidRandom(#GUID_ALPHABET)
 		out[i] = GUID_ALPHABET:sub(pick, pick)
 	end
 	return table.concat(out)
