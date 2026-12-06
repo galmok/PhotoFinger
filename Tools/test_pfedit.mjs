@@ -58,7 +58,25 @@ const checks = [
   ["pal4 transparency", pal4.pixels[0] >>> 4 !== 0 && (pal4.pixels[0] & 0x0F) === 0],
   ["rgb transparent black", rgb.pixels[3] === 0 && rgb.pixels[4] === 0 && rgb.pixels[5] === 0],
   ["rgb roundtrip", rgbParsed.image.fmt === "rgb24" && rgbParsed.desc === ""],
+  ["size select exists", html.includes('id="sizeSelect"')],
+  ["description input exists", html.includes('id="descriptionInput"')],
+  ["save PF1 button exists", html.includes('id="savePf1Button"')],
+  ["uses save dialog", html.includes("showSaveFilePicker")],
+  ["description included in PF1", PFEdit.toImportText(rgb, "hello").includes("dlen=5")],
 ];
+
+for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+  try {
+    new Function(match[1]);
+    checks.push([`script parses ${checks.length}`, true]);
+  } catch (err) {
+    checks.push([`script parses: ${err.message}`, false]);
+  }
+}
+
+for (const match of html.matchAll(/\$\("([^"]+)"\)/g)) {
+  checks.push([`element ${match[1]} exists`, html.includes(`id="${match[1]}"`)]);
+}
 
 let bad = 0;
 for (const [name, ok] of checks) {

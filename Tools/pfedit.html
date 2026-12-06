@@ -166,8 +166,13 @@
       <input id="imageFileInput" type="file" accept="image/*" hidden>
 
       <div class="grid">
-        <label>Width <input id="widthInput" type="number" min="1" max="64" value="32"></label>
-        <label>Height <input id="heightInput" type="number" min="1" max="64" value="32"></label>
+        <label>Size
+          <select id="sizeSelect">
+            <option value="16">16x16</option>
+            <option value="32" selected>32x32</option>
+            <option value="64">64x64</option>
+          </select>
+        </label>
         <label>Format
           <select id="formatSelect">
             <option value="auto" selected>Auto (palette)</option>
@@ -195,20 +200,21 @@
         <button id="blankButton">New blank card</button>
       </div>
 
-      <label>PhotoFinger plan
-        <textarea id="planInput" rows="4" placeholder="Optional plan text"></textarea>
+      <label>Description
+        <textarea id="descriptionInput" rows="4" placeholder="Optional description"></textarea>
       </label>
 
       <div class="row">
         <button id="copyButton" class="primary">Copy PF1</button>
-        <button id="downloadButton">Download PF1</button>
+        <button id="savePf1Button">Save PF1</button>
         <button id="importButton" class="primary">Import PF1</button>
         <button id="loadTextButton">Load text file</button>
       </div>
       <input id="textFileInput" type="file" accept=".txt,.pf1,text/plain" hidden>
 
       <div id="status"></div>
-      <p class="note">Images are resized to a maximum of 64x64. PF1 supports rgb24, pal8 and pal4. Transparent pixels become index 0 in paletted formats.</p>
+      <p class="note">New and converted cards use the add-on sizes: 16x16, 32x32 or 64x64. PF1 supports
+        rgb24, pal8 and pal4. Transparent pixels become index 0 in paletted formats.</p>
     </section>
 
     <section class="preview" aria-label="Preview">
@@ -774,17 +780,16 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     savePngButton: $("savePngButton"),
     saveJpegButton: $("saveJpegButton"),
     saveWebpButton: $("saveWebpButton"),
-    widthInput: $("widthInput"),
-    heightInput: $("heightInput"),
+    sizeSelect: $("sizeSelect"),
     formatSelect: $("formatSelect"),
     colorSelect: $("colorSelect"),
     zoomInput: $("zoomInput"),
     fitInput: $("fitInput"),
     convertImageButton: $("convertImageButton"),
     blankButton: $("blankButton"),
-    planInput: $("planInput"),
+    descInput: $("descriptionInput"),
     copyButton: $("copyButton"),
-    downloadButton: $("downloadButton"),
+    savePf1Button: $("savePf1Button"),
     importButton: $("importButton"),
     loadTextButton: $("loadTextButton"),
     textFileInput: $("textFileInput"),
@@ -792,6 +797,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     previewCanvas: $("previewCanvas"),
     pf1Text: $("pf1Text")
   };
+
+  const CARD_SIZES = [16, 32, 64];
 
   const state = {
     card: PFEdit.createCard(32, 32, "pal8"),
@@ -824,6 +831,15 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     return Number(els.colorSelect.value) || null;
   }
 
+  function chosenSize() {
+    const value = Number(els.sizeSelect.value);
+    return CARD_SIZES.includes(value) ? value : 32;
+  }
+
+  function descriptionText() {
+    return PFEdit.planEncode(els.descInput.value);
+  }
+
   function sourceBaseName() {
     if (state.sourceName) return state.sourceName.replace(/\.[^.]+$/, "");
     return "photofinger";
@@ -845,22 +861,22 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     canvas.style.height = Math.max(canvas.height * zoom, 16) + "px";
   }
 
-  function refreshPF1() {
+  function refreshPF1(prefix) {
     try {
-      const desc = PFEdit.planEncode(els.planInput.value);
+      const desc = descriptionText();
       const text = PFEdit.toImportText(state.card, desc);
       els.pf1Text.value = text;
       const imageBytes = PFEdit.serializeImage(state.card).length;
-      const planBytes = new TextEncoder().encode(desc).length;
-      setStatus(state.card.w + "x" + state.card.h + " " + state.card.fmt + ", " + imageBytes + " image bytes, " + planBytes + " plan bytes, " + text.length + " chars.");
+      const descBytes = new TextEncoder().encode(desc).length;
+      setStatus((prefix || "") + state.card.w + "x" + state.card.h + " " + state.card.fmt + ", " + imageBytes + " image bytes, " + descBytes + " description bytes, " + text.length + " chars.");
     } catch (err) {
       setStatus(err.message || String(err), true);
     }
   }
 
   function drawSourceToImageData() {
-    const w = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.widthInput, 32)));
-    const h = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.heightInput, 32)));
+    const w = chosenSize();
+    const h = chosenSize();
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
@@ -876,8 +892,6 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
       ctx.drawImage(state.sourceImage, 0, 0, w, h);
     }
 
-    els.widthInput.value = w;
-    els.heightInput.value = h;
     return ctx.getImageData(0, 0, w, h);
   }
 
@@ -909,22 +923,27 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     const fmt = chosenFormat();
     state.card = PFEdit.imageDataToCard(image.width, image.height, image.data, fmt, chosenColors());
     renderPreview();
-    refreshPF1();
+    refreshPF1("Converted " + (state.sourceName || "image") + ": ");
+  }
+
+  function syncSizeSelect() {
+    const size = state.card.w;
+    if (state.card.w === state.card.h && CARD_SIZES.includes(size)) els.sizeSelect.value = String(size);
   }
 
   function importText(text) {
     const parsed = PFEdit.parseImportText(text);
     state.card = parsed.image;
-    els.planInput.value = PFEdit.planDecode(parsed.desc || "");
+    els.descInput.value = PFEdit.planDecode(parsed.desc || "");
     state.sourceImage = null;
     state.sourceW = 0;
     state.sourceH = 0;
-    els.widthInput.value = state.card.w;
-    els.heightInput.value = state.card.h;
+    syncSizeSelect();
     els.formatSelect.value = state.card.fmt;
     renderPreview();
     refreshPF1();
-    setStatus("Imported " + state.card.w + "x" + state.card.h + " " + state.card.fmt + ".");
+    const sizeNote = state.card.w === state.card.h && CARD_SIZES.includes(state.card.w) ? "" : " (non-standard size)";
+    setStatus("Imported " + state.card.w + "x" + state.card.h + " " + state.card.fmt + sizeNote + ".");
   }
 
   function downloadBlob(blob, filename) {
@@ -935,6 +954,42 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  async function saveAsBlob(blob, suggestedName, mime, label, extensions) {
+    if (!window.showSaveFilePicker) {
+      downloadBlob(blob, suggestedName);
+      setStatus("Save dialog unavailable; downloaded " + suggestedName + ".");
+      return;
+    }
+
+    const accept = {};
+    accept[mime] = extensions.map((ext) => "." + ext);
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName,
+        types: [{ description: label, accept }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      setStatus("Saved " + handle.name + ".");
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        setStatus("Save cancelled.");
+        return;
+      }
+      setStatus("Could not save " + suggestedName + ": " + (err.message || err), true);
+    }
+  }
+
+  function canvasToBlob(canvas, mime) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("this browser cannot save " + mime));
+      }, mime, 0.92);
+    });
   }
 
   function makeCanvas(transparentBackground) {
@@ -953,20 +1008,23 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     return canvas;
   }
 
-  function saveRaster(type, extension, flatten) {
-    const canvas = makeCanvas(!flatten);
-    const name = sourceBaseName() + "." + extension;
+  const RASTER_TYPES = {
+    png: { mime: "image/png", extensions: ["png"], label: "PNG image" },
+    jpeg: { mime: "image/jpeg", extensions: ["jpg", "jpeg"], label: "JPEG image" },
+    webp: { mime: "image/webp", extensions: ["webp"], label: "WebP image" }
+  };
+
+  async function saveRaster(kind, flatten) {
+    const info = RASTER_TYPES[kind];
+    if (!info) {
+      setStatus("Unknown save type.", true);
+      return;
+    }
     try {
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          setStatus("This browser cannot save " + extension + ".", true);
-          return;
-        }
-        downloadBlob(blob, name);
-        setStatus("Saved " + name + ".");
-      }, type, 0.92);
+      const blob = await canvasToBlob(makeCanvas(!flatten), info.mime);
+      await saveAsBlob(blob, sourceBaseName() + "." + info.extensions[0], info.mime, info.label, info.extensions);
     } catch (err) {
-      setStatus("Could not save " + extension + ": " + (err.message || err), true);
+      setStatus("Could not save " + kind + ": " + (err.message || err), true);
     }
   }
 
@@ -988,19 +1046,17 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
   els.imageFileInput.addEventListener("change", (e) => loadImageFile(e.target.files && e.target.files[0]));
   els.convertImageButton.addEventListener("click", convertLoadedImage);
   els.blankButton.addEventListener("click", () => {
-    const w = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.widthInput, 32)));
-    const h = Math.max(PFEdit.MIN_DIM, Math.min(PFEdit.MAX_DIM, integerInput(els.heightInput, 32)));
-    state.card = PFEdit.createCard(w, h, chosenFormat());
+    const size = chosenSize();
+    state.card = PFEdit.createCard(size, size, chosenFormat());
     state.sourceImage = null;
     renderPreview();
     refreshPF1();
-    setStatus("Created a blank " + w + "x" + h + " " + state.card.fmt + " card.");
+    setStatus("Created a blank " + size + "x" + size + " " + state.card.fmt + " card.");
   });
-  els.planInput.addEventListener("input", refreshPF1);
+  els.descInput.addEventListener("input", refreshPF1);
+  els.sizeSelect.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : null);
   els.formatSelect.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
   els.colorSelect.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
-  els.widthInput.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
-  els.heightInput.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : refreshPF1());
   els.fitInput.addEventListener("change", () => state.sourceImage ? convertLoadedImage() : null);
   els.zoomInput.addEventListener("input", renderPreview);
   els.copyButton.addEventListener("click", async () => {
@@ -1011,9 +1067,18 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
       setStatus("Clipboard copy failed; select the PF1 text and copy manually.", true);
     }
   });
-  els.downloadButton.addEventListener("click", () => {
-    downloadBlob(new Blob([els.pf1Text.value], { type: "text/plain" }), sourceBaseName() + ".pf1");
-    setStatus("PF1 text downloaded.");
+  els.savePf1Button.addEventListener("click", async () => {
+    try {
+      await saveAsBlob(
+        new Blob([els.pf1Text.value], { type: "text/plain" }),
+        sourceBaseName() + ".txt",
+        "text/plain",
+        "PF1 text",
+        ["txt"]
+      );
+    } catch (err) {
+      setStatus("Could not save PF1 text: " + (err.message || err), true);
+    }
   });
   els.importButton.addEventListener("click", () => {
     try {
@@ -1024,9 +1089,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
   });
   els.loadTextButton.addEventListener("click", () => els.textFileInput.click());
   els.textFileInput.addEventListener("change", (e) => importFromTextFile(e.target.files && e.target.files[0]));
-  els.savePngButton.addEventListener("click", () => saveRaster("image/png", "png", false));
-  els.saveJpegButton.addEventListener("click", () => saveRaster("image/jpeg", "jpg", true));
-  els.saveWebpButton.addEventListener("click", () => saveRaster("image/webp", "webp", false));
+  els.savePngButton.addEventListener("click", () => saveRaster("png", false));
+  els.saveJpegButton.addEventListener("click", () => saveRaster("jpeg", true));
+  els.saveWebpButton.addEventListener("click", () => saveRaster("webp", false));
 
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && e.dataTransfer.files.length) e.preventDefault();
@@ -1060,7 +1125,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
 
   renderPreview();
   refreshPF1();
-  setStatus("Ready. Load an image, set the plan, then copy or import PF1 text.");
+  setStatus("Ready. Load an image, set the description, then copy or import PF1 text.");
 })();
 </script>
 </body>
