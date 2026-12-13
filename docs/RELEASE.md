@@ -47,7 +47,8 @@ Same procedure as LibCompress, once the CurseForge project exists:
    CI run `47377952224`, protocol v3 `r03-alpha` from CI run `47535062214`, friends-policy
    lookup fix `r04-alpha` from CI run `47541897822`, prefix-budget fix `r05-alpha` from
    CI run `47653235462`, transfer notifications `r06-alpha` from CI run `47658134019`, and
-   selftest/menu/persistence `r07-alpha` from CI run `47673098842`.
+   selftest/menu/persistence `r07-alpha` from CI run `47673098842`, and GitHub Pages/converter/combat
+answer `r08-alpha` from CI run `49130090655`.
 2. Update `CHANGELOG.md`; it is the release text (`manual-changelog` in `.pkgmeta`).
 3. Run the offline checks and a green `/pf selftest` in game.
 4. `git tag -a rNN-alpha -m "..." && git push origin rNN-alpha`, verify the upload,
