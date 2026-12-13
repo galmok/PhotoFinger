@@ -180,11 +180,12 @@ program can hold a complete PhotoFinger backup.
     real chat messages. Measure the multiline paste ceiling (`SetMaxLetters`, truncation) in game
     before choosing a chunked-paste size; if one paste is not enough, accumulate lines with a
     progress line and parse only on commit.
-3. **`pfedit.html`**, a single local page (opened with `file://`, no network, no install):
-   load or drop an image, downscale/crop to 16/32/64, median-cut to pal4/pal8 for the preview,
-   show the palette and the same cost line, and a **Copy PF1 text** button using
-   `navigator.clipboard` so Ctrl+V in game works. The add-on also accepts `rgb24` and calls
-   `Image.quantize`, so the page's palette work never has to match Lua bit for bit.
+3. **`pfedit.html`**, a single browser page: load or drop an image, resize to the add-on sizes
+    16/32/64, median-cut to pal4/pal8 for the preview, and **Copy PF1** so Ctrl+V in game works.
+    The page is also hosted from GitHub Actions Pages at `https://galmok.github.io/PhotoFinger/`, with
+    `site/index.html` as the help root and `Tools/pfedit.html` copied into the Pages artifact. The
+    add-on import window points users to the root URL. The add-on also accepts `rgb24` and calls
+    `Image.quantize`, so the page's palette work never has to match Lua bit for bit.
 4. Later, if 64x64 paste turns out to be painful: a SavedVariables route for the same PF1 text
    (a field read once at load), which has no length limit.
 - `tools/pfconv.py` is **dropped**: no preset cards are shipped, so no build-time Python step.

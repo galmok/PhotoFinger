@@ -17,7 +17,7 @@ Offline, from `Tools/`:
     awk -f duplocal.awk ../UI/Editor.lua | sort
     node test_pfedit.mjs
 
-Expected offline results are `826 passed, 0 failed`,
+Expected offline results are `827 passed, 0 failed`,
 `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`, and `pfedit core checks passed`. The Node check
 uses `Tools/print_pf1.lua` to produce a Lua-generated PF1 block and checks that the browser page's
 PF1 core parses, re-serializes and quantizes it correctly.
@@ -151,7 +151,9 @@ to claim the box was not focused. The font may look proportional even though the
 `GameFontMono` first; do not treat that as an import failure because PF1 ignores line breaks and
 whitespace. Paste the PF1 block,
 press Import, and expect the editor to open with the imported card while the import window closes.
-Nothing is saved until Save in the editor. Bad text names the refusal, an empty import refuses, and
+The import window should show the GitHub Pages converter URL in a small EditBox; clicking it should
+highlight the URL so Ctrl+C copies it, and typing in that small box should not damage the URL. Nothing
+is saved until Save in the editor. Bad text names the refusal, an empty import refuses, and
 an import while the editor has unsaved changes refuses instead of overwriting the user's work. If
 the import caret is missing while `/pf editor` says `route basic`, the DevForge-shaped surface has
 stopped working and needs a fresh Blizzard edit route; if the scrollbar is wrong, report `/pf editor`'s

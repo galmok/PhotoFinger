@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+PhotoFinger now has a GitHub Pages site for the browser converter at
+`https://galmok.github.io/PhotoFinger/`. The PF1 import window shows that URL in a read-mostly
+edit box that highlights the URL when clicked. Offline checks are now `827 passed, 0 failed`.
+
 `Tools/pfedit.html` now has the first standalone converter page: load, drag or paste an image,
 convert it to PhotoFinger's PF1 text, copy/save/import PF1, and save the current card as
 PNG/JPEG/WebP. Saving now uses the browser save-as dialog when available; image saving is one

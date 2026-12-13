@@ -31,7 +31,9 @@ windows during checks. `Tools/pfedit.html` now converts common image files to/fr
 uses 16/32/64 sizes and the add-on's **Description** wording, and can save PNG/JPEG/WebP through
 one save dialog when the browser supports it. The PF1 text buttons are **Copy PF1**, **Save PF1**,
 **Read PF1**, and **Load PF1**; reading or loading PF1 clears any stale image filename used by
-**Save image...**. Offline: `826 passed, 0 failed`.
+**Save image...**. `Tools/pfedit.html` is also published through GitHub Pages from `site/index.html`,
+`site/.nojekyll`, and `Tools/pfedit.html` at `https://galmok.github.io/PhotoFinger/`. The PF1 import
+window now shows that root URL in a click-to-highlight EditBox. Offline: `827 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -776,8 +778,11 @@ user wants visual PF1 alignment.
   `HighlightText`, and no `ScrollFrame` mouse/click script. The import window mirrors that pattern,
   keeping only an `OnTextChanged` handler for the paste case. The legacy `ScrollingEdit_OnTextChanged`,
   `ScrollingEdit_OnCursorChanged` and `ScrollingEdit_OnUpdate` globals are not used.
-- **Repository exists**: `galmok/PhotoFinger`, branch `main`, private, GPL-2.0.
-  CI is live (`.github/workflows/ci.yml`), packaging runs on tag only.
+- **Repository exists**: `galmok/PhotoFinger`, branch `main`, public, GPL-2.0.
+  CI is live (`.github/workflows/ci.yml`), packaging runs on tag only. GitHub Pages deployment is
+  live through `.github/workflows/pages.yml`; the root page is
+  `https://galmok.github.io/PhotoFinger/` and the converter page is
+  `https://galmok.github.io/PhotoFinger/pfedit.html`.
 - **CurseForge project exists as a preview.** Project id is `1839761`, and the TOC now
   carries `## X-Curse-Project-ID: 1839761`. Automatic CurseForge packaging should remain
   off on the project page; the GitHub Action is the packager. The full packager path is
@@ -1001,5 +1006,6 @@ user clicks, but no probe has printed them). The PF1 **paste import** is now don
 `Editor.importText` and a separate `/pf import` window, but it needs an in game look for the
 multiline paste ceiling and scroll child. `Tools/pfedit.html` now has the first conversion
 surface: load/drag/paste an image, convert it to PF1 at 16/32/64, copy/save/read/load PF1, and save
-the current card as PNG/JPEG/WebP. Next are browser polish checks, in-game editor checks, peer checks,
-then phase 5.
+the current card as PNG/JPEG/WebP. The Pages workflow now publishes that page plus a small root help page
+under `site/`. Next are the in-game import URL box check, GitHub Pages workflow verification, browser
+polish checks, in-game editor checks, peer checks, then phase 5.

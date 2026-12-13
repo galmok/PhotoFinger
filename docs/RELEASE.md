@@ -19,6 +19,10 @@ This file records the repository/package facts and the release procedure.
 - Locally the libraries sit in `Libs/` exactly where the packager will put them:
   `LibStub` and `ChatThrottleLib` are ordinary folders, `LibCompress` is the junction.
   Nothing in `Libs/` is committed.
+- GitHub Pages: `.github/workflows/pages.yml` builds a tiny static site from `site/index.html`,
+  `site/.nojekyll`, and `Tools/pfedit.html`. Pages must use **GitHub Actions** as its publishing
+  source. This is separate from CurseForge packaging; the browser converter is not inside the add-on
+  zip.
 - CI: hex escape guard, luacheck (warnings fail the build), packager on tag. The
   packager path has been validated with throwaway alpha tags: package, GitHub release,
   and CurseForge preview upload all succeeded after `CF_API_TOKEN` was set.
