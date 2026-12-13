@@ -67,6 +67,7 @@ const checks = [
   ["convert button removed", !html.includes('id="convertImageButton"')],
   ["uses save dialog", html.includes("showSaveFilePicker")],
   ["save dialog offers image formats", html.includes("IMAGE_SAVE_TYPES")],
+  ["PF1 read clears save name", html.includes('state.sourceName = "";')],
   ["description included in PF1", PFEdit.toImportText(rgb, "hello").includes("dlen=5")],
 ];
 

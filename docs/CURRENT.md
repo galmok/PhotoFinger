@@ -30,7 +30,8 @@ than a `Purge`. The selftest sets `ns.selfTesting`, which keeps Notify from prin
 windows during checks. `Tools/pfedit.html` now converts common image files to/from PF1 text,
 uses 16/32/64 sizes and the add-on's **Description** wording, and can save PNG/JPEG/WebP through
 one save dialog when the browser supports it. The PF1 text buttons are **Copy PF1**, **Save PF1**,
-**Read PF1**, and **Load PF1**. Offline: `826 passed, 0 failed`.
+**Read PF1**, and **Load PF1**; reading or loading PF1 clears any stale image filename used by
+**Save image...**. Offline: `826 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,

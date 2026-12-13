@@ -8,8 +8,9 @@ PNG/JPEG/WebP. Saving now uses the browser save-as dialog when available; image 
 **Save image...** button with the format chosen in the dialog. The page uses the add-on card sizes
 16x16, 32x32 and 64x64, removes the redundant **Convert loaded image** button, and labels the
 optional text **Description**, the file reader **Load PF1**, and the text-box reader **Read PF1**.
-Offline checks now include `node test_pfedit.mjs`, which round-trips a Lua-generated PF1 block
-through the page's JS core.
+Reading or loading PF1 text now clears the old image filename, so **Save image...** does not reuse a
+filename from an earlier **Open image** action. Offline checks now include `node test_pfedit.mjs`,
+which round-trips a Lua-generated PF1 block through the page's JS core.
 
 ## r07-alpha
 
