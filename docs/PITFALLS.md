@@ -324,6 +324,14 @@ Each of these cost a run.
   `OnEditFocusGained`/`Lost`, and `SetFocus()` called from code. A check that must read a script
   back off a widget whose type support is unknown does it in a `pcall`, so a refusal is a finding
   and not an aborted suite.
+- **A read-only URL EditBox is not safe without guards.** `InputBoxTemplate`,
+  `SetCursorPosition`, `SetFontObject`, `OnEditFocusGained` and `OnMouseUp` are convenience claims,
+  not guaranteed widget behaviour on every client the add-on loads. Build small helper widgets through
+  a helper that checks the method before calling it and uses `pcall` for optional `SetScript` names.
+  If a window build can fail after creating a frame, clear the saved UI table before returning an
+  error; otherwise a later open early-returns on the half-built frame and indexes missing children.
+  Also separate the widget parent from the anchor: the import inset can be a good point source but a
+  worse `CreateFontString` or `EditBox` parent than the dialog frame itself.
 - **A row that grows is a claim about the window it sits in.** The editor laid the palette out as
   `ceil(#colors / SWATCH_PER_ROW)` rows growing down from under the card, so a 32 color palette drew
   over the status line and the footer buttons and the user read it as z-order fighting. A list inside

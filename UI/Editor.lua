@@ -123,12 +123,11 @@ local poolSize = 0
 -- every button the window creates, recorded so a check can click each one: the Clear button once
 -- pointed at a function that does not exist, which offline only a click can show
 local clickable = {}
-local CONVERTER_URL = "https://galmok.github.io/PhotoFinger/"
 local IMPORT = {
 	WIDTH = 760, HEIGHT = 300, SIDE = 20, TOP = 40, BOTTOM = 64,
 	BUTTON_Y = 12, HINT_Y = 38, SCROLLBAR = 18, LINE = 16, SCROLL_PAD = 6,
 	IMPORT_W = 90, CANCEL_W = 90, GAP = 8,
-	URL_W = 380, URL_H = 22, URL_LABEL_Y = 44, SCROLL_TOP = 96,
+	URL_W = 380, URL_H = 22, URL_LABEL_Y = 28, SCROLL_TOP = 78,
 }
 local importUI = {}
 
@@ -2775,43 +2774,17 @@ local function importTitleString(win)
 	return titleString
 end
 
-local function importURLBox(parent)
-	local label = parent:CreateFontString(nil, "OVERLAY")
-	if type(label.SetFontObject) == "function" then
-		local font = _G.GameFontHighlightSmall or _G.GameFontHighlight or _G.GameFontNormal
-		if font then
-			pcall(label.SetFontObject, label, font)
-		end
-	end
-	label:SetPoint("TOPLEFT", parent, "TOPLEFT", IMPORT.SIDE, -IMPORT.URL_LABEL_Y)
-	label:SetText("Web converter, click then Ctrl+C:")
-
-	local urlBox = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
-	urlBox:SetSize(IMPORT.URL_W, IMPORT.URL_H)
-	urlBox:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -4)
-	importCall(urlBox, "SetAutoFocus", false)
-	urlBox:SetText(CONVERTER_URL)
-	importCall(urlBox, "SetCursorPosition", 0)
-	urlBox:SetScript("OnEditFocusGained", function(self)
-		self:HighlightText()
-	end)
-	urlBox:SetScript("OnMouseUp", function(self)
-		self:HighlightText()
-	end)
-	urlBox:SetScript("OnTextChanged", function(self, userInput)
-		if userInput then
-			self:SetText(CONVERTER_URL)
-			self:HighlightText()
-		end
-	end)
-	urlBox:SetScript("OnEscapePressed", function(self)
-		self:ClearFocus()
-	end)
-	urlBox:SetScript("OnEnterPressed", function(self)
-		self:ClearFocus()
-	end)
-
-	return label, urlBox
+local function importURLBox(parent, anchorParent)
+	return ns.Util.createURLBox(parent, ns.Util.CONVERTER_URL, {
+		labelText = "Web converter, click then Ctrl+C:",
+		labelX = IMPORT.SIDE,
+		labelY = -IMPORT.URL_LABEL_Y,
+		width = IMPORT.URL_W,
+		height = IMPORT.URL_H,
+		boxX = 0,
+		boxY = -4,
+		anchorParent = anchorParent or parent
+	})
 end
 
 local function importHintString(win)
@@ -2827,88 +2800,113 @@ local function importHintString(win)
 	return hintString
 end
 
+local function clearImportUI()
+	if importUI.frame and type(importUI.frame.Hide) == "function" then
+		pcall(importUI.frame.Hide, importUI.frame)
+	end
+	for key in pairs(importUI) do
+		importUI[key] = nil
+	end
+end
+
 local function buildImport()
+	if importUI.frame and importUI.box then
+		return true
+	end
 	if importUI.frame then
-		return
+		clearImportUI()
 	end
 
-	local basic, basicWhy = importBasicFrame()
-	if basic then
-		importUI.frame = basic
-		importUI.anchor = basic.InsetBg
-		importUI.route = "basic"
-	else
-		importUI.frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-		importUI.anchor = importUI.frame
-		importUI.route = "custom"
-		importUI.basicFailure = basicWhy
-	end
-
-	importConfigureFrame(importUI.frame, importUI.route == "basic")
-	if importUI.route ~= "basic" then
-		importTitleString(importUI.frame)
-	end
-	importHintString(importUI.frame)
-	importUI.urlLabel, importUI.urlBox = importURLBox(importUI.anchor)
-
-	importUI.scroll = CreateFrame("ScrollFrame", nil, importUI.frame, "UIPanelScrollFrameTemplate")
-	importUI.scroll:SetPoint("TOPLEFT", importUI.anchor, "TOPLEFT",
-		IMPORT.SCROLL_PAD, -IMPORT.SCROLL_TOP)
-	importUI.scroll:SetPoint("BOTTOMRIGHT", importUI.anchor, "BOTTOMRIGHT",
-		-(IMPORT.SCROLLBAR + IMPORT.SCROLL_PAD), IMPORT.BOTTOM)
-	importUI.scroll:EnableMouse(true)
-	importUI.scroll:SetScript("OnMouseDown", function()
-		importSetFocus()
-	end)
-
-	importUI.box = CreateFrame("EditBox", nil, importUI.scroll)
-	importCall(importUI.box, "SetMultiLine", true)
-	importCall(importUI.box, "SetAutoFocus", false)
-	importCall(importUI.box, "SetMaxLetters", 0)
-	importApplyFont(importUI.box)
-	importUI.box:SetScript("OnEscapePressed", function()
-		Editor.closeImport()
-	end)
-	importUI.box:SetScript("OnTextChanged", function()
-		importUpdateScroll()
-	end)
-	importUI.box:SetScript("OnCursorChanged", function(_, x, y, _, h)
-		importScrollToCaret(_, x, y, h)
-	end)
-	importUI.scroll:SetScrollChild(importUI.box)
-
-	local half = IMPORT.IMPORT_W + IMPORT.GAP / 2
-	importUI.importButton = CreateFrame("Button", nil, importUI.frame, "UIPanelButtonTemplate")
-	importUI.importButton:SetSize(IMPORT.IMPORT_W, 22)
-	importUI.importButton:SetPoint("BOTTOMRIGHT", importUI.frame, "BOTTOM", -half, IMPORT.BUTTON_Y)
-	importUI.importButton:SetText("Import")
-	importUI.importButton:SetScript("OnClick", function()
-		local opened, why = Editor.importText(importUI.box:GetText() or "")
-		if opened then
-			Editor.closeImport()
+	local ok, err = pcall(function()
+		local basic, basicWhy = importBasicFrame()
+		if basic then
+			importUI.frame = basic
+			importUI.anchor = basic.InsetBg
+			importUI.route = "basic"
 		else
-			ns.Util.Errorf("%s", tostring(why))
+			importUI.frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+			importUI.anchor = importUI.frame
+			importUI.route = "custom"
+			importUI.basicFailure = basicWhy
 		end
+
+		importConfigureFrame(importUI.frame, importUI.route == "basic")
+		if importUI.route ~= "basic" then
+			importTitleString(importUI.frame)
+		end
+		importHintString(importUI.frame)
+		importUI.urlLabel, importUI.urlBox = importURLBox(importUI.frame, importUI.anchor)
+
+		importUI.scroll = CreateFrame("ScrollFrame", nil, importUI.frame, "UIPanelScrollFrameTemplate")
+		importUI.scroll:SetPoint("TOPLEFT", importUI.anchor, "TOPLEFT",
+			IMPORT.SCROLL_PAD, -IMPORT.SCROLL_TOP)
+		importUI.scroll:SetPoint("BOTTOMRIGHT", importUI.anchor, "BOTTOMRIGHT",
+			-(IMPORT.SCROLLBAR + IMPORT.SCROLL_PAD), IMPORT.BOTTOM)
+		importUI.scroll:EnableMouse(true)
+		importUI.scroll:SetScript("OnMouseDown", function()
+			importSetFocus()
+		end)
+
+		importUI.box = CreateFrame("EditBox", nil, importUI.scroll)
+		importCall(importUI.box, "SetMultiLine", true)
+		importCall(importUI.box, "SetAutoFocus", false)
+		importCall(importUI.box, "SetMaxLetters", 0)
+		importApplyFont(importUI.box)
+		importUI.box:SetScript("OnEscapePressed", function()
+			Editor.closeImport()
+		end)
+		importUI.box:SetScript("OnTextChanged", function()
+			importUpdateScroll()
+		end)
+		importUI.box:SetScript("OnCursorChanged", function(_, x, y, _, h)
+			importScrollToCaret(_, x, y, h)
+		end)
+		importUI.scroll:SetScrollChild(importUI.box)
+
+		local half = IMPORT.IMPORT_W + IMPORT.GAP / 2
+		importUI.importButton = CreateFrame("Button", nil, importUI.frame, "UIPanelButtonTemplate")
+		importUI.importButton:SetSize(IMPORT.IMPORT_W, 22)
+		importUI.importButton:SetPoint("BOTTOMRIGHT", importUI.frame, "BOTTOM", -half, IMPORT.BUTTON_Y)
+		importUI.importButton:SetText("Import")
+		importUI.importButton:SetScript("OnClick", function()
+			local opened, why = Editor.importText(importUI.box:GetText() or "")
+			if opened then
+				Editor.closeImport()
+			else
+				ns.Util.Errorf("%s", tostring(why))
+			end
+		end)
+
+		importUI.cancelButton = CreateFrame("Button", nil, importUI.frame, "UIPanelButtonTemplate")
+		importUI.cancelButton:SetSize(IMPORT.CANCEL_W, 22)
+		importUI.cancelButton:SetPoint("BOTTOMLEFT", importUI.frame, "BOTTOM", half, IMPORT.BUTTON_Y)
+		importUI.cancelButton:SetText("Cancel")
+		importUI.cancelButton:SetScript("OnClick", function()
+			Editor.closeImport()
+		end)
+
+		importCall(importUI.frame, "SetScript", "OnShow", function()
+			importSizeBox()
+			importUpdateScroll()
+			importSetFocus()
+		end)
 	end)
 
-	importUI.cancelButton = CreateFrame("Button", nil, importUI.frame, "UIPanelButtonTemplate")
-	importUI.cancelButton:SetSize(IMPORT.CANCEL_W, 22)
-	importUI.cancelButton:SetPoint("BOTTOMLEFT", importUI.frame, "BOTTOM", half, IMPORT.BUTTON_Y)
-	importUI.cancelButton:SetText("Cancel")
-	importUI.cancelButton:SetScript("OnClick", function()
-		Editor.closeImport()
-	end)
-
-	importCall(importUI.frame, "SetScript", "OnShow", function()
-		importSizeBox()
-		importUpdateScroll()
-		importSetFocus()
-	end)
+	if not ok then
+		local why = tostring(err)
+		clearImportUI()
+		return false, why
+	end
+	return true
 end
 
 function Editor.openImport(text)
+	local built, buildWhy = buildImport()
+	if not built then
+		return nil, buildWhy
+	end
+
 	local ok, err = pcall(function()
-		buildImport()
 		importUI.box:SetText(text ~= nil and tostring(text) or "")
 		importCall(importUI.frame, "Hide")
 		importUI.frame:Show()
@@ -2943,6 +2941,14 @@ end
 
 function Editor.importURLBox()
 	return importUI.urlBox
+end
+
+function Editor.importURLLabel()
+	return importUI.urlLabel
+end
+
+function Editor.importAnchor()
+	return importUI.anchor
 end
 
 function Editor.importRoute()
@@ -3053,7 +3059,7 @@ ns.RegisterCommand("export", "copy your stored PhotoFinger as PF1 text", functio
 		ns.Util.Errorf("%s", tostring(why))
 		return
 	end
-	local opened, reportWhy = ns.Report.open(text, "Export PhotoFinger")
+	local opened, reportWhy = ns.Report.open(text, "Export PhotoFinger", true)
 	if not opened then
 		ns.Util.Errorf("%s", tostring(reportWhy))
 		return
@@ -3373,9 +3379,16 @@ local function editorImportChecks(check)
 	check("editor/import window opens and holds PF1 text",
 		importWindow == true and boxText ~= nil and boxText:find("PF1", 1, true) ~= nil,
 		tostring(windowWhy))
+	local importUrlBox = Editor.importURLBox()
+	local importUrlLabel = Editor.importURLLabel()
 	check("editor/import window shows the converter URL",
-		Editor.importURLBox() ~= nil and Editor.importURLBox():GetText() == CONVERTER_URL,
-		tostring(Editor.importURLBox() and Editor.importURLBox():GetText()))
+		importUrlBox ~= nil and importUrlBox:GetText() == ns.Util.CONVERTER_URL,
+		string.format("route %s url %s label %s anchor %s box %s",
+			tostring(Editor.importRoute()),
+			tostring(importUrlBox and importUrlBox:GetText()),
+			tostring(importUrlLabel ~= nil),
+			tostring(Editor.importAnchor() ~= nil),
+			tostring(importUrlBox ~= nil)))
 	check("editor/import command is development only",
 		ns.Commands.import ~= nil and ns.Commands.import.advanced == true,
 		"missing or not hidden")

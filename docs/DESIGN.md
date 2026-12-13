@@ -184,7 +184,7 @@ program can hold a complete PhotoFinger backup.
     16/32/64, median-cut to pal4/pal8 for the preview, and **Copy PF1** so Ctrl+V in game works.
     The page is also hosted from GitHub Actions Pages at `https://galmok.github.io/PhotoFinger/`, with
     `site/index.html` as the help root and `Tools/pfedit.html` copied into the Pages artifact. The
-    add-on import window points users to the root URL. The add-on also accepts `rgb24` and calls
+    add-on import and export windows point users to the root URL through `Util.createURLBox`. The add-on also accepts `rgb24` and calls
     `Image.quantize`, so the page's palette work never has to match Lua bit for bit.
 4. Later, if 64x64 paste turns out to be painful: a SavedVariables route for the same PF1 text
    (a field read once at load), which has no length limit.

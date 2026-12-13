@@ -533,3 +533,105 @@ function Util.Bytes(count)
 	end
 	return string.format("%.1f KiB", count / 1024)
 end
+
+Util.CONVERTER_URL = "https://galmok.github.io/PhotoFinger/"
+
+local function optionalCall(widget, method, ...)
+	if type(widget) ~= "table" or type(widget[method]) ~= "function" then
+		return false
+	end
+	return pcall(widget[method], widget, ...)
+end
+
+local function optionalScript(widget, name, handler)
+	return optionalCall(widget, "SetScript", name, handler)
+end
+
+local function newURLLabel(parent, opts, url)
+	if type(parent.CreateFontString) ~= "function" then
+		return nil
+	end
+
+	local ok, label = pcall(parent.CreateFontString, parent, nil, "OVERLAY")
+	if not ok or type(label) ~= "table" then
+		return nil
+	end
+
+	local font = _G[opts.font1 or "GameFontHighlightSmall"]
+		or _G[opts.font2 or "GameFontHighlight"]
+		or _G[opts.font3 or "GameFontNormal"]
+	if font then
+		optionalCall(label, "SetFontObject", font)
+	end
+	optionalCall(label, "SetPoint", "TOPLEFT", opts.anchorParent or parent, "TOPLEFT",
+		opts.labelX or 0, opts.labelY or 0)
+	optionalCall(label, "SetText", opts.labelText or ("Web converter for " .. url))
+	optionalCall(label, "Show")
+	return label
+end
+
+local function newURLEditBox(parent, opts)
+	local ok, editBox = pcall(CreateFrame, "EditBox", nil, parent, opts.template or "InputBoxTemplate")
+	if not ok or type(editBox) ~= "table" then
+		ok, editBox = pcall(CreateFrame, "EditBox", nil, parent)
+	end
+	if not ok or type(editBox) ~= "table" then
+		return nil
+	end
+	optionalCall(editBox, "Show")
+	return editBox
+end
+
+function Util.createURLBox(parent, url, opts)
+	url = url or Util.CONVERTER_URL
+	if type(parent) ~= "table" or type(url) ~= "string" or url == "" then
+		return nil, nil
+	end
+	opts = opts or {}
+
+	local label = newURLLabel(parent, opts, url)
+	local editBox = newURLEditBox(parent, opts)
+	if not editBox then
+		return label, nil
+	end
+
+	optionalCall(editBox, "SetSize", opts.width or 320, opts.height or 20)
+	local font = _G[opts.font1 or "GameFontHighlightSmall"]
+		or _G[opts.font2 or "GameFontHighlight"]
+		or _G[opts.font3 or "GameFontNormal"]
+	if font then
+		optionalCall(editBox, "SetFontObject", font)
+	end
+	if label then
+		optionalCall(editBox, "SetPoint", "TOPLEFT", label, "BOTTOMLEFT", opts.boxX or 0,
+			opts.boxY or -4)
+	else
+		optionalCall(editBox, "SetPoint", "TOPLEFT", opts.anchorParent or parent, "TOPLEFT",
+			opts.labelX or 0, (opts.labelY or 0) - 18)
+	end
+	optionalCall(editBox, "SetAutoFocus", false)
+	optionalCall(editBox, "SetText", url)
+	optionalCall(editBox, "SetCursorPosition", 0)
+
+	optionalScript(editBox, "OnEditFocusGained", function(self)
+		optionalCall(self, "HighlightText")
+	end)
+	optionalScript(editBox, "OnMouseUp", function(self)
+		optionalCall(self, "HighlightText")
+	end)
+	optionalScript(editBox, "OnTextChanged", function(self, userInput)
+		if userInput then
+			optionalCall(self, "SetText", url)
+			optionalCall(self, "SetCursorPosition", 0)
+			optionalCall(self, "HighlightText")
+		end
+	end)
+	optionalScript(editBox, "OnEscapePressed", function(self)
+		optionalCall(self, "ClearFocus")
+	end)
+	optionalScript(editBox, "OnEnterPressed", function(self)
+		optionalCall(self, "ClearFocus")
+	end)
+
+	return label, editBox
+end

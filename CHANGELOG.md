@@ -3,8 +3,12 @@
 ## Unreleased
 
 PhotoFinger now has a GitHub Pages site for the browser converter at
-`https://galmok.github.io/PhotoFinger/`. The PF1 import window shows that URL in a read-mostly
-edit box that highlights the URL when clicked. Offline checks are now `827 passed, 0 failed`.
+`https://galmok.github.io/PhotoFinger/`. The PF1 import and export report windows show that URL in a
+read-mostly edit box that highlights the URL when clicked. URL box creation is guarded so a missing
+template or script on older clients cannot half-build the import window. The import URL box is created
+on the window frame and anchored through the inset, matching the working report window, and the import
+window's top spacing is tightened. The converter URL now shows only in export/import surfaces; the
+normal selftest report hides it. Offline checks are now `829 passed, 0 failed`.
 
 `Tools/pfedit.html` now has the first standalone converter page: load, drag or paste an image,
 convert it to PhotoFinger's PF1 text, copy/save/import PF1, and save the current card as

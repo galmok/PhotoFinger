@@ -15,11 +15,16 @@ local REPORT_TITLE_LEFT = 16
 local REPORT_TITLE_TOP = 14
 local REPORT_HINT_Y = 38
 local REPORT_CLOSE_Y = 12
+local REPORT_URL_LABEL_Y = 56
+local REPORT_URL_BOX_W = 360
+local REPORT_URL_BOX_H = 20
+local REPORT_URL_TOP = 96
 
-local frame, box, scroll, closeButton, title
+local frame, box, scroll, closeButton, title, urlBox, urlLabel
 local DEFAULT_TITLE = "PhotoFinger selftest report"
 local lastText = ""
 local lastTitle = DEFAULT_TITLE
+local lastShowURL = false
 local lastError = nil
 
 Report.DEFAULT_TITLE = DEFAULT_TITLE
@@ -42,15 +47,32 @@ local function lineCount(text)
 	return breaks + 1
 end
 
+local function setWidgetVisibility(widget, show)
+	if type(widget) ~= "table" then
+		return
+	end
+	if show and type(widget.Show) == "function" then
+		pcall(widget.Show, widget)
+	elseif not show and type(widget.Hide) == "function" then
+		pcall(widget.Hide, widget)
+	end
+end
+
+local function setURLShown(show)
+	setWidgetVisibility(urlLabel, show)
+	setWidgetVisibility(urlBox, show)
+end
+
 local function fit()
+	local topInset = urlBox and lastShowURL and REPORT_URL_TOP or REPORT_TOP
 	local height = math.min(REPORT_MAX_HEIGHT,
-		math.max(REPORT_MIN_HEIGHT, lineCount(lastText) * REPORT_LINE_HEIGHT + REPORT_TOP + REPORT_BOTTOM))
+		math.max(REPORT_MIN_HEIGHT, lineCount(lastText) * REPORT_LINE_HEIGHT + topInset + REPORT_BOTTOM))
 	frame:SetSize(REPORT_WIDTH, height)
 
-	local viewportHeight = height - REPORT_TOP - REPORT_BOTTOM
+	local viewportHeight = height - topInset - REPORT_BOTTOM
 	local viewportWidth = REPORT_WIDTH - REPORT_SIDE - REPORT_SIDE - REPORT_SCROLLBAR
 	scroll:ClearAllPoints()
-	scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", REPORT_SIDE, -REPORT_TOP)
+	scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", REPORT_SIDE, -topInset)
 	scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(REPORT_SIDE + REPORT_SCROLLBAR),
 		REPORT_BOTTOM)
 	scroll:SetSize(viewportWidth, viewportHeight)
@@ -91,8 +113,20 @@ local function build()
 	hint:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", REPORT_SIDE, REPORT_HINT_Y)
 	hint:SetText("Ctrl+A, Ctrl+C to copy")
 
+	urlLabel, urlBox = ns.Util.createURLBox(frame, ns.Util.CONVERTER_URL, {
+		labelText = "Web converter, click then Ctrl+C:",
+		labelX = REPORT_SIDE,
+		labelY = -REPORT_URL_LABEL_Y,
+		width = REPORT_URL_BOX_W,
+		height = REPORT_URL_BOX_H,
+		boxX = 0,
+		boxY = -4
+	})
+	setURLShown(false)
+
 	scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
-	scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", REPORT_SIDE, -REPORT_TOP)
+	scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", REPORT_SIDE,
+		-(urlBox and lastShowURL and REPORT_URL_TOP or REPORT_TOP))
 
 	box = CreateFrame("EditBox", nil, scroll)
 	applyFont(box, "GameFontMono", "GameFontHighlight", "GameFontNormal")
@@ -117,7 +151,7 @@ local function build()
 	end)
 end
 
-function Report.open(text, heading)
+function Report.open(text, heading, showURL)
 	if type(text) == "string" and text ~= "" then
 		lastText = text
 	end
@@ -126,6 +160,8 @@ function Report.open(text, heading)
 	elseif type(heading) == "string" and heading ~= "" then
 		lastTitle = heading
 	end
+	lastShowURL = showURL == true
+		or (type(heading) == "string" and string.find(heading, "Export", 1, true) ~= nil)
 	if lastText == "" then
 		return nil, "there is no report to show"
 	end
@@ -135,6 +171,7 @@ function Report.open(text, heading)
 		if title then
 			title:SetText(lastTitle)
 		end
+		setURLShown(lastShowURL)
 		box:SetText(lastText)
 		fit()
 		scroll:SetScrollChild(box)
@@ -159,6 +196,9 @@ function Report.open(text, heading)
 end
 
 function Report.close()
+	if urlBox and type(urlBox.ClearFocus) == "function" then
+		pcall(urlBox.ClearFocus, urlBox)
+	end
 	if frame then
 		frame:Hide()
 	end
@@ -188,6 +228,10 @@ function Report.editBox()
 	return box
 end
 
+function Report.urlBox()
+	return urlBox
+end
+
 function Report.scrollFrame()
 	return scroll
 end
@@ -215,6 +259,9 @@ local function runChecks(check)
 		string.format("box %s, scroll %s", tostring(box and box:GetHeight()),
 			tostring(scroll and scroll:GetHeight())))
 	check("report/the report has a close button", closeButton ~= nil, "no close button")
+	check("report/selftest report hides the converter URL",
+		urlBox == nil or type(urlBox.IsShown) ~= "function" or urlBox:IsShown() == false,
+		tostring(urlBox and urlBox:IsShown()))
 	check("report/the default report title names the selftest report",
 		Report.title() == "PhotoFinger selftest report", tostring(Report.title()))
 	check("report/the close button hides the report",
@@ -232,6 +279,12 @@ local function runChecks(check)
 		tostring(customWhy))
 	check("report/a titled report still holds its own text",
 		box:GetText() == "custom export body", box and tostring(box:GetText()) or "no box")
+	check("report/an export report shows the converter URL",
+		urlBox ~= nil and type(urlBox.GetText) == "function"
+		and type(urlBox.IsShown) == "function"
+		and urlBox:GetText() == ns.Util.CONVERTER_URL and urlBox:IsShown() == true,
+		string.format("url %s shown %s", tostring(urlBox and urlBox:GetText()),
+			tostring(urlBox and urlBox:IsShown())))
 	Report.close()
 end
 

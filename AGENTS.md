@@ -85,7 +85,7 @@ node test_pfedit.mjs
 
 Expected:
 
-- `827 passed, 0 failed`
+- `829 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 - `pfedit core checks passed`
 
@@ -94,7 +94,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `827 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
+- Offline: expected `829 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
   `gid`, sends it in `Q`/`S`/`H`, stores it in saved and received entries, and answers a matching
   request with `U`/unchanged instead of a full transfer. Chat-name menu support is implemented offline
   through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an in-game check on a
@@ -107,7 +107,8 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
   PhotoFingers*; target menus still need an in-game confirmation that the actions close the menu.
 - `Tools/pfedit.html` is published through the GitHub Actions Pages workflow from `site/index.html`,
   `site/.nojekyll`, and `Tools/pfedit.html` to `https://galmok.github.io/PhotoFinger/`. The PF1 import
-  window shows that root URL in a click-to-highlight EditBox.
+  import window and export report window show that root URL in a click-to-highlight EditBox; the
+  normal selftest report hides it.
 - Full PF1 export/import is confirmed in game locally: `/pf export`, paste into `/pf import`, press
   **Import**, and the editor opens with the imported card/description while import closes.
 - `/pf import` now uses the user's proven DevForge pattern in game: `route basic`,
@@ -137,10 +138,11 @@ The next peer-transfer check is to install `r07-alpha` on both accounts, run `/p
 both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
 check mutual friend/guild/party state.
 
-The next UI checks are the import-window converter URL EditBox, optional received persistence, the
-Forever two-name request path, and the chat player-link menu. The self submenu, direct target menu
-items, toast placement and selftest silence were confirmed by the user. For the URL box, open
-`/pf import` and confirm the converter URL highlights on click and Ctrl+C copies it. For persistence, enable **Keep received PhotoFingers**, receive a PF, `/reload`,
+The next UI checks are the import/export URL EditBox spacing and report visibility, optional received
+persistence, the Forever two-name request path, and the chat player-link menu. The self submenu,
+direct target menu items, toast placement and selftest silence were confirmed by the user. For the
+URL box, open `/pf import`, `/pf export`, and `/pf selftest report`; confirm the import/export
+converter URL highlights on click and Ctrl+C copies it, while the selftest report hides it. For persistence, enable **Keep received PhotoFingers**, receive a PF, `/reload`,
 and confirm it remains in Browser. For the chat menu: right-click a player
 with a space and `/pf request First-Last` no longer asks only the first name; then right-click a player
 name in chat and confirm the `MENU_UNIT_FRIEND` menu has a divider plus the *Request PhotoFinger* item.

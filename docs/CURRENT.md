@@ -33,7 +33,12 @@ one save dialog when the browser supports it. The PF1 text buttons are **Copy PF
 **Read PF1**, and **Load PF1**; reading or loading PF1 clears any stale image filename used by
 **Save image...**. `Tools/pfedit.html` is also published through GitHub Pages from `site/index.html`,
 `site/.nojekyll`, and `Tools/pfedit.html` at `https://galmok.github.io/PhotoFinger/`. The PF1 import
-window now shows that root URL in a click-to-highlight EditBox. Offline: `827 passed, 0 failed`.
+import window and export report window show that root URL in a click-to-highlight EditBox; the normal
+selftest report hides it. The URL EditBox
+uses `Util.createURLBox`, which guards optional templates, methods and scripts so older clients cannot
+half-build the import window. The import URL helper creates children on the import frame and anchors to
+the selected frame inset, so it uses the same visible parent as the import scroll frame. Offline:
+`829 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -1007,5 +1012,5 @@ user clicks, but no probe has printed them). The PF1 **paste import** is now don
 multiline paste ceiling and scroll child. `Tools/pfedit.html` now has the first conversion
 surface: load/drag/paste an image, convert it to PF1 at 16/32/64, copy/save/read/load PF1, and save
 the current card as PNG/JPEG/WebP. The Pages workflow now publishes that page plus a small root help page
-under `site/`. Next are the in-game import URL box check, GitHub Pages workflow verification, browser
-polish checks, in-game editor checks, peer checks, then phase 5.
+under `site/`. The GitHub Pages workflow is verified. Next are the in-game import and export report
+URL box check, browser polish checks, in-game editor checks, peer checks, then phase 5.
