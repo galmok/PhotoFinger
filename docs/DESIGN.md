@@ -374,5 +374,5 @@ program can hold a complete PhotoFinger backup.
      contexts (offline; in-game chat link check pending), guarded 4th inspect tab
     (`INSPECTFRAME_SUBFRAMES`, `InspectFrameTab4`, `PanelTemplates_SetNumTabs`),
     README and release prep. The first `Tools/pfedit.html` conversion surface is done: image
-    load/drag/paste, 16/32/64 size selection, Description text, PF1 copy/import/save, and
-    PNG/JPEG/WebP save-as.
+    load/drag/paste, 16/32/64 size selection, Description text, Copy/Save/Read/Load PF1, and one
+    PNG/JPEG/WebP save-as dialog when available.

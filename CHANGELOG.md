@@ -4,10 +4,12 @@
 
 `Tools/pfedit.html` now has the first standalone converter page: load, drag or paste an image,
 convert it to PhotoFinger's PF1 text, copy/save/import PF1, and save the current card as
-PNG/JPEG/WebP. Saving now uses the browser save-as dialog when available. The page uses the
-add-on card sizes 16x16, 32x32 and 64x64, and labels the optional text **Description** to match
-the add-on. Offline checks now include `node test_pfedit.mjs`, which round-trips a
-Lua-generated PF1 block through the page's JS core.
+PNG/JPEG/WebP. Saving now uses the browser save-as dialog when available; image saving is one
+**Save image...** button with the format chosen in the dialog. The page uses the add-on card sizes
+16x16, 32x32 and 64x64, removes the redundant **Convert loaded image** button, and labels the
+optional text **Description**, the file reader **Load PF1**, and the text-box reader **Read PF1**.
+Offline checks now include `node test_pfedit.mjs`, which round-trips a Lua-generated PF1 block
+through the page's JS core.
 
 ## r07-alpha
 

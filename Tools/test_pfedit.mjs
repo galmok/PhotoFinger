@@ -61,7 +61,12 @@ const checks = [
   ["size select exists", html.includes('id="sizeSelect"')],
   ["description input exists", html.includes('id="descriptionInput"')],
   ["save PF1 button exists", html.includes('id="savePf1Button"')],
+  ["merged image save button exists", html.includes('id="saveImageButton"')],
+  ["Read PF1 button exists", html.includes(">Read PF1<")],
+  ["Load PF1 button exists", html.includes(">Load PF1<")],
+  ["convert button removed", !html.includes('id="convertImageButton"')],
   ["uses save dialog", html.includes("showSaveFilePicker")],
+  ["save dialog offers image formats", html.includes("IMAGE_SAVE_TYPES")],
   ["description included in PF1", PFEdit.toImportText(rgb, "hello").includes("dlen=5")],
 ];
 

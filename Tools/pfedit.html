@@ -159,9 +159,7 @@
     <section aria-label="Conversion controls">
       <div class="row">
         <button id="openImageButton" class="primary">Open image</button>
-        <button id="savePngButton">Save PNG</button>
-        <button id="saveJpegButton">Save JPEG</button>
-        <button id="saveWebpButton">Save WebP</button>
+        <button id="saveImageButton">Save image...</button>
       </div>
       <input id="imageFileInput" type="file" accept="image/*" hidden>
 
@@ -196,7 +194,6 @@
       </div>
 
       <div class="row">
-        <button id="convertImageButton" class="primary">Convert loaded image</button>
         <button id="blankButton">New blank card</button>
       </div>
 
@@ -207,14 +204,15 @@
       <div class="row">
         <button id="copyButton" class="primary">Copy PF1</button>
         <button id="savePf1Button">Save PF1</button>
-        <button id="importButton" class="primary">Import PF1</button>
-        <button id="loadTextButton">Load text file</button>
+        <button id="importButton" class="primary">Read PF1</button>
+        <button id="loadTextButton">Load PF1</button>
       </div>
       <input id="textFileInput" type="file" accept=".txt,.pf1,text/plain" hidden>
 
       <div id="status"></div>
       <p class="note">New and converted cards use the add-on sizes: 16x16, 32x32 or 64x64. PF1 supports
-        rgb24, pal8 and pal4. Transparent pixels become index 0 in paletted formats.</p>
+        rgb24, pal8 and pal4. Transparent pixels become index 0 in paletted formats. The save dialog offers
+        PNG, JPEG and WebP when the browser supports File System Access.</p>
     </section>
 
     <section class="preview" aria-label="Preview">
@@ -777,15 +775,12 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
   const els = {
     openImageButton: $("openImageButton"),
     imageFileInput: $("imageFileInput"),
-    savePngButton: $("savePngButton"),
-    saveJpegButton: $("saveJpegButton"),
-    saveWebpButton: $("saveWebpButton"),
+    saveImageButton: $("saveImageButton"),
     sizeSelect: $("sizeSelect"),
     formatSelect: $("formatSelect"),
     colorSelect: $("colorSelect"),
     zoomInput: $("zoomInput"),
     fitInput: $("fitInput"),
-    convertImageButton: $("convertImageButton"),
     blankButton: $("blankButton"),
     descInput: $("descriptionInput"),
     copyButton: $("copyButton"),
@@ -943,7 +938,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     renderPreview();
     refreshPF1();
     const sizeNote = state.card.w === state.card.h && CARD_SIZES.includes(state.card.w) ? "" : " (non-standard size)";
-    setStatus("Imported " + state.card.w + "x" + state.card.h + " " + state.card.fmt + sizeNote + ".");
+    setStatus("Read PF1: " + state.card.w + "x" + state.card.h + " " + state.card.fmt + sizeNote + ".");
   }
 
   function downloadBlob(blob, filename) {
@@ -956,20 +951,48 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  async function saveAsBlob(blob, suggestedName, mime, label, extensions) {
+  function pickerTypes(typeOptions) {
+    return typeOptions.map((info) => {
+      const accept = {};
+      accept[info.mime] = info.extensions.map((ext) => "." + ext);
+      return { description: info.label, accept };
+    });
+  }
+
+  function extensionFromName(name) {
+    const match = /\.([A-Za-z0-9]+)$/.exec(String(name || ""));
+    return match ? match[1].toLowerCase() : "";
+  }
+
+  function mimeFromExtension(ext, fallbackMime) {
+    if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+    if (ext === "webp") return "image/webp";
+    if (ext === "png") return "image/png";
+    if (ext === "txt") return "text/plain";
+    return fallbackMime || "application/octet-stream";
+  }
+
+  async function saveWithDialog(options) {
+    const typeOptions = options.typeOptions;
     if (!window.showSaveFilePicker) {
-      downloadBlob(blob, suggestedName);
-      setStatus("Save dialog unavailable; downloaded " + suggestedName + ".");
+      try {
+        const blob = await options.createBlob(typeOptions[0].mime);
+        downloadBlob(blob, options.fallbackName);
+        setStatus("Save dialog unavailable; downloaded " + options.fallbackName + ".");
+      } catch (err) {
+        setStatus("Could not save " + options.fallbackName + ": " + (err.message || err), true);
+      }
       return;
     }
 
-    const accept = {};
-    accept[mime] = extensions.map((ext) => "." + ext);
     try {
       const handle = await window.showSaveFilePicker({
-        suggestedName,
-        types: [{ description: label, accept }]
+        suggestedName: options.suggestedName,
+        types: pickerTypes(typeOptions),
+        excludeAcceptAllOption: true
       });
+      const mime = mimeFromExtension(extensionFromName(handle.name), typeOptions[0].mime);
+      const blob = await options.createBlob(mime);
       const writable = await handle.createWritable();
       await writable.write(blob);
       await writable.close();
@@ -979,7 +1002,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
         setStatus("Save cancelled.");
         return;
       }
-      setStatus("Could not save " + suggestedName + ": " + (err.message || err), true);
+      setStatus("Could not save " + options.suggestedName + ": " + (err.message || err), true);
     }
   }
 
@@ -1008,24 +1031,19 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
     return canvas;
   }
 
-  const RASTER_TYPES = {
-    png: { mime: "image/png", extensions: ["png"], label: "PNG image" },
-    jpeg: { mime: "image/jpeg", extensions: ["jpg", "jpeg"], label: "JPEG image" },
-    webp: { mime: "image/webp", extensions: ["webp"], label: "WebP image" }
-  };
+  const IMAGE_SAVE_TYPES = [
+    { mime: "image/png", extensions: ["png"], label: "PNG image" },
+    { mime: "image/jpeg", extensions: ["jpg", "jpeg"], label: "JPEG image" },
+    { mime: "image/webp", extensions: ["webp"], label: "WebP image" }
+  ];
 
-  async function saveRaster(kind, flatten) {
-    const info = RASTER_TYPES[kind];
-    if (!info) {
-      setStatus("Unknown save type.", true);
-      return;
-    }
-    try {
-      const blob = await canvasToBlob(makeCanvas(!flatten), info.mime);
-      await saveAsBlob(blob, sourceBaseName() + "." + info.extensions[0], info.mime, info.label, info.extensions);
-    } catch (err) {
-      setStatus("Could not save " + kind + ": " + (err.message || err), true);
-    }
+  async function saveImage() {
+    await saveWithDialog({
+      suggestedName: sourceBaseName(),
+      fallbackName: sourceBaseName() + ".png",
+      typeOptions: IMAGE_SAVE_TYPES,
+      createBlob: async (mime) => canvasToBlob(makeCanvas(mime !== "image/jpeg"), mime)
+    });
   }
 
   function importFromTextFile(file) {
@@ -1044,7 +1062,6 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
 
   els.openImageButton.addEventListener("click", () => els.imageFileInput.click());
   els.imageFileInput.addEventListener("change", (e) => loadImageFile(e.target.files && e.target.files[0]));
-  els.convertImageButton.addEventListener("click", convertLoadedImage);
   els.blankButton.addEventListener("click", () => {
     const size = chosenSize();
     state.card = PFEdit.createCard(size, size, chosenFormat());
@@ -1067,18 +1084,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
       setStatus("Clipboard copy failed; select the PF1 text and copy manually.", true);
     }
   });
-  els.savePf1Button.addEventListener("click", async () => {
-    try {
-      await saveAsBlob(
-        new Blob([els.pf1Text.value], { type: "text/plain" }),
-        sourceBaseName() + ".txt",
-        "text/plain",
-        "PF1 text",
-        ["txt"]
-      );
-    } catch (err) {
-      setStatus("Could not save PF1 text: " + (err.message || err), true);
-    }
+  els.savePf1Button.addEventListener("click", () => {
+    saveWithDialog({
+      suggestedName: sourceBaseName() + ".txt",
+      fallbackName: sourceBaseName() + ".txt",
+      typeOptions: [{ mime: "text/plain", extensions: ["txt"], label: "PF1 text" }],
+      createBlob: async () => new Blob([els.pf1Text.value], { type: "text/plain" })
+    });
   });
   els.importButton.addEventListener("click", () => {
     try {
@@ -1089,9 +1101,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = PFEdit;
   });
   els.loadTextButton.addEventListener("click", () => els.textFileInput.click());
   els.textFileInput.addEventListener("change", (e) => importFromTextFile(e.target.files && e.target.files[0]));
-  els.savePngButton.addEventListener("click", () => saveRaster("png", false));
-  els.saveJpegButton.addEventListener("click", () => saveRaster("jpeg", true));
-  els.saveWebpButton.addEventListener("click", () => saveRaster("webp", false));
+  els.saveImageButton.addEventListener("click", saveImage);
 
   document.addEventListener("dragover", (e) => {
     if (e.dataTransfer && e.dataTransfer.files.length) e.preventDefault();
