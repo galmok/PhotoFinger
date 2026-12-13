@@ -50,8 +50,10 @@ snapshot and rules needed to avoid immediate damage.
   including in binary protocol fields. Every outbound byte uses ChatThrottleLib at `BULK` priority
   with a per-peer queue name; resolve `_G.ChatThrottleLib` at send time because another add-on can
   replace the global after load.
-- Honour `AreOutgoingAddonChatMessagesRestricted()`, `ADDON_MESSAGE_LOCKDOWN`, combat lockdown and
-  internal rate limiting.
+- Honour `AreOutgoingAddonChatMessagesRestricted()`, `ADDON_MESSAGE_LOCKDOWN`, protected-frame combat
+  lockdown, and internal rate limiting. PhotoFinger's self-imposed combat refusal is a three-way
+  `combatAnswerMode` (`silent busy answer`, default `busy`), but enforced outgoing restrictions still
+  block sends.
 - Do not call `C_EncodingUtil` directly from add-on paths, including `/pf codecprobe` and
   `/pf codecvars`. Store probe strings in `_G.PhotoFingerProbe` so the user can test manually.
 - The client loads Lua 5.1. No `goto`, no integer division `//`, no bit operators, no hex escapes,
@@ -85,7 +87,7 @@ node test_pfedit.mjs
 
 Expected:
 
-- `829 passed, 0 failed`
+- `841 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 - `pfedit core checks passed`
 
@@ -94,7 +96,11 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `829 passed, 0 failed`; expected globals are correct. Protocol v3 adds a profile
+- Offline: expected `841 passed, 0 failed`; expected globals are correct. Combat answering has three
+  modes through `/pf combat silent|busy|answer` or the options dropdown: `silent` drops, `busy` answers
+  with a `combat` refusal shown as *busy: in combat*, and `answer` transfers normally. Default is
+  `busy`; enforced outgoing message restrictions and the internal limiter still stop sends. Protocol
+  v3 adds a profile
   `gid`, sends it in `Q`/`S`/`H`, stores it in saved and received entries, and answers a matching
   request with `U`/unchanged instead of a full transfer. Chat-name menu support is implemented offline
   through `MENU_UNIT_FRIEND` and `MENU_UNIT_FRIEND_OFFLINE`, but still needs an in-game check on a
@@ -134,9 +140,11 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Next move
 
-The next peer-transfer check is to install `r07-alpha` on both accounts, run `/pf policy everyone` on
-both, then request again and inspect `/pf stats`. Use `/pf policy group+guild+friends` after that to
-check mutual friend/guild/party state.
+The next peer-transfer check is to run the current build on both accounts, run `/pf policy everyone`
+on both, then request again and inspect `/pf stats`. If the responder is in combat, use `/pf combat
+answer` there, confirm the transfer still times out only when enforced outgoing restrictions/limiter
+say so, then `/pf combat busy` to restore the default busy refusal. Use `/pf policy
+group+guild+friends` after that to check mutual friend/guild/party state.
 
 The next UI checks are the import/export URL EditBox spacing and report visibility, optional received
 persistence, the Forever two-name request path, and the chat player-link menu. The self submenu,

@@ -145,6 +145,10 @@ Each of these cost a run.
   answered `unknown command`. Every persisted switch that has a command sibling needs one, and
   the suite should drive the registered handler rather than re-implement the toggle, so the
   check proves the command the user types.
+- A combat-answer mode must **not** redefine Blizzard lockdown. `combatAnswerMode` only chooses
+  whether the add-on silently drops, sends a busy refusal, or answers itself; protected-frame
+  windows still use `addon.Locked()`, and sends still refuse on `addon.OutgoingRestricted()` and
+  the limiter. Keep the mode gate in the chat path, not in protected-frame creation.
 - Focusing the chat box **closes** an open dropdown, so a probe that reads the state of
   an open menu cannot be typed while the menu is open. Arm it first with
   `C_Timer.After(n, ...)`, then open the menu and touch nothing.
@@ -288,6 +292,10 @@ Each of these cost a run.
   table. `Tools/globals.lua` loads the add-on over the shim and prints every global it adds:
   only `PhotoFingerDB` and `SLASH_PHOTOFINGER1` are legitimate, and anything else in that line is
   a bug in whichever module introduced it.
+- **A selftest that drives slash-command handlers must keep the handlers from printing into chat.**
+  Command checks are useful, but `Util.Print` inside `/pf combat` or `/pf menu` makes `/pf selftest`
+  noisy. Use the existing `ns.selfTesting` flag to suppress `Util.Print`, `Util.Printf` and
+  `Util.Errorf`, and restore the flag before the runner prints its own summary/problems.
 - **A selftest body is one function, so a name used twice in it is a redefinition.** luacheck 211
   (`unused variable 'colour'` from `local colour, index = Editor.colour()`), 421/431 (`variable
   'paintWhy' was previously defined on line 1367` for two `local painted, why` pairs, and

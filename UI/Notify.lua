@@ -91,6 +91,24 @@ function Notify.setStatus(message)
 	end
 end
 
+local REFUSAL_TEXT = {
+	busy = "busy",
+	combat = "busy: in combat",
+	dropped = "the peer dropped it",
+	locked = "outgoing messages are restricted",
+	policy = "the peer's policy refused it",
+	rate = "the peer asked for no repeat yet",
+	size = "the PhotoFinger is too large",
+	timeout = "the transfer timed out",
+	unknown = "unknown",
+	version = "version mismatch",
+}
+
+local function refusalReason(reason)
+	local key = tostring(reason or "unknown")
+	return REFUSAL_TEXT[key] or key
+end
+
 local function announce(message)
 	if Notify.notifyEnabled() then
 		ns.Util.Print(message)
@@ -113,7 +131,7 @@ ns.addon.Subscribe("PhotoFingerUnchanged", function(_, sender)
 end)
 
 ns.addon.Subscribe("PhotoFingerRefused", function(_, sender, reason)
-	local line = string.format("PhotoFinger from %s failed: %s.", tostring(sender), tostring(reason or "unknown"))
+	local line = string.format("PhotoFinger from %s failed: %s.", tostring(sender), refusalReason(reason))
 	announce(line)
 	Notify.toast(line)
 	Notify.setStatus(line)

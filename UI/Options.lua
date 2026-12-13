@@ -17,6 +17,25 @@ ns.Options = Options
 -- the wording matters: PhotoFinger answers requests, so the policy is about who may ask and
 -- be answered, never about who may push one at you - an unsolicited push is dropped whatever
 -- this is set to
+local COMBAT_TEXT = {
+	silent = {
+		"Do not answer while in combat",
+		"While you are in combat, PhotoFinger drops PhotoFinger requests without answering. "
+		.. "Transfers already in flight stop, and new requests queue until you leave combat.",
+	},
+	busy = {
+		"Answer with busy while in combat",
+		"While you are in combat, PhotoFinger answers requests with a busy refusal. It does not "
+		.. "send a full PhotoFinger until you leave combat or choose the answer mode. This is the "
+		.. "default.",
+	},
+	answer = {
+		"Answer while in combat",
+		"While you are in combat, PhotoFinger can answer normally and send transfers. Client "
+		.. "restrictions and PhotoFinger's internal limiter still apply.",
+	},
+}
+
 local POLICY_TEXT = {
 	["group+guild+friends"] = {
 		"Group, guild and friends",
@@ -118,6 +137,29 @@ local function policyChoices()
 	return container:GetData()
 end
 
+local function combatIndexOf(value)
+	for index, known in ipairs(ns.Comm.COMBAT_MODES) do
+		if known == value then
+			return index
+		end
+	end
+	return nil
+end
+
+local function combatChoice()
+	return combatIndexOf(ns.Comm.combatAnswerMode())
+		or combatIndexOf(ns.Comm.COMBAT_MODE_DEFAULT)
+end
+
+local function combatChoices()
+	local container = Settings.CreateControlTextContainer()
+	for index, value in ipairs(ns.Comm.COMBAT_MODES) do
+		local text = COMBAT_TEXT[value] or { value, value }
+		container:Add(index, text[1])
+	end
+	return container:GetData()
+end
+
 -- the client returns a Setting object whose fields we do not know, so everything the
 -- checks need is recorded here rather than read back from that object
 local function checkbox(name, label, tip, getter, setter)
@@ -214,6 +256,19 @@ function Options.register()
 			ns.Store.setSetting("persistReceived", value and true or false)
 		end)
 
+	dropdown(PREFIX .. "Combat", "Answering while you are in combat",
+		"Choose whether combat silently drops requests, answers only with a busy refusal, or "
+		.. "answers normally. Client restrictions and PhotoFinger's internal limiter still apply.",
+		combatChoices,
+		combatChoice,
+		function(value)
+			local index = tonumber(value)
+			local wanted = index and ns.Comm.COMBAT_MODES[math.floor(index)]
+			if wanted then
+				ns.Comm.setCombatAnswerMode(wanted)
+			end
+		end)
+
 	dropdown(PREFIX .. "Policy", "Who may ask for your PhotoFinger",
 		"PhotoFinger only ever answers a request, so this chooses whose requests are "
 		.. "answered; nobody can send you one unprompted.",
@@ -252,6 +307,7 @@ function Options.selfTest(check)
 	local savedNotify = settings.notify
 	local savedAutoOpen = settings.autoOpenViewer
 	local savedPersist = settings.persistReceived
+	local savedCombat = settings.combatAnswerMode
 
 	check("options/the panel registered once",
 		Options.registered() == true and Options.register() == false, "not registered")
@@ -259,8 +315,8 @@ function Options.selfTest(check)
 		Options.handedOver() == true, "RegisterAddOnCategory never ran")
 
 	local list = Options.controls()
-	-- six checkboxes and one policy dropdown: the policy is one control, not one per value
-	check("options/every setting has a control", #list == 7, #list)
+	-- six checkboxes and two dropdowns: combat and responder policy are each one control
+	check("options/every setting has a control", #list == 8, #list)
 
 	local function control(name)
 		for i = 1, #list do
@@ -345,6 +401,21 @@ function Options.selfTest(check)
 	check("options/the persistence checkbox writes the setting",
 		ns.Store.setting("persistReceived", true) == false, "still on")
 
+	local combat = control(PREFIX .. "Combat")
+	check("options/the combat mode is one dropdown",
+		combat ~= nil and type(combat.choices) == "function", "no dropdown")
+
+	local combatChoicesList = combat.choices()
+	check("options/the combat dropdown offers every mode",
+		#combatChoicesList == #ns.Comm.COMBAT_MODES, #combatChoicesList)
+
+	ns.Comm.setCombatAnswerMode("silent")
+	check("options/the combat dropdown reads silent", combat.getter() == 1, combat.getter())
+	combat.setter(3)
+	check("options/choosing a combat mode writes it",
+		ns.Store.setting("combatAnswerMode", "unset") == "answer",
+		tostring(ns.Store.setting("combatAnswerMode", "unset")))
+
 	-- one control for the policy, not one per value: five proxy checkboxes cannot be a
 	-- radio group, because the settings panel never refreshes the siblings
 	local policy = control(PREFIX .. "Policy")
@@ -409,6 +480,7 @@ function Options.selfTest(check)
 	ns.Store.setSetting("notify", savedNotify)
 	ns.Store.setSetting("autoOpenViewer", savedAutoOpen)
 	ns.Store.setSetting("persistReceived", savedPersist)
+	ns.Store.setSetting("combatAnswerMode", savedCombat)
 end
 
 ns.RegisterTests("options", Options.selfTest)

@@ -326,7 +326,8 @@ decision, not an implementation detail:
 4. **Options panel** via `Settings.RegisterAddOnCategory` plus one of the two category
    registrations: `Settings.RegisterCanvasLayoutCategory` (own frame, more control) or
    `Settings.RegisterVerticalLayoutCategory` (Blizzard lays it out). Register the category
-   only once. It owns the responder policy, the `advanced` toggle and the `menu` toggle.
+   only once. It owns the responder policy and combat-answer dropdowns plus the `advanced`, `menu`,
+notification, Viewer auto-open and received-persistence checkboxes.
    SetRoleButtons shows the vertical route working with `Settings.RegisterProxySetting(category, name, type, label, default, getter, setter)`,
    `Settings.CreateCheckbox(category, setting, tooltip)`, `Settings.CreateSliderOptions`
    and `Settings.CreateSlider`; that addon's TOC is Classic Era, so it was confirmed on

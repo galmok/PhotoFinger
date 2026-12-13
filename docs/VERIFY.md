@@ -17,7 +17,7 @@ Offline, from `Tools/`:
     awk -f duplocal.awk ../UI/Editor.lua | sort
     node test_pfedit.mjs
 
-Expected offline results are `829 passed, 0 failed`,
+Expected offline results are `841 passed, 0 failed`,
 `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`, and `pfedit core checks passed`. The Node check
 uses `Tools/print_pf1.lua` to produce a Lua-generated PF1 block and checks that the browser page's
 PF1 core parses, re-serializes and quantizes it correctly.
@@ -73,8 +73,9 @@ Browser: `/pf browse`, then select a row, `View`, `Copy`, `Re-request` and `Dele
 scrollbar once more than `VISIBLE_ROWS` entries exist. `Copy` was **confirmed in game**: it copies
 the selected received PhotoFinger as your own, prints a refusal when the result is already the same,
 and leaves the list intact. The selftest should be quiet:
-it suppresses Notify during suites, opens any windows it needs and closes them again, and deliberately
-leaves nothing on screen - use `/pf view me` and
+it suppresses Notify and `Util.Print`/`Util.Printf`/`Util.Errorf` chatter from handlers it runs, opens
+any windows it needs and closes them again, and deliberately leaves nothing on screen - use
+`/pf view me` and
 `/pf browse` to look at them. For the menu: right-click another player and expect a
 divider plus direct items: *Request PhotoFinger*, then *View PhotoFinger* once something is stored for
 that name and *Forget PhotoFinger* in advanced mode; right-click a player
@@ -93,12 +94,16 @@ development mode to test the hook at all: `/pf advanced` and then a **friendly**
 tooltip shows `PhotoFinger: nothing stored  [unit]`, while a creature, a pet and a hostile
 player must stay clean. If even that is absent, `/pf tooltip` prints the route the client
 allowed, the refusal and whether `TooltipDataProcessor` is there. For the options
-panel: Game Options, AddOns category **PhotoFinger** - expect the three checkboxes
-(menu items, development mode, tooltip line) and **one** policy dropdown labelled **"Who may
-ask for your PhotoFinger"** listing the five policies with exactly one selected; changing the
-selection moves it, survives a `/reload`, and `/pf policy` reports the same value the dropdown
-shows. Uncheck the tooltip checkbox and the tooltip line must disappear from the next tooltip
+panel: Game Options, AddOns category **PhotoFinger** - expect the current checkbox set
+(menu items, development mode, tooltip line, notifications, auto-open Viewer, and keep received),
+**one** combat dropdown labelled **"Answering while you are in combat"** with exactly one selected, and
+**one** policy dropdown labelled **"Who may ask for your PhotoFinger"** listing the five policies with
+exactly one selected; changing either selection moves it, survives a `/reload`, and `/pf policy` or
+`/pf combat` reports the same value the dropdown shows. Uncheck the tooltip checkbox and the tooltip line must disappear from the next tooltip
 without a `/reload`. `/pf menu` must toggle the right-click items off and back on from chat.
+For combat answering: `/pf combat` reports the current mode, `/pf combat answer` allows normal
+transfers while in combat, `/pf combat busy` restores the default busy refusal, and
+`/pf combat silent` drops requests without answering.
 For inspect: open the inspect window on **another player** and expect one small button marked
 **`PF`** under the window's close button, inset from the window edge and clear of the window's
 own text; hovering it names the action the click would take - *Request PhotoFinger* when nothing

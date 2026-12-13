@@ -42,7 +42,9 @@ scope creep and another download gate).
   locally; keep a token bucket as a can't-happen safety net: 10 burst, 1 msg/s in instances,
   and 4 msg/s outside where the documented whisper exemption applies.
 - Honour `AreOutgoingAddonChatMessagesRestricted()` and `ADDON_MESSAGE_LOCKDOWN` with
-  backoff and a friendly message.
+  backoff and a friendly message. PhotoFinger's own combat answer mode is three-way
+  (`combatAnswerMode`: `silent busy answer`, default `busy`), but it must not become a bypass of those
+  enforced restrictions.
 - The client has no pixel readback (`GetTexel` is gone), and image files cannot be read from
   Lua at all. **No preset cards are shipped**, so there is no build-time conversion step; the
   user's own artwork arrives as PF1 text. Drop `image.jpg` and do not add `tools/pfconv.py`.
@@ -243,9 +245,9 @@ program can hold a complete PhotoFinger backup.
   Browser refreshes when it hears that and it is open, so a finished transfer appears
   without reopening the window. `UI/Notify.lua` also announces receives, refusals,
   timeouts and unchanged answers. `UI/Options.lua` controls chat/toast notifications
-  (`notify`), auto-opening the Viewer (`autoOpenViewer`), and received persistence
-  (`persistReceived`); auto-open defaults on, persistence defaults off, and auto-open skips
-  combat.
+  (`notify`), auto-opening the Viewer (`autoOpenViewer`), received persistence
+  (`persistReceived`), and combat answering mode (`combatAnswerMode`); auto-open defaults on,
+  persistence defaults off, combat answering defaults to `busy`, and auto-open still skips combat.
 - Selection is held as `selectedKey`, the entry's own `key`, not a name: entries carry
   `key` precisely so a delete/purge or a rename cannot leave the UI pointing at the wrong
   person. `refresh` drops a selection whose entry is gone **before** painting, or a
@@ -354,8 +356,9 @@ program can hold a complete PhotoFinger backup.
 1. **done** - `Image` (packing, validation, median cut) and `Store` (profile, migration,
    memory-only received cache), `/pf profile`, `/pf testcard`, `/pf purge`. Selftest is
    now a suite registry: 143 checks offline, 0 failed.
-2. **done offline** - `Comm` v3, combat gate, `/pf inject` with nine scenarios
-   (`round plan unchanged corrupt truncated oversize unsolicited locked limiter`), `/pf stats`,
+2. **done offline** - `Comm` v3, combat answer gate, `/pf inject` with eleven scenarios
+   (`round plan unchanged corrupt truncated oversize unsolicited locked combatbusy combatanswer
+    limiter`), `/pf stats`,
    `/pf policy`, `/pf request`, `/pf plan`, `/pf who`.
 3. `UI/Viewer` texture pool with horizontal run-length rendering, integer zoom (no
    shared `PIXEL_SIZE` mutation); `UI/Browser` scroll list with view / re-request /

@@ -111,6 +111,10 @@ local function outgoingRestricted()
 	return check() and true or false
 end
 
+function addon.OutgoingRestricted()
+	return outgoingRestricted()
+end
+
 function addon.Locked()
 	return inCombat or outgoingRestricted()
 end

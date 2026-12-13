@@ -111,6 +111,53 @@ end
 
 Comm.transport = defaultTransport
 
+Comm.COMBAT_MODES = { "silent", "busy", "answer" }
+Comm.COMBAT_MODE_DEFAULT = "busy"
+
+local function combatMode()
+	local value = Comm.COMBAT_MODE_DEFAULT
+	if ns.Store ~= nil and ns.Store.setting ~= nil then
+		value = ns.Store.setting("combatAnswerMode", Comm.COMBAT_MODE_DEFAULT) or value
+	end
+	for _, known in ipairs(Comm.COMBAT_MODES) do
+		if known == value then
+			return value
+		end
+	end
+	return Comm.COMBAT_MODE_DEFAULT
+end
+
+function Comm.combatAnswerMode()
+	return combatMode()
+end
+
+function Comm.setCombatAnswerMode(mode)
+	for _, known in ipairs(Comm.COMBAT_MODES) do
+		if known == mode then
+			ns.Store.setSetting("combatAnswerMode", mode)
+			if mode == "answer" then
+				Comm.flushQueued()
+			end
+			return true
+		end
+	end
+	return false
+end
+
+local function sendRestricted()
+	if ns.addon.OutgoingRestricted() then
+		return true
+	end
+	return ns.addon.InCombat() and combatMode() == "silent"
+end
+
+local function requestRestricted()
+	if ns.addon.OutgoingRestricted() then
+		return true
+	end
+	return ns.addon.InCombat() and combatMode() ~= "answer"
+end
+
 local function emit(target, message, logged)
 	if type(message) ~= "string" or message == "" then
 		return false, "no frame to send"
@@ -121,8 +168,11 @@ local function emit(target, message, logged)
 	if ns.Util.ContainsByte(message, 0) then
 		return false, "frame contains NUL"
 	end
-	if ns.addon.Locked() then
+	if ns.addon.OutgoingRestricted() then
 		return false, "outgoing addon messages are restricted"
+	end
+	if sendRestricted() then
+		return false, "combat answer mode is silent"
 	end
 	if not limiterAllows() then
 		return false, "internal limiter"
@@ -538,11 +588,11 @@ local function onQuery(sender, fields)
 	end
 	lastReply[key] = now
 
-	if ns.addon.InCombat() then
-		return refuse(sender, id, "combat")
-	end
-	if ns.addon.Locked() then
+	if sendRestricted() then
 		return refuse(sender, id, "locked")
+	end
+	if ns.addon.InCombat() and combatMode() == "busy" then
+		return refuse(sender, id, "combat")
 	end
 
 	if fields.gid ~= nil and not validGid(fields.gid) then
@@ -925,7 +975,7 @@ function Comm.receive(sender, message)
 		Comm.stats.malformed = Comm.stats.malformed + 1
 		return
 	end
-	if ns.addon.Locked() then
+	if sendRestricted() then
 		Comm.stats.dropped = Comm.stats.dropped + 1
 		return
 	end
@@ -954,7 +1004,7 @@ function Comm.request(name, planOnly)
 	if type(name) ~= "string" or name == "" then
 		return nil, "no target"
 	end
-	if ns.addon.Locked() then
+	if requestRestricted() then
 		queuedRequests[#queuedRequests + 1] = { name = name, planOnly = planOnly }
 		return nil, "queued"
 	end
@@ -1013,7 +1063,7 @@ function Comm.pending()
 end
 
 ns.addon.OnLockdown(function(reason)
-	if reason == "combat-start" then
+	if reason == "combat-start" and combatMode() ~= "answer" then
 		Comm.abortAll("combat")
 	elseif reason == "combat-end" then
 		Comm.flushQueued()
@@ -1102,6 +1152,35 @@ ns.RegisterCommand("stats", "show the transfer counters", function()
 	end
 end, true)
 
+local function combatModeWord(word)
+	if word == "silent" or word == "drop" or word == "off" or word == "no" or word == "false" then
+		return "silent"
+	elseif word == "busy" or word == "maybe" or word == "refuse" then
+		return "busy"
+	elseif word == "answer" or word == "allow" or word == "on" or word == "yes" or word == "true" then
+		return "answer"
+	end
+	return nil
+end
+
+ns.RegisterCommand("combat", "combat answer mode: " .. table.concat(Comm.COMBAT_MODES, " "), function(input)
+	local word = (input or ""):lower()
+	if word == "" then
+		ns.Util.Printf("combat answer mode: %s (%s).",
+			Comm.combatAnswerMode(), table.concat(Comm.COMBAT_MODES, " "))
+		return
+	end
+
+	local mode = combatModeWord(word)
+	if not mode then
+		ns.Util.Errorf("usage: /pf combat %s", table.concat(Comm.COMBAT_MODES, "|"))
+		return
+	end
+
+	Comm.setCombatAnswerMode(mode)
+	ns.Util.Printf("combat answer mode is now %s.", mode)
+end)
+
 ns.RegisterCommand("policy", "show or set who may ask: " .. table.concat(Comm.POLICIES, " "), function(input)
 	local choices = {}
 	for _, value in ipairs(Comm.POLICIES) do
@@ -1124,7 +1203,10 @@ end)
 local SIM_PEER = "Injectpeer"
 local SIM_ID = "inject01"
 
-Comm.scenarios = { "round", "plan", "unchanged", "corrupt", "truncated", "oversize", "unsolicited", "locked", "limiter" }
+Comm.scenarios = {
+	"round", "plan", "unchanged", "corrupt", "truncated", "oversize",
+	"unsolicited", "locked", "combatbusy", "combatanswer", "limiter",
+}
 
 local function freshStats()
 	return {
@@ -1172,10 +1254,13 @@ local function runScenario(scenario, profile)
 	ns.Store.received[lower(SIM_PEER)] = nil
 
 	if scenario == "locked" then
+		local savedSetting = ns.Store.setting("combatAnswerMode", Comm.COMBAT_MODE_DEFAULT)
+		ns.Store.setSetting("combatAnswerMode", "silent")
 		local before = #simSent
 		ns.addon.Dispatch("PLAYER_REGEN_DISABLED")
 		Comm.receive(SIM_PEER, control("Q", { "t=" .. SIM_ID, "c=" .. Comm.capability }))
 		ns.addon.Dispatch("PLAYER_REGEN_ENABLED")
+		ns.Store.setSetting("combatAnswerMode", savedSetting)
 		if #simSent > before then
 			return "frames went out while outgoing messages were restricted"
 		end
@@ -1183,6 +1268,41 @@ local function runScenario(scenario, profile)
 			return "the inbound frame was not dropped"
 		end
 		return true
+	end
+
+	if scenario == "combatbusy" or scenario == "combatanswer" then
+		local savedSetting = ns.Store.setting("combatAnswerMode", Comm.COMBAT_MODE_DEFAULT)
+		ns.Store.setSetting("combatAnswerMode", scenario == "combatbusy" and "busy" or "answer")
+		ns.addon.Dispatch("PLAYER_REGEN_DISABLED")
+
+		local result
+		if scenario == "combatanswer" then
+			local ok, inner = pcall(runScenario, "round", profile)
+			if not ok then
+				result = "the combat answer scenario raised: " .. tostring(inner)
+			else
+				result = inner
+			end
+		else
+			local frames, err = capture(SIM_PEER, { "t=" .. SIM_ID, "c=" .. Comm.capability })
+			if not frames then
+				result = tostring(err)
+			elseif #frames ~= 1 then
+				result = "busy mode sent " .. #frames .. " frames, expected one busy refusal"
+			else
+				local opcode, fields = parseFrame(frames[1])
+				responses[SIM_ID] = nil
+				if opcode ~= "N" or fields.r ~= "combat" then
+					result = "busy mode did not send N r=combat"
+				else
+					result = true
+				end
+			end
+		end
+
+		ns.addon.Dispatch("PLAYER_REGEN_ENABLED")
+		ns.Store.setSetting("combatAnswerMode", savedSetting)
+		return result
 	end
 
 	if scenario == "limiter" then
@@ -1648,6 +1768,25 @@ function Comm.selfTest(check)
 	check("comm/friend policy does not match strangers",
 		Comm.isFriend("Someone", retail) == false, "stranger accepted")
 	_G.C_FriendList = savedFriendList
+
+	local combatCommand = ns.Commands.combat
+	check("comm/the /pf combat command is registered",
+		type(combatCommand) == "table" and type(combatCommand.handler) == "function",
+		"missing")
+	check("comm/the /pf combat command is not hidden behind advanced mode",
+		combatCommand ~= nil and combatCommand.advanced == false, "it is development only")
+	if combatCommand and combatCommand.handler then
+		local savedCombatMode = ns.Store.setting("combatAnswerMode", Comm.COMBAT_MODE_DEFAULT)
+		combatCommand.handler("answer")
+		check("comm/the /pf combat command can choose answer",
+			ns.Store.setting("combatAnswerMode", "") == "answer",
+			tostring(ns.Store.setting("combatAnswerMode", "")))
+		combatCommand.handler("busy")
+		check("comm/the /pf combat command can choose busy",
+			ns.Store.setting("combatAnswerMode", "") == "busy",
+			tostring(ns.Store.setting("combatAnswerMode", "")))
+		ns.Store.setSetting("combatAnswerMode", savedCombatMode)
+	end
 
 	for _, scenario in ipairs(Comm.scenarios) do
 		local ok, detail = Comm.simulate(scenario)

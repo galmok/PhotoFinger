@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## r08-alpha
 
 PhotoFinger now has a GitHub Pages site for the browser converter at
 `https://galmok.github.io/PhotoFinger/`. The PF1 import and export report windows show that URL in a
@@ -9,6 +9,14 @@ template or script on older clients cannot half-build the import window. The imp
 on the window frame and anchored through the inset, matching the working report window, and the import
 window's top spacing is tightened. The converter URL now shows only in export/import surfaces; the
 normal selftest report hides it. Offline checks are now `829 passed, 0 failed`.
+
+Combat answering is now a three-way setting: `/pf combat silent|busy|answer`, mirrored by a settings
+dropdown. `silent` drops requests while in combat, `busy` answers with a `combat` refusal shown as
+*busy: in combat*, and `answer` lets PhotoFinger transfer normally. The default is `busy`. This only
+changes PhotoFinger's own refusal behavior; enforced outgoing message restrictions and the internal
+limiter still stop sends. The offline protocol harness has `combatbusy` and `combatanswer` scenarios.
+The selftest now suppresses normal `Util` chat output while test suites run, so slash-command checks do
+not leave test messages in the chat log. Offline checks are now `841 passed, 0 failed`.
 
 `Tools/pfedit.html` now has the first standalone converter page: load, drag or paste an image,
 convert it to PhotoFinger's PF1 text, copy/save/import PF1, and save the current card as

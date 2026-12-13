@@ -6,6 +6,9 @@ ns.Util = Util
 local PREFIX = "|cff3399ffPhotoFinger|r "
 
 function Util.Print(...)
+	if ns.selfTesting then
+		return
+	end
 	local parts = {}
 	for i = 1, select("#", ...) do
 		parts[i] = tostring((select(i, ...)))
@@ -14,10 +17,16 @@ function Util.Print(...)
 end
 
 function Util.Printf(fmt, ...)
+	if ns.selfTesting then
+		return
+	end
 	DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. string.format(fmt, ...))
 end
 
 function Util.Errorf(fmt, ...)
+	if ns.selfTesting then
+		return
+	end
 	DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. "|cffff4422" .. string.format(fmt, ...) .. "|r")
 end
 

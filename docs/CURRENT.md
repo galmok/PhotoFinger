@@ -27,18 +27,22 @@ font and vertical placement fixes. GUID generation now guards missing random-see
 Forever selftest raised on `math.randomseed`. Received PhotoFingers can now optionally persist in
 SavedVariables (`persistReceived`, default off), and the Browser action is a selected `Delete` rather
 than a `Purge`. The selftest sets `ns.selfTesting`, which keeps Notify from printing or auto-opening
-windows during checks. `Tools/pfedit.html` now converts common image files to/from PF1 text,
+windows during checks and suppresses `Util.Print`, `Util.Printf` and `Util.Errorf` chatter from
+commands exercised by tests; the final selftest line still prints after the flag is restored. PhotoFinger's self-imposed combat answer behavior is a three-way
+`combatAnswerMode` setting (`/pf combat silent|busy|answer`, or the options dropdown, default `busy`):
+`silent` drops, `busy` sends a `combat` refusal shown as *busy: in combat*, and `answer` transfers
+normally; enforced outgoing message restrictions and the internal limiter still refuse sends. `Tools/pfedit.html` now converts common image files to/from PF1 text,
 uses 16/32/64 sizes and the add-on's **Description** wording, and can save PNG/JPEG/WebP through
 one save dialog when the browser supports it. The PF1 text buttons are **Copy PF1**, **Save PF1**,
 **Read PF1**, and **Load PF1**; reading or loading PF1 clears any stale image filename used by
 **Save image...**. `Tools/pfedit.html` is also published through GitHub Pages from `site/index.html`,
 `site/.nojekyll`, and `Tools/pfedit.html` at `https://galmok.github.io/PhotoFinger/`. The PF1 import
-import window and export report window show that root URL in a click-to-highlight EditBox; the normal
+window and export report window show that root URL in a click-to-highlight EditBox; the normal
 selftest report hides it. The URL EditBox
 uses `Util.createURLBox`, which guards optional templates, methods and scripts so older clients cannot
 half-build the import window. The import URL helper creates children on the import frame and anchors to
 the selected frame inset, so it uses the same visible parent as the import scroll frame. Offline:
-`829 passed, 0 failed`.
+`841 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
@@ -938,12 +942,13 @@ it reads `ns.Viewer.POOL_CAP` and renders through `ns.Viewer.runs`.
 
 Slash commands: `help` `version` `selftest [report|copy]` `report` `profile`
 `testcard [size] [pal8|pal4|truecolor]` `purge` `copy <name> [image|text|all]` `who`
-`stats` `policy [value] [name]` `request <name>` `plan <name>`
+`stats` `policy [value] [name]` `combat [silent|busy|answer]` `request <name>` `plan <name>`
 `inject <scenario> [keep]` `view [name|me]` `zoom [n]` `next` `prev` `browse [name]`
 `menu [on|off]` `tooltip [on|off]` `inspect` `edit [new] [16|32|64]` `import` `export` `codecprobe` `codecvars`
 `advanced`. Of these, `inject`, `stats`, `testcard`, `tooltip`, `inspect`, `editor`, `import`, `export`, `codecprobe`,
-`codecvars` and `report` are marked development only and are hidden until `advanced` is on. `policy`, `menu` and `advanced` all take a bare call: `policy` prints,
-`menu` and `advanced` toggle.
+`codecvars` and `report` are marked development only and are hidden until `advanced` is on. `policy`, `menu`, `combat` and `advanced` all take a bare call:
+`policy` and `combat` print the current value, `menu` and `advanced` toggle, and `combat
+silent|busy|answer` sets the combat answer mode.
 
 Test suites register themselves with `ns.RegisterTests(name, fn)`; `fn` receives a
 `check(label, ok, detail)` callback and the runner totals the result. Suites: core, report,
