@@ -20,10 +20,12 @@ self menus use a `PhotoFinger` submenu with *View my PhotoFinger*, *Edit my Phot
 PhotoFingers*; target menus need an in-game action check. Protocol v3 adds a saved profile
 `gid`, sends that `gid` with responses, and
 lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Friends policy
-lookup now scans friend entries, lower-cases name forms, accepts split friend fields, Battle.net game
-account names and legacy global friend functions with a bounded Battle.net scan, and exposes the
+lookup now scans friend entries, lower-cases name forms, accepts split friend fields, Battle.net account
+names, BattleTags, game-account names and legacy global friend functions with a bounded Battle.net scan,
+and exposes the
 development-only
-`/pf friendcheck <name>` command plus an advanced-mode sender line when a request is policy-refused. `UI/Notify.lua` announces
+`/pf friendcheck <name>` command plus an advanced-mode sender line when a request is policy-refused. The
+current friend-test build is `r10-alpha`. `UI/Notify.lua` announces
 received/failed transfers, refreshes open Browser/Viewer status lines, and auto-opens the Viewer outside
 combat by default. The visible toast has a dialog/tooltip backdrop and was confirmed in game after the
 font and vertical placement fixes. GUID generation now guards missing random-seed functions after the
@@ -51,10 +53,12 @@ QOI was evaluated offline against the current palette + LibCompress + base64 pat
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,
 palette quantization, compression and base64 than QOI RGBA + base64, and QOI + compression was also
 larger in the checked samples. Do not replace PF1 with QOI unless the image model changes toward
-truecolor without palette quantization. Next in-game: confirm the editor status line's new wire-message
-count. Then continue the editor visual checklist: color ladder, picker session, description caret/paste
-behavior, then the two-account peer transfer. Do not chase monospaced import font rendering unless the
-user wants visual PF1 alignment.
+truecolor without palette quantization. The next in-game move is the `r10-alpha` peer transfer: both
+accounts should run the tagged build, the responder should run `/pf friendcheck <RequesterName>` under
+`/pf policy friends` and require `friend=true allowed=true`, then the requester requests and both sides
+check `/pf stats`. Continue the editor visual checklist afterward: wire-cost line, color ladder, picker
+session, description caret/paste behavior, and re-request `unchanged`. Do not chase monospaced import
+font rendering unless the user wants visual PF1 alignment.
 
 ## Status
 
@@ -798,11 +802,13 @@ user wants visual PF1 alignment.
 - **CurseForge project exists as a preview.** Project id is `1839761`, and the TOC now
   carries `## X-Curse-Project-ID: 1839761`. Automatic CurseForge packaging should remain
   off on the project page; the GitHub Action is the packager. The full packager path is
-  proven, and `r01-alpha`, `r02-alpha`, protocol v3 `r03-alpha`, friends-policy fix `r04-alpha`,
-   prefix-budget fix `r05-alpha`, transfer notifications `r06-alpha` and selftest/menu/persistence
-   `r07-alpha`, and GitHub Pages/converter/combat answer `r08-alpha` have been deployed to the
-   CurseForge preview project with `CF_API_TOKEN` set as a
-   GitHub Actions secret.
+   proven, and `r01-alpha`, `r02-alpha`, protocol v3 `r03-alpha`, friends-policy fix `r04-alpha`,
+    prefix-budget fix `r05-alpha`, transfer notifications `r06-alpha` and selftest/menu/persistence
+    `r07-alpha`, GitHub Pages/converter/combat answer `r08-alpha`, Battle.net friends-policy matching
+    `r09-alpha` (package succeeded but Luacheck failed), and clean friend-policy build `r10-alpha` have
+    been deployed to the
+    CurseForge preview project with `CF_API_TOKEN` set as a
+    GitHub Actions secret.
 - **Phase L (LibCompress) is done and released**: r88, CurseForge project 14273, 943
   in-game checks passed. It delivers everything this addon needs:
   `CompressDeflate/Zlib/Gzip`, `sub`/`rle` prefilters, `fcs32String`/`fcs32Hex`,

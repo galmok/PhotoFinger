@@ -96,7 +96,9 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `848 passed, 0 failed`; expected globals are correct. Combat answering has three
+- Offline: expected `848 passed, 0 failed`; expected globals are correct. `r10-alpha` is the current
+  friend-test build; it broadens friends-policy matching through Battle.net account names, BattleTags and
+  game-account names. Combat answering has three
   modes through `/pf combat silent|busy|answer` or the options dropdown: `silent` drops, `busy` answers
   with a `combat` refusal shown as *busy: in combat*, and `answer` transfers normally. Default is
   `busy`; enforced outgoing message restrictions and the internal limiter still stop sends. Protocol
@@ -129,8 +131,9 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 - Still unverified by a real two-account peer: conditional *View PhotoFinger* / *Forget PhotoFinger*
   menu items, the stored-card tooltip line, inspect *View PhotoFinger*, and a full request transfer.
   The first real request did reach the peer add-on and was refused by `policy`; `/pf policy everyone`
-  made the basic peer path work. `r04-alpha` broadens friend-list matching, and `r05-alpha` tightens
-  sending against the prefix budget.
+  made the basic peer path work. `r04-alpha` broadens friend-list matching, `r05-alpha` tightens
+  sending against the prefix budget, and `r10-alpha` broadens friend matching through Battle.net account
+  names, BattleTags and game-account names.
 - Editor: the window has been seen and several paths work in game, but later rounds such as picker
   sessions, ladder details, description caret/paste behavior, and import/editor interaction still
   depend on the detailed notes in `docs/CURRENT.md`. The status line now shows wire message count;
@@ -140,10 +143,13 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Next move
 
-The next peer-transfer check is to run the current build on both accounts, run `/pf policy everyone`
-on both, then request again and inspect `/pf stats`. If the responder is in combat, use `/pf combat
-answer` there, confirm the transfer still times out only when enforced outgoing restrictions/limiter
-say so, then `/pf combat busy` to restore the default busy refusal. Use `/pf policy
+The next peer-transfer check is to run `r10-alpha` on both accounts, run `/pf policy everyone`
+on both, then request again and inspect `/pf stats`. For friend-policy testing, set the responder to
+`/pf policy friends`, run `/pf friendcheck <RequesterName>` there, and require `friend=true` and
+`allowed=true` before requesting. If it still refuses, run `/pf advanced` on the responder and compare
+the `policy refused a request from <sender>` line with the `friendcheck` target. If the responder is in
+combat, use `/pf combat answer` there, confirm the transfer still times out only when enforced outgoing
+restrictions/limiter say so, then `/pf combat busy` to restore the default busy refusal. Use `/pf policy
 group+guild+friends` after that to check mutual friend/guild/party state.
 
 The next UI checks are the import/export URL EditBox spacing and report visibility, optional received
