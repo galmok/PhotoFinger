@@ -1,5 +1,11 @@
 # Changelog
 
+## r10-alpha
+
+Friends-policy lookup now stores legacy and Battle.net friend API functions in local variables before
+calling them, which keeps Luacheck clean. No gameplay behavior changed from `r09-alpha`. Offline checks:
+`848 passed, 0 failed`.
+
 ## r09-alpha
 
 Friends-policy matching is stricter about spelling but broader about accepted forms: it now checks

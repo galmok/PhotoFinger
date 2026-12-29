@@ -494,9 +494,10 @@ function Comm.isFriend(name, api)
 
 	-- Older client surfaces still expose `GetFriendInfo` as a global, and some friend
 	-- entries only become visible through the global friend functions in a probe.
-	if _G.GetFriendInfo then
+	local legacyGetFriendInfo = _G.GetFriendInfo
+	if type(legacyGetFriendInfo) == "function" then
 		for _, candidate in ipairs(candidates) do
-			local ok, info = pcall(GetFriendInfo, candidate)
+			local ok, info = pcall(legacyGetFriendInfo, candidate)
 			if ok and info then
 				return true
 			end
@@ -529,11 +530,13 @@ function Comm.isFriend(name, api)
 		end
 	end
 
-	if _G.GetNumFriends and _G.GetFriendInfoByIndex then
-		local count = checkedCount(GetNumFriends)
+	local legacyCount = _G.GetNumFriends
+	local legacyFriendInfo = _G.GetFriendInfoByIndex
+	if type(legacyCount) == "function" and type(legacyFriendInfo) == "function" then
+		local count = checkedCount(legacyCount)
 		if count then
 			for i = 1, count do
-				local ok, info = pcall(GetFriendInfoByIndex, i)
+				local ok, info = pcall(legacyFriendInfo, i)
 				if ok and formsMatch(candidates, friendInfoForms(info, api)) then
 					return true
 				end
@@ -545,9 +548,10 @@ function Comm.isFriend(name, api)
 	-- client and friend-list state, so scan the game-client names of Battle.net friends
 	-- too. Some clients have `GetFriendAccountInfo` without a count function, so scan a
 	-- bounded list when necessary.
-	if _G.C_BattleNet and C_BattleNet.GetFriendAccountInfo then
-		local func = C_BattleNet.GetFriendAccountInfo
-		local count = tonumber(checkedCount(C_BattleNet.GetFriendNumAccounts))
+	local battleNet = _G.C_BattleNet
+	if battleNet and type(battleNet.GetFriendAccountInfo) == "function" then
+		local func = battleNet.GetFriendAccountInfo
+		local count = tonumber(checkedCount(battleNet.GetFriendNumAccounts))
 		local limit = count or BNET_SCAN_LIMIT
 		if limit > BNET_SCAN_LIMIT then
 			limit = BNET_SCAN_LIMIT
