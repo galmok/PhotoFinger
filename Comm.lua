@@ -309,25 +309,171 @@ local function addUnique(list, seen, value)
 	list[#list + 1] = value
 end
 
-local function nameCandidates(name, api)
+local function addNameForm(list, seen, value)
+	if type(value) ~= "string" or value == "" then
+		return
+	end
+	addUnique(list, seen, value)
+	addUnique(list, seen, lower(value))
+end
+
+local function addFullNameForm(list, seen, value, api)
+	addNameForm(list, seen, value)
+	addNameForm(list, seen, ns.Util.playerTarget(value, api))
+	addNameForm(list, seen, ns.Util.playerLookup(value, api))
+end
+
+local function nameForms(name, api)
 	local list, seen = {}, {}
-	addUnique(list, seen, name)
-	addUnique(list, seen, ns.Util.playerTarget(name, api))
-	addUnique(list, seen, ns.Util.playerLookup(name, api))
+	addFullNameForm(list, seen, name, api)
 	return list
 end
 
-local function lowerName(name)
-	return tostring(name):lower()
+local function friendInfoForms(info, api)
+	local list, seen = {}, {}
+	if type(info) == "string" then
+		addFullNameForm(list, seen, info, api)
+		return list
+	end
+	if type(info) ~= "table" then
+		return list
+	end
+
+	local name = type(info.name) == "string" and info.name or nil
+	addFullNameForm(list, seen, name, api)
+	addFullNameForm(list, seen, info.fullName, api)
+	addFullNameForm(list, seen, info.playerName, api)
+
+	if name and type(info.secondName) == "string" and info.secondName ~= "" then
+		addFullNameForm(list, seen, name .. " " .. info.secondName, api)
+		addFullNameForm(list, seen, name .. "-" .. info.secondName, api)
+	end
+
+	local server = nil
+	if type(info.server) == "string" and info.server ~= "" then
+		server = info.server
+	elseif type(info.realm) == "string" and info.realm ~= "" then
+		server = info.realm
+	end
+	if name and server then
+		addFullNameForm(list, seen, name .. "-" .. server, api)
+	end
+
+	return list
 end
 
-local function friendMatches(sender, candidate, api)
-	if sender == candidate then
-		return true
+local function formsMatch(leftForms, rightForms)
+	for _, left in ipairs(leftForms) do
+		for _, right in ipairs(rightForms) do
+			if left == right then
+				return true
+			end
+		end
 	end
-	local left = ns.Util.playerLookup(sender, api)
-	local right = ns.Util.playerLookup(candidate, api)
-	return left ~= nil and right ~= nil and lowerName(left) == lowerName(right)
+	return false
+end
+
+local function checkedCount(func)
+	if type(func) ~= "function" then
+		return nil
+	end
+	local ok, count = pcall(func)
+	if not ok then
+		return nil
+	end
+	return count
+end
+
+local function countText(func)
+	local count = checkedCount(func)
+	if count == nil then
+		return "none"
+	end
+	return tostring(count)
+end
+
+local BNET_SCAN_LIMIT = 500
+
+local function addTaggedNameForm(list, seen, value, api)
+	addFullNameForm(list, seen, value, api)
+	if type(value) == "string" then
+		local hash = string.find(value, "#", 1, true)
+		if hash and hash > 1 then
+			addFullNameForm(list, seen, string.sub(value, 1, hash - 1), api)
+		end
+	end
+end
+
+local function bnetGameForms(game, api, list, seen)
+	if type(game) ~= "table" then
+		return
+	end
+
+	addFullNameForm(list, seen, game.name, api)
+	addFullNameForm(list, seen, game.characterName, api)
+	addFullNameForm(list, seen, game.playerName, api)
+
+	local server = nil
+	if type(game.realmName) == "string" and game.realmName ~= "" then
+		server = game.realmName
+	elseif type(game.serverName) == "string" and game.serverName ~= "" then
+		server = game.serverName
+	elseif type(game.realm) == "string" and game.realm ~= "" then
+		server = game.realm
+	end
+
+	if type(game.name) == "string" and game.name ~= "" and server then
+		addFullNameForm(list, seen, game.name .. "-" .. server, api)
+	end
+end
+
+local function bnetAccountForms(account, api)
+	local list, seen = {}, {}
+	if type(account) ~= "table" then
+		return list
+	end
+
+	addTaggedNameForm(list, seen, account.accountName, api)
+	addTaggedNameForm(list, seen, account.battleTag, api)
+	addTaggedNameForm(list, seen, account.name, api)
+	addTaggedNameForm(list, seen, account.fullName, api)
+	bnetGameForms(account.gameAccountInfo, api, list, seen)
+	if type(account.gameAccounts) == "table" then
+		for _, game in ipairs(account.gameAccounts) do
+			bnetGameForms(game, api, list, seen)
+		end
+	end
+
+	return list
+end
+
+local function bnetFriendCount()
+	local func = _G.C_BattleNet and _G.C_BattleNet.GetFriendAccountInfo
+	if type(func) ~= "function" then
+		return nil
+	end
+
+	local count = checkedCount(_G.C_BattleNet.GetFriendNumAccounts)
+	count = tonumber(count)
+	if count then
+		return count
+	end
+
+	local total = 0
+	local blanks = 0
+	for i = 1, BNET_SCAN_LIMIT do
+		local ok, account = pcall(func, i)
+		if not ok or account == nil then
+			blanks = blanks + 1
+			if blanks >= 5 then
+				return total
+			end
+		else
+			total = total + 1
+			blanks = 0
+		end
+	end
+	return total
 end
 
 function Comm.isFriend(name, api)
@@ -335,8 +481,10 @@ function Comm.isFriend(name, api)
 		return false
 	end
 
+	local candidates = nameForms(name, api)
+
 	if _G.C_FriendList and C_FriendList.GetFriendInfo then
-		for _, candidate in ipairs(nameCandidates(name, api)) do
+		for _, candidate in ipairs(candidates) do
 			local ok, info = pcall(C_FriendList.GetFriendInfo, candidate)
 			if ok and info then
 				return true
@@ -344,8 +492,19 @@ function Comm.isFriend(name, api)
 		end
 	end
 
+	-- Older client surfaces still expose `GetFriendInfo` as a global, and some friend
+	-- entries only become visible through the global friend functions in a probe.
+	if _G.GetFriendInfo then
+		for _, candidate in ipairs(candidates) do
+			local ok, info = pcall(GetFriendInfo, candidate)
+			if ok and info then
+				return true
+			end
+		end
+	end
+
 	if _G.IsRealFriend then
-		for _, candidate in ipairs(nameCandidates(name, api)) do
+		for _, candidate in ipairs(candidates) do
 			local ok, result = pcall(IsRealFriend, candidate)
 			if ok and result then
 				return true
@@ -354,15 +513,56 @@ function Comm.isFriend(name, api)
 	end
 
 	-- Blizzard's by-name lookup is picky about the exact form stored in the friend list:
-	-- retail cross-realm entries carry the realm, WoW Forever entries use two names, and the
-	-- chat sender string is not always the same spelling. Scanning the list gives the
-	-- friends policy a second chance before it refuses.
+	-- retail cross-realm entries carry the realm, WoW Forever entries use two names, the
+	-- chat sender string is not always the same spelling, and some clients expose parts of
+	-- a friend entry as separate fields. Scanning the list gives the friends policy another
+	-- chance before it refuses.
 	if _G.C_FriendList and C_FriendList.GetNumFriends and C_FriendList.GetFriendInfoByIndex then
-		local okCount, count = pcall(C_FriendList.GetNumFriends)
-		if okCount and count then
+		local count = checkedCount(C_FriendList.GetNumFriends)
+		if count then
 			for i = 1, count do
 				local ok, info = pcall(C_FriendList.GetFriendInfoByIndex, i)
-				if ok and info and type(info.name) == "string" and friendMatches(name, info.name, api) then
+				if ok and formsMatch(candidates, friendInfoForms(info, api)) then
+					return true
+				end
+			end
+		end
+	end
+
+	if _G.GetNumFriends and _G.GetFriendInfoByIndex then
+		local count = checkedCount(GetNumFriends)
+		if count then
+			for i = 1, count do
+				local ok, info = pcall(GetFriendInfoByIndex, i)
+				if ok and formsMatch(candidates, friendInfoForms(info, api)) then
+					return true
+				end
+			end
+		end
+	end
+
+	-- Battle.net friends can be absent from the `C_FriendList` surface depending on the
+	-- client and friend-list state, so scan the game-client names of Battle.net friends
+	-- too. Some clients have `GetFriendAccountInfo` without a count function, so scan a
+	-- bounded list when necessary.
+	if _G.C_BattleNet and C_BattleNet.GetFriendAccountInfo then
+		local func = C_BattleNet.GetFriendAccountInfo
+		local count = tonumber(checkedCount(C_BattleNet.GetFriendNumAccounts))
+		local limit = count or BNET_SCAN_LIMIT
+		if limit > BNET_SCAN_LIMIT then
+			limit = BNET_SCAN_LIMIT
+		end
+		local blanks = 0
+		for i = 1, limit do
+			local ok, account = pcall(func, i)
+			if not ok or account == nil then
+				blanks = blanks + 1
+				if blanks >= 5 then
+					break
+				end
+			else
+				blanks = 0
+				if formsMatch(candidates, bnetAccountForms(account, api)) then
 					return true
 				end
 			end
@@ -578,6 +778,9 @@ local function onQuery(sender, fields)
 		return refuse(sender, id, "version")
 	end
 	if not Comm.allowed(sender) then
+		if ns.advanced and ns.advanced() then
+			ns.Util.Printf("policy refused a request from %s", tostring(sender))
+		end
 		return refuse(sender, id, "policy")
 	end
 
@@ -1197,6 +1400,75 @@ ns.RegisterCommand("policy", "show or set who may ask: " .. table.concat(Comm.PO
 	end
 end)
 
+ns.RegisterCommand("friendcheck", "report whether a name passes the friends lookup", function(input)
+	local name = input
+	if name == "" then
+		ns.Util.Errorf("usage: /pf friendcheck <name>")
+		return
+	end
+
+	local target = ns.Util.playerTarget(name) or name
+	local lookup = ns.Util.playerLookup(name) or name
+	local cfFunc = _G.C_FriendList and _G.C_FriendList.GetNumFriends
+	local legacyFunc = _G.GetNumFriends
+	local bnetCount = bnetFriendCount()
+	local counts = string.format("cf=%s legacy=%s bnet=%s",
+		countText(cfFunc), countText(legacyFunc), tostring(bnetCount or "none"))
+
+	local friend = Comm.isFriend(target)
+	ns.Util.Printf("friendcheck %q: policy=%s target=%q lookup=%q friend=%s friends=%s allowed=%s",
+		name,
+		tostring(ns.Store.setting("policy", Comm.POLICY_DEFAULT)),
+		target,
+		lookup,
+		tostring(friend),
+		counts,
+		tostring(Comm.allowed(target)))
+
+	if friend then
+		return
+	end
+
+	local cfGet = _G.C_FriendList and _G.C_FriendList.GetFriendInfoByIndex
+	if type(cfGet) == "function" then
+		for i = 1, 10 do
+			local ok, info = pcall(cfGet, i)
+			if ok then
+				if type(info) == "string" then
+					ns.Util.Printf("friendcheck cf %s: %q", i, info)
+				elseif type(info) == "table" and type(info.name) == "string" then
+					ns.Util.Printf("friendcheck cf %s: %q", i, info.name)
+				end
+			end
+		end
+	end
+
+	local bnGet = _G.C_BattleNet and _G.C_BattleNet.GetFriendAccountInfo
+	if type(bnGet) == "function" then
+		local function str(value)
+			return type(value) == "string" and value or ""
+		end
+
+		for i = 1, 10 do
+			local ok, account = pcall(bnGet, i)
+			if ok and type(account) == "table" then
+				local game = account.gameAccountInfo
+				local shown = table.concat({
+					str(account.accountName),
+					str(account.battleTag),
+					str(account.name),
+					type(game) == "table" and str(game.name) or "",
+					type(game) == "table" and str(game.clientProgram) or "",
+					type(game) == "table" and str(game.richPresence) or "",
+				}, " | ")
+				if shown ~= "" then
+					ns.Util.Printf("friendcheck bn %s: %q", i, shown)
+				end
+			end
+		end
+	end
+end, true)
+
 --------------------------------------------------------------------------------
 -- single account harness
 
@@ -1750,11 +2022,13 @@ function Comm.selfTest(check)
 	local savedFriendList = _G.C_FriendList
 	_G.C_FriendList = {
 		GetFriendInfo = function() return nil end,
-		GetNumFriends = function() return 2 end,
+		GetNumFriends = function() return 4 end,
 		GetFriendInfoByIndex = function(i)
 			local list = {
-				{ name = "Galmk-Stormrage" },
+				{ name = "galmk-stormrage" },
 				{ name = "Asha Brightvale" },
+				{ name = "Beth", secondName = "Brightvale" },
+				{ name = "Cid", server = "Stormrage" },
 			}
 			return list[i]
 		end,
@@ -1765,8 +2039,38 @@ function Comm.selfTest(check)
 		Comm.isFriend("Galmk", retail) == true, "short retail friend missed")
 	check("comm/friend policy matches forever two-name friends",
 		Comm.isFriend("Asha-Brightvale", forever) == true, "forever friend missed")
+	check("comm/friend policy matches forever split name fields",
+		Comm.isFriend("Beth-Brightvale", forever) == true, "split forever friend missed")
+	check("comm/friend policy matches retail server fields",
+		Comm.isFriend("Cid-Stormrage", retail) == true, "server field friend missed")
 	check("comm/friend policy does not match strangers",
 		Comm.isFriend("Someone", retail) == false, "stranger accepted")
+	_G.C_FriendList = savedFriendList
+
+	savedFriendList = _G.C_FriendList
+	_G.C_FriendList = {
+		GetFriendInfo = function() return nil end,
+		GetNumFriends = function() return 0 end,
+		GetFriendInfoByIndex = function() return nil end,
+	}
+	local savedBattleNet = _G.C_BattleNet
+	_G.C_BattleNet = {
+		GetFriendAccountInfo = function(i)
+			local list = {
+				{ gameAccountInfo = { name = "Doran Stormrage" } },
+				{ gameAccounts = { { name = "Eli", realmName = "Stormrage" } } },
+				{ accountName = "Fay#12345" },
+			}
+			return list[i]
+		end,
+	}
+	check("comm/friend policy matches battle.net game names",
+		Comm.isFriend("Doran Stormrage", retail) == true, "battle.net friend missed")
+	check("comm/friend policy matches battle.net game account arrays",
+		Comm.isFriend("Eli-Stormrage", retail) == true, "battle.net array friend missed")
+	check("comm/friend policy matches battle.net account names without tags",
+		Comm.isFriend("Fay", retail) == true, "battle.net account name missed")
+	_G.C_BattleNet = savedBattleNet
 	_G.C_FriendList = savedFriendList
 
 	local combatCommand = ns.Commands.combat
@@ -1787,6 +2091,13 @@ function Comm.selfTest(check)
 			tostring(ns.Store.setting("combatAnswerMode", "")))
 		ns.Store.setSetting("combatAnswerMode", savedCombatMode)
 	end
+
+	local friendCommand = ns.Commands.friendcheck
+	check("comm/the /pf friendcheck command is registered",
+		type(friendCommand) == "table" and type(friendCommand.handler) == "function",
+		"missing")
+	check("comm/the /pf friendcheck command is development only",
+		friendCommand ~= nil and friendCommand.advanced == true, "not development only")
 
 	for _, scenario in ipairs(Comm.scenarios) do
 		local ok, detail = Comm.simulate(scenario)

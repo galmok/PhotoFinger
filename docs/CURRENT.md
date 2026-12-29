@@ -20,7 +20,10 @@ self menus use a `PhotoFinger` submenu with *View my PhotoFinger*, *Edit my Phot
 PhotoFingers*; target menus need an in-game action check. Protocol v3 adds a saved profile
 `gid`, sends that `gid` with responses, and
 lets a request carrying the same `gid` end with `U`/unchanged instead of a full transfer. Friends policy
-lookup now scans friend entries so cross-realm and Forever names can match. `UI/Notify.lua` announces
+lookup now scans friend entries, lower-cases name forms, accepts split friend fields, Battle.net game
+account names and legacy global friend functions with a bounded Battle.net scan, and exposes the
+development-only
+`/pf friendcheck <name>` command plus an advanced-mode sender line when a request is policy-refused. `UI/Notify.lua` announces
 received/failed transfers, refreshes open Browser/Viewer status lines, and auto-opens the Viewer outside
 combat by default. The visible toast has a dialog/tooltip backdrop and was confirmed in game after the
 font and vertical placement fixes. GUID generation now guards missing random-seed functions after the
@@ -42,7 +45,7 @@ selftest report hides it. The URL EditBox
 uses `Util.createURLBox`, which guards optional templates, methods and scripts so older clients cannot
 half-build the import window. The import URL helper creates children on the import frame and anchors to
 the selected frame inset, so it uses the same visible parent as the import scroll frame. Offline:
-`841 passed, 0 failed`.
+`848 passed, 0 failed`.
 
 QOI was evaluated offline against the current palette + LibCompress + base64 path. It did not win for
 the existing card model: simple flat/noisy 16-64 cards were still smaller through `Image.serialize`,

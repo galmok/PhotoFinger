@@ -174,6 +174,15 @@ decision, not an implementation detail:
     that short name because `C_FriendList` wants it. Cross-realm requests are still unproven
     territory: if they fail, look there first, and do not fix it by mixing `UnitName`'s second
     return value into the keys without checking what the addon channel and the friend list expect.
+    The development-only `/pf friendcheck <name>` command prints the target spelling, the lookup
+    spelling, the friend result, friend-list counts from `C_FriendList`, legacy globals and Battle.net
+    friends, and whether `Comm.allowed` would allow that name; use it on the responder before changing
+    the friend matchers. On at least one client, `C_BattleNet.GetFriendNumAccounts` is absent while
+    `C_BattleNet.GetFriendAccountInfo` works, so PhotoFinger falls back to a bounded Battle.net scan.
+    A probe on that client saw Battle.net records with top-level `accountName`, `battleTag`,
+    `customMessage`, `note`, and `gameAccountInfo` fields `clientProgram` and `richPresence`, but no
+    WoW character name for an App-only friend. Friends-policy can only match a real WoW sender when
+    a game-client name such as `gameAccountInfo.name` or another game-account array is present.
 
     WoW Forever is different: regional unique names are two-part character names, not realm
     suffixes. Forever source (`Blizzard_UnitPopupShared/UnitPopupShared.lua`) sets

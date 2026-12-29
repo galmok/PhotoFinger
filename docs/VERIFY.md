@@ -17,7 +17,7 @@ Offline, from `Tools/`:
     awk -f duplocal.awk ../UI/Editor.lua | sort
     node test_pfedit.mjs
 
-Expected offline results are `841 passed, 0 failed`,
+Expected offline results are `848 passed, 0 failed`,
 `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`, and `pfedit core checks passed`. The Node check
 uses `Tools/print_pf1.lua` to produce a Lua-generated PF1 block and checks that the browser page's
 PF1 core parses, re-serializes and quantizes it correctly.
@@ -99,7 +99,12 @@ panel: Game Options, AddOns category **PhotoFinger** - expect the current checkb
 **one** combat dropdown labelled **"Answering while you are in combat"** with exactly one selected, and
 **one** policy dropdown labelled **"Who may ask for your PhotoFinger"** listing the five policies with
 exactly one selected; changing either selection moves it, survives a `/reload`, and `/pf policy` or
-`/pf combat` reports the same value the dropdown shows. Uncheck the tooltip checkbox and the tooltip line must disappear from the next tooltip
+`/pf combat` reports the same value the dropdown shows. For a friend-policy failure, the
+development-only `/pf friendcheck <name>` command reports the stored policy, target spelling, friend
+lookup result and friend-list counts from `C_FriendList`, legacy globals and Battle.net friends,
+including a bounded Battle.net scan when the count function is missing; when the lookup fails it also
+prints the first ten visible friend names from those surfaces. With development mode on, a
+policy refusal on the responder also prints the exact sender string it checked. Uncheck the tooltip checkbox and the tooltip line must disappear from the next tooltip
 without a `/reload`. `/pf menu` must toggle the right-click items off and back on from chat.
 For combat answering: `/pf combat` reports the current mode, `/pf combat answer` allows normal
 transfers while in combat, `/pf combat busy` restores the default busy refusal, and

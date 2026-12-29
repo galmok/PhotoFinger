@@ -87,7 +87,7 @@ node test_pfedit.mjs
 
 Expected:
 
-- `841 passed, 0 failed`
+- `848 passed, 0 failed`
 - `NEW GLOBALS: PhotoFingerDB SLASH_PHOTOFINGER1`
 - `pfedit core checks passed`
 
@@ -96,7 +96,7 @@ short count line. Also run the duplicate-local scan for long selftest bodies whe
 
 ## Current snapshot
 
-- Offline: expected `841 passed, 0 failed`; expected globals are correct. Combat answering has three
+- Offline: expected `848 passed, 0 failed`; expected globals are correct. Combat answering has three
   modes through `/pf combat silent|busy|answer` or the options dropdown: `silent` drops, `busy` answers
   with a `combat` refusal shown as *busy: in combat*, and `answer` transfers normally. Default is
   `busy`; enforced outgoing message restrictions and the internal limiter still stop sends. Protocol

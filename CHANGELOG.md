@@ -1,5 +1,16 @@
 # Changelog
 
+## r09-alpha
+
+Friends-policy matching is stricter about spelling but broader about accepted forms: it now checks
+lower-case names, split friend fields, combined name/realm or first/last spellings, legacy global friend
+functions, Battle.net account names, BattleTags and game-account names before refusing a request. Some
+clients have no Battle.net friend count function, so PhotoFinger now scans a bounded Battle.net list when
+needed. The responder can run the development-only `/pf friendcheck <name>` command to see the stored
+policy, target spelling, friend lookup result, friend-list counts from each API and, when the lookup
+fails, the first visible friend names from those surfaces. In development mode, a policy refusal also
+prints the exact sender string it checked. Offline checks: `848 passed, 0 failed`.
+
 ## r08-alpha
 
 PhotoFinger now has a GitHub Pages site for the browser converter at
